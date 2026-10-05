@@ -40,8 +40,10 @@ pub struct Palette {
     /// ± brightness variation per placed masonry stone. Each stone is one
     /// even color, so blocks read as clean, distinct pieces.
     pub stone_jitter: f32,
-    /// Brightness of the recessed seam where two placed stones fuse.
-    pub seam_shade: f32,
+    /// How much fully enclosed facets darken (baked ambient occlusion).
+    pub ao_strength: f32,
+    /// How far (meters) occlusion looks out from each facet.
+    pub ao_radius: f32,
 }
 
 impl Palette {
@@ -78,7 +80,8 @@ impl Default for Palette {
             top_threshold: 0.72,
             facet_jitter: 0.08,
             stone_jitter: 0.0,
-            seam_shade: 0.62,
+            ao_strength: 0.6,
+            ao_radius: 1.0,
         }
     }
 }

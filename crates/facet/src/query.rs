@@ -14,30 +14,10 @@ pub enum Brush {
     Remove,
     /// Recolor existing surface inside the shape without changing its form.
     Paint(MaterialId),
-    /// Add a stone: like `Add`, but it becomes its own stone, and where it
-    /// meets an existing stone the two fuse with a recessed seam (a groove
-    /// carved along where their surfaces meet, shaded darker by the mesher).
+    /// Add a stone: like `Add`, but it becomes its own stone (its samples
+    /// are tagged with a stone id). Stones keep their rounded edges, so where
+    /// two meet there's a natural notch that ambient occlusion darkens.
     Block { material: MaterialId },
-}
-
-/// Depth (voxels of density) carved along a seam between two stones.
-const SEAM_DEPTH: f32 = 0.6;
-/// How close (voxels of density) two stones' fields must be to count as
-/// "at the seam". Must stay under 1 so a lone stone's own surface is never
-/// grooved against empty air (air density is clamped at -DENSITY_RANGE).
-const SEAM_WIDTH: f32 = 0.8;
-
-/// How far (voxels) below the visible surface the seam groove reaches.
-const SEAM_REACH: f32 = 1.0;
-
-/// Carve a seam groove into `fused` (the new stone fused with what was
-/// there) where the old density `d` and the new stone's own density `b` are
-/// about equal: that's where one stone's surface meets the other's. Only
-/// near the visible surface (`fused` small), so stones stay joined inside.
-fn carve_seam(fused: f32, d: f32, b: f32) -> f32 {
-    let at_seam = (1.0 - (d - b).abs() / SEAM_WIDTH).max(0.0);
-    let near_surface = (1.0 - fused / SEAM_REACH).clamp(0.0, 1.0);
-    fused - SEAM_DEPTH * at_seam * near_surface
 }
 
 /// A brush volume in world space (meters).
@@ -78,35 +58,6 @@ impl Shape {
             Shape::Box { center, half, rotation } => {
                 let q = (rotation.inverse() * (p - center)).abs() - half;
                 q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
-            }
-        }
-    }
-
-    /// Visit each surface patch of the shape as seen from `p`:
-    /// `(signed distance to its plane, closest point on it, outward normal,
-    /// how far p lies beyond its edges)`. A sphere is one curved patch.
-    pub fn for_each_face(&self, p: Vec3, mut f: impl FnMut(f32, Vec3, Vec3, f32)) {
-        match *self {
-            Shape::Sphere { center, radius } => {
-                let dir = (p - center).normalize_or(Vec3::Y);
-                f(p.distance(center) - radius, center + dir * radius, dir, 0.0);
-            }
-            Shape::Box { center, half, rotation } => {
-                let l = rotation.inverse() * (p - center);
-                for k in 0..3 {
-                    for sign in [-1.0f32, 1.0] {
-                        let plane = sign * l[k] - half[k];
-                        let mut proj = l.clamp(-half, half);
-                        proj[k] = sign * half[k];
-                        let mut overshoot = 0.0f32;
-                        for j in (0..3).filter(|&j| j != k) {
-                            overshoot = overshoot.max(l[j].abs() - half[j]);
-                        }
-                        let mut axis = Vec3::ZERO;
-                        axis[k] = sign;
-                        f(plane, center + rotation * proj, rotation * axis, overshoot);
-                    }
-                }
             }
         }
     }
@@ -161,15 +112,7 @@ impl Terrain {
                     let (nd, nm) = match brush {
                         // Only recolor samples the shape actually covers; neighbours outside
                         // it keep their material so color doesn't bleed onto the ground.
-                        Brush::Add(mat) => (d.max(inside), if inside > 0.0 { mat } else { m }),
-                        Brush::Block { material: mat } => {
-                            let owner = self.stone(g).unwrap_or(NO_STONE);
-                            let fused = self.fused_density(&shape, world, dist, d, owner);
-                            // Natural ground just merges with the stone; stones get a seam.
-                            let natural_ground = d > 0.0 && owner == NO_STONE;
-                            let nd = if natural_ground { fused } else { carve_seam(fused, d, inside) };
-                            (nd, if inside > 0.0 { mat } else { m })
-                        }
+                        Brush::Add(mat) | Brush::Block { material: mat } => (d.max(inside), if inside > 0.0 { mat } else { m }),
                         Brush::Remove => (d.min(-inside), m),
                         Brush::Paint(mat) => (d, if inside > 0.0 && m != AIR { mat } else { m }),
                     };
@@ -192,48 +135,6 @@ impl Terrain {
             }
         }
         true
-    }
-
-    /// Density (voxels) after unioning `shape` in, for a sample whose
-    /// current density is `d` and distance to the shape is `dist` (meters).
-    ///
-    /// A plain SDF union dips toward zero along faces buried against
-    /// existing solid: each piece only measures distance to its own faces,
-    /// including the now-hidden one. Where such a joint lands on the sample
-    /// grid it pulls the visible surface in as a groove. So faces pressed
-    /// against solid count as internal: inside the new block, and in the
-    /// solid just beyond those faces, density is the distance to the
-    /// remaining exposed faces. A wall of blocks becomes one flat surface.
-    /// Only existing masonry (`owner` != NO_STONE) is fused this way; natural
-    /// ground beside a block is left exactly as it was.
-    fn fused_density(&self, shape: &Shape, world: Vec3, dist: f32, d: f32, owner: StoneId) -> f32 {
-        let s = self.voxel_size();
-        let plain = d.max(-dist / s);
-        if !matches!(shape, Shape::Box { .. }) {
-            return plain;
-        }
-        let band = DENSITY_RANGE * s;
-        if dist > band {
-            return plain;
-        }
-        let mut exposed = band; // distance to the nearest exposed face (clamped)
-        let mut through_contact = false; // beyond a buried face, within reach
-        let mut through_exposed = false; // beyond an exposed face
-        shape.for_each_face(world, |plane, point, normal, overshoot| {
-            let buried = self.density(point + normal * (0.5 * s)) > 0.0;
-            match (buried, plane >= 0.0) {
-                (true, true) if plane < band && overshoot <= 0.0 => through_contact = true,
-                (true, true) => through_exposed = true,
-                (false, true) => through_exposed = true,
-                (false, false) => exposed = exposed.min(-plane),
-                (true, false) => {}
-            }
-        });
-        if dist < 0.0 || (through_contact && !through_exposed && d > 0.0 && owner != NO_STONE) {
-            plain.max(exposed / s)
-        } else {
-            plain
-        }
     }
 
     /// Trilinear density at a world point (voxel units; >0 solid). Unloaded = air.
@@ -438,70 +339,5 @@ mod tests {
         let (ps, pt) = closest_segment_triangle(Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.0, 1.5, 0.0), &tri);
         assert!((ps - Vec3::new(0.0, 0.3, 0.0)).length() < 1e-4);
         assert!(pt.y.abs() < 1e-4);
-    }
-}
-
-#[cfg(test)]
-mod seam_tests {
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::generate::Flat;
-    use crate::mesher::{MeshSettings, mesh_chunk};
-    use crate::palette::{Palette, mat};
-
-    fn world() -> Terrain {
-        let mut t = Terrain::new(Arc::new(Flat { height: 4.0 }), MeshSettings { voxel_size: 0.5, interpolation: 1.0 });
-        for z in -1..=0 {
-            for y in -1..=1 {
-                for x in -1..=0 {
-                    t.load_now(IVec3::new(x, y, z), &Palette::default());
-                }
-            }
-        }
-        t
-    }
-
-    fn cube(x: f32) -> Shape {
-        Shape::Box { center: Vec3::new(x, 4.0 + 0.7, -6.0), half: Vec3::splat(0.8), rotation: Quat::IDENTITY }
-    }
-
-    /// Front-facing facets of chunk (-1,0,-1) between x0 and x1: (deepest
-    /// recess behind the face plane, number of seam-shaded facets).
-    fn front_face(t: &Terrain, x0: f32, x1: f32) -> (f32, usize) {
-        let palette = Palette::default();
-        let c = IVec3::new(-1, 0, -1);
-        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings);
-        let face = -6.0 + 0.8;
-        let base = palette.look(mat::BRICK).side.to_linear();
-        let (mut deepest, mut dark) = (0.0f32, 0);
-        for (tri, (col, nrm)) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3).zip(mesh.normals.chunks(3))) {
-            let m = (Vec3::from(tri[0]) + Vec3::from(tri[1]) + Vec3::from(tri[2])) / 3.0;
-            // Facets on the front side (facing the viewer, not the stones' sides).
-            if nrm[0][2] < 0.3 || m.y < 4.6 || m.y > 5.2 || m.z < face - 0.6 || m.x < x0 || m.x > x1 {
-                continue;
-            }
-            deepest = deepest.max(face - m.z);
-            if col[0][0] < base.red * 0.9 {
-                dark += 1;
-            }
-        }
-        (deepest, dark)
-    }
-
-    #[test]
-    fn touching_stones_fuse_with_a_recessed_darker_seam() {
-        let mut t = world();
-        assert!(t.sculpt(cube(-6.0), Brush::Block { material: mat::BRICK }));
-        let (lone_depth, lone_dark) = front_face(&t, -6.5, -5.5);
-        assert!(lone_depth < 0.1, "a lone stone's face should be flat, recessed {lone_depth}");
-        assert_eq!(lone_dark, 0, "a lone stone has no seam");
-
-        // A second stone overlapping the first a little.
-        assert!(t.sculpt(cube(-6.0 + 1.4), Brush::Block { material: mat::BRICK }));
-        let (depth, dark) = front_face(&t, -5.6, -4.8);
-        eprintln!("seam recess {depth:.3} m, {dark} dark facets");
-        assert!(depth > 0.12, "the seam should be recessed, only {depth} m deep");
-        assert!(dark > 0, "the seam should be shaded darker");
     }
 }

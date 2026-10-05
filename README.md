@@ -44,17 +44,16 @@ you, placed wherever you aim. There's no grid, and blocks may overlap freely; th
 only refusal is building into yourself. Each placed block gets a stone id on the
 samples it covers.
 
-**Fusing (`Brush::Block`):**
-- **Joined inside:** faces pressed against existing stones count as internal, so
-  touching stones join solidly with no slit through the wall.
-- **Recessed seam:** where one stone's surface meets another's (their density
-  fields are nearly equal), a groove is carved, but only near the visible surface
-  (`SEAM_DEPTH`, `SEAM_WIDTH`, `SEAM_REACH` in `query.rs`).
-- **Darker seam:** the mesher shades facets in cells that span two stones darker
-  (`Palette::seam_shade`). Stones are otherwise one even color
-  (`Palette::stone_jitter` adds per-stone variation).
+Stones are simply merged into the terrain. They keep their rounded edges, so
+where two meet there's a natural notch.
 
-Stones merge into natural ground without a seam.
+## Ambient occlusion
+
+Each facet gets baked ambient occlusion in the mesher. The density field is
+sampled in a wide cone just outside the facet, and enclosed facets are darkened:
+the notches between placed stones, the bases of walls and cliffs, and cave walls.
+Open terrain is left untouched. Tune it with `Palette::ao_strength` and
+`ao_radius`. Every facet is still one flat color.
 
 Generators, view distance and world height are all in **meters**, so changing
 the voxel size changes only how fine the triangles are, never the world's shape.

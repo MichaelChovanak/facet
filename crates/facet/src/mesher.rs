@@ -5,9 +5,10 @@
 //! face too: the material of the cube's solid corners, using its "top" color
 //! when the face points up and its "side" color otherwise.
 //!
-//! Placed stones: where two stones fuse, the seam is a groove carved into the
-//! density field (see `Brush::Block`); facets in cells that span two stones
-//! are shaded darker so the recessed seam reads clearly.
+//! Each facet also gets baked ambient occlusion: the density field is
+//! sampled in a cone just outside it, and enclosed facets (crevices, the
+//! notches where placed stones meet, cave walls) are darkened. Still one
+//! flat color per facet.
 
 use bevy::math::{IVec3, Vec3};
 
@@ -102,10 +103,6 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     edge_stones[e] = if va > 0.0 { corner_stones[a] } else { corner_stones[b] };
                 }
 
-                // A cell spanning two stones is part of a seam between them.
-                let first = corner_stones.iter().copied().find(|&s| s != NO_STONE).unwrap_or(NO_STONE);
-                let seam = corner_stones.iter().any(|&s| s != NO_STONE && s != first);
-
                 // Density gradient points into the solid; faces must point away.
                 let grad = Vec3::new(
                     vals[1] + vals[2] + vals[5] + vals[6] - vals[0] - vals[3] - vals[4] - vals[7],
@@ -149,13 +146,15 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     let base = if n.y > palette.top_threshold { look.top } else { look.side };
                     let lin = base.to_linear();
                     let stone = owners.iter().copied().find(|&s| s != NO_STONE).unwrap_or(NO_STONE);
-                    // Natural terrain varies per facet; a placed stone is one even
-                    // color, darker where it fuses with a neighbour.
-                    let k = if stone == NO_STONE || seam_with_ground {
+                    // Natural terrain varies per facet; a placed stone is one even color.
+                    let tint = if stone == NO_STONE || seam_with_ground {
                         1.0 + palette.facet_jitter * hash_signed((a + b + c) / 3.0)
                     } else {
-                        (1.0 + palette.stone_jitter * hash_stone(stone)) * if seam { palette.seam_shade } else { 1.0 }
+                        1.0 + palette.stone_jitter * hash_stone(stone)
                     };
+                    let centroid = (a + b + c) / (3.0 * s) - origin;
+                    let ao = occlusion(data, centroid, n, palette.ao_radius / s);
+                    let k = tint * (1.0 - palette.ao_strength * ao);
                     let color = [lin.red * k, lin.green * k, lin.blue * k, 1.0];
                     for p in [a, b, c] {
                         out.positions.push(p.to_array());
@@ -168,6 +167,46 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
         }
     }
     out
+}
+
+/// Baked ambient occlusion for a facet at `p` (chunk-local voxel coords)
+/// facing `n`: how much of a cone just outside it is solid. 0 = open sky,
+/// 1 = fully enclosed. `radius` is in voxels. Samples beyond the chunk's
+/// border clamp to it (fine at this small radius).
+fn occlusion(data: &ChunkData, p: Vec3, n: Vec3, radius: f32) -> f32 {
+    if !matches!(data, ChunkData::Dense(_)) {
+        return 0.0;
+    }
+    let (t1, t2) = n.any_orthonormal_pair();
+    // Straight out, plus four directions tilted 60° (a wide cone catches walls
+    // rising beside the facet).
+    let tilt = |t: Vec3| n * 0.5 + t * 0.866;
+    let dirs = [n, tilt(t1), tilt(-t1), tilt(t2), tilt(-t2)];
+    let mut occ = 0.0;
+    for dir in dirs {
+        for reach in [0.45, 1.0] {
+            // A sample counts as fully solid once it's half a voxel inside.
+            occ += (density_at(data, p + dir * radius * reach) * 2.0).clamp(0.0, 1.0);
+        }
+    }
+    // Ease in: a little enclosure already reads as a recess.
+    (occ / 10.0).sqrt()
+}
+
+/// Trilinear density (voxels) at chunk-local voxel coordinates.
+fn density_at(data: &ChunkData, p: Vec3) -> f32 {
+    let p = p.clamp(Vec3::ZERO, Vec3::splat(CHUNK as f32 - 0.001));
+    let g = p.floor();
+    let f = p - g;
+    let g = g.as_ivec3();
+    let at = |x, y, z| dequantize(data.get(g + IVec3::new(x, y, z)).0);
+    let x00 = at(0, 0, 0) + (at(1, 0, 0) - at(0, 0, 0)) * f.x;
+    let x10 = at(0, 1, 0) + (at(1, 1, 0) - at(0, 1, 0)) * f.x;
+    let x01 = at(0, 0, 1) + (at(1, 0, 1) - at(0, 0, 1)) * f.x;
+    let x11 = at(0, 1, 1) + (at(1, 1, 1) - at(0, 1, 1)) * f.x;
+    let y0 = x00 + (x10 - x00) * f.y;
+    let y1 = x01 + (x11 - x01) * f.y;
+    y0 + (y1 - y0) * f.z
 }
 
 /// Deterministic per-stone value in [-1, 1].
@@ -219,6 +258,43 @@ mod tests {
         for p in &mesh.positions {
             assert!((p[1] - 10.5).abs() < 0.02, "vertex {p:?} off the surface");
         }
+    }
+
+    #[test]
+    fn open_ground_is_unshaded_but_a_crevice_is_darker() {
+        use crate::query::{Brush, Shape};
+        use crate::terrain::Terrain;
+        use bevy::math::Vec3Swizzles;
+        use std::sync::Arc;
+        let palette = Palette::default();
+        let mut t = Terrain::new(Arc::new(Flat { height: 4.0 }), MeshSettings { voxel_size: 0.5, interpolation: 1.0 });
+        for z in -1..=0 {
+            for y in -1..=1 {
+                for x in -1..=0 {
+                    t.load_now(IVec3::new(x, y, z), &palette);
+                }
+            }
+        }
+        // A block standing on the ground makes a crevice along its base.
+        let block = Shape::Box { center: Vec3::new(-8.0, 4.6, -8.0), half: Vec3::splat(0.8), rotation: bevy::math::Quat::IDENTITY };
+        assert!(t.sculpt(block, Brush::Block { material: crate::palette::mat::STONE }));
+        let c = IVec3::new(-1, 0, -1);
+        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings);
+        let grass = palette.look(crate::palette::mat::SOIL).top.to_linear().green;
+        let (mut open, mut crevice) = (f32::MAX, f32::MAX);
+        for (tri, col) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3)) {
+            let m = (Vec3::from(tri[0]) + Vec3::from(tri[1]) + Vec3::from(tri[2])) / 3.0;
+            if (m.y - 4.0).abs() > 0.05 {
+                continue; // ground facets only
+            }
+            // Brightness relative to the grass color, ignoring facet jitter.
+            let b = col[0][1] / grass;
+            let from_block = (m.xz() - bevy::math::Vec2::new(-8.0, -8.0)).abs().max_element();
+            if from_block > 4.0 { open = open.min(b) } else if from_block < 1.2 { crevice = crevice.min(b) }
+        }
+        assert!(open > 0.9, "open ground shouldn't be occluded (darkest {open})");
+        eprintln!("ao: open {open:.2}, crevice {crevice:.2}");
+        assert!(crevice < 0.75, "ground at the block's base should be shaded (darkest {crevice})");
     }
 
     #[test]
