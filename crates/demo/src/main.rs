@@ -3,6 +3,7 @@
 //! Click: capture mouse   Esc: release   WASD/Space/Shift: move, jump, sprint
 //! F: fly   LMB: dig   RMB: build a cube   Wheel: brush size   1-6: material
 //! G: paint mode (RMB recolors instead of building)
+//! Q: sword slash (alternating swings)   E: claw rake
 //!
 //! Dev flags: --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
@@ -13,7 +14,7 @@ use bevy::window::{CursorOptions, PresentMode};
 use facet::field::MaterialId;
 use facet::generate::Hills;
 use facet::player::cursor_locked;
-use facet::{Brush, FacetPlugin, RayHit, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
+use facet::{Brush, FacetPlugin, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
 
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
@@ -41,7 +42,7 @@ fn main() {
         .add_plugins(terrain_plugin(seed))
         .init_resource::<Tool>()
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
-        .add_systems(Update, (tool_input, sculpt, follow_water, update_hud).chain().after(TerrainSet))
+        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud).chain().after(TerrainSet))
         .run();
 }
 
@@ -69,6 +70,8 @@ struct Tool {
     build_held: f32,
     /// Blocks placed so far (each one is a new stone).
     placed: u32,
+    /// Strikes so far (sword swings alternate direction).
+    swings: u32,
 }
 
 /// The block a build click places: upright, one flat face turned toward
@@ -107,7 +110,7 @@ const DIG_RADIUS: f32 = 0.6;
 
 impl Default for Tool {
     fn default() -> Self {
-        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0, placed: 0 }
+        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0, placed: 0, swings: 0 }
     }
 }
 
@@ -156,6 +159,22 @@ fn auto_shot(
                     n += 1;
                     terrain.sculpt(Shape::cube_facing(center, size, eye), build_brush(material, n));
                 }
+            }
+        }
+        // Strike them: a sword gash on the stone wall, claws on the brick wall,
+        // and one of each on the ground in front, as a player would (ray from
+        // the eye, mark laid along the struck surface).
+        let cam_right = Quat::from_rotation_y(fp.yaw) * Vec3::X;
+        let screen = |deg: f32| cam_right * deg.to_radians().cos() + Vec3::Y * deg.to_radians().sin();
+        let targets = [
+            (SlashKind::Sword, Vec3::new(front.x - 7.5 + 2.2, eye.y + 0.3, front.z), screen(30.0)),
+            (SlashKind::Claws { count: 3 }, Vec3::new(front.x + 1.5 + 2.2, eye.y + 0.3, front.z), screen(75.0)),
+            (SlashKind::Sword, eye + fwd * 4.5 + cam_right * -2.0 - Vec3::Y * 1.6, screen(-20.0)),
+            (SlashKind::Claws { count: 3 }, eye + fwd * 4.5 + cam_right * 2.0 - Vec3::Y * 1.6, screen(80.0)),
+        ];
+        for (kind, target, swing) in targets {
+            if let Some(hit) = terrain.raycast(eye, (target - eye).normalize(), 30.0) {
+                terrain.sculpt(slash_at(kind, &hit, swing, 1.5), Brush::Remove);
             }
         }
         *stamped = true;
@@ -256,6 +275,49 @@ fn tool_input(keys: Res<ButtonInput<KeyCode>>, scroll: Res<AccumulatedMouseScrol
     }
 }
 
+/// Swing direction for strike number `n`, in the camera's screen plane:
+/// sword swings alternate diagonals; claws rake steeply downward.
+fn swing_dir(kind: SlashKind, n: u32, cam: &GlobalTransform) -> Vec3 {
+    let side = if n % 2 == 0 { 1.0 } else { -1.0 };
+    let angle: f32 = match kind {
+        SlashKind::Sword => 30f32.to_radians() * side,
+        SlashKind::Claws { .. } => 70f32.to_radians() + 10f32.to_radians() * side,
+    };
+    *cam.right() * angle.cos() + *cam.up() * angle.sin()
+}
+
+/// The mark a strike leaves where it hits; `size` is the tool size.
+fn slash_at(kind: SlashKind, hit: &RayHit, swing: Vec3, size: f32) -> Shape {
+    Shape::Slash(Slash::new(kind, hit.point, hit.normal, swing, size / 1.5))
+}
+
+/// Q / E: strike whatever solid surface is under the crosshair.
+fn strike(
+    keys: Res<ButtonInput<KeyCode>>,
+    cursors: Query<&CursorOptions>,
+    mut terrain: ResMut<Terrain>,
+    mut tool: ResMut<Tool>,
+    players: Query<(&FirstPerson, &Children)>,
+    cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
+) {
+    let kind = if keys.just_pressed(KeyCode::KeyQ) {
+        SlashKind::Sword
+    } else if keys.just_pressed(KeyCode::KeyE) {
+        SlashKind::Claws { count: 3 }
+    } else {
+        return;
+    };
+    if !cursor_locked(&cursors) {
+        return;
+    }
+    let Some((fp, children)) = players.iter().next() else { return };
+    let Some(cam) = children.iter().find_map(|c| cams.get(c).ok()) else { return };
+    let Some(hit) = terrain.raycast(cam.translation(), fp.look_dir(), REACH) else { return };
+    tool.swings += 1;
+    let mark = slash_at(kind, &hit, swing_dir(kind, tool.swings, cam), tool.size);
+    terrain.sculpt(mark, Brush::Remove);
+}
+
 fn sculpt(
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -298,8 +360,7 @@ fn sculpt(
     let t = &fp.tuning;
     let feet = body.translation;
     let blocked = building
-        && (shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05)
-);
+        && shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05);
 
     match shape {
         Shape::Box { center, half, rotation } => {
@@ -310,6 +371,7 @@ fn sculpt(
             let color = if dig { Color::srgb(1.0, 0.4, 0.3) } else { Color::srgb(0.9, 0.9, 0.3) };
             gizmos.sphere(Isometry3d::from_translation(center), radius, color).resolution(12);
         }
+        Shape::Slash(_) => {}
     }
 
     let building = building && place;

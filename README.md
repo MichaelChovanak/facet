@@ -10,11 +10,11 @@ cargo test -p facet            # engine tests
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
 to move, jump and sprint · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
-1–6 to pick a material · G to toggle paint mode.
+1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake.
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.5), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls first), `--flat` (flat test world).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world).
 
 ## Layout
 
@@ -46,6 +46,20 @@ samples it covers.
 
 Stones are simply merged into the terrain. They keep their rounded edges, so
 where two meet there's a natural notch.
+
+## Slash marks
+
+`Shape::Slash` (in `slash.rs`) carves strike marks with `Brush::Remove`. A strike
+ray-traces to the first solid surface and lays the mark along that surface,
+oriented by the swing direction.
+- **Sword:** one long, slightly bowed gash.
+- **Claws:** parallel raking gouges.
+
+Strokes taper to points at both ends, and their elliptical cross-section sets
+width and depth independently. Use `Slash::new(kind, point, normal, swing, size)`
+for anything that strikes terrain, whether that's the player or monsters. Marks
+much narrower than about one voxel (0.5 m by default) can't show, so claws read
+best at `--voxel 0.33`.
 
 ## Ambient occlusion
 

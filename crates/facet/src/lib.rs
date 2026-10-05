@@ -14,6 +14,7 @@
 //! - `mesher`     marching cubes → flat-shaded, per-face-colored triangles
 //! - `terrain`    the `Terrain` resource + streaming/meshing on worker threads
 //! - `query`      sculpting, raycasts, capsule collision
+//! - `slash`      sword / claw marks carved into struck surfaces
 //! - `player`     kinematic first-person controller
 //! - `atmosphere` sun, sky, fog tuned for the low-poly look
 //! - `palette`    material colors
@@ -25,6 +26,7 @@ pub mod mesher;
 pub mod palette;
 pub mod player;
 pub mod query;
+pub mod slash;
 mod tables;
 pub mod terrain;
 
@@ -38,6 +40,7 @@ pub use mesher::MeshSettings;
 pub use palette::{Palette, mat};
 pub use player::{FirstPerson, FirstPersonCamera};
 pub use query::{Brush, RayHit, Shape};
+pub use slash::{Slash, SlashKind};
 pub use terrain::{StreamAnchor, Terrain, TerrainConfig, TerrainSet};
 
 /// Everything: terrain streaming, the first-person controller and atmosphere.
