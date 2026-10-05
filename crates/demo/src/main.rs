@@ -4,8 +4,9 @@
 //! F: fly   LMB: dig   RMB: build a cube   Wheel: brush size   1-6: material
 //! G: paint mode (RMB recolors instead of building)
 //! Q: sword slash (alternating swings)   E: claw rake
-//! Tab: draw / sheathe the sword. Sword out: LMB swings in the direction the
-//! mouse last moved (marker beside the crosshair); build tools are off.
+//! Tab: draw / sheathe the sword. Sword out (build tools off): mouse motion
+//! pushes the indicator around a circle at the crosshair; LMB slashes toward
+//! it, or stabs when it has drifted back to the center (red).
 //!
 //! Dev flags: --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
@@ -45,7 +46,7 @@ fn main() {
         .init_resource::<Tool>()
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
         .add_systems(PostStartup, spawn_creatures)
-        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud, place_aim_marker).chain().after(TerrainSet))
+        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud, place_indicator).chain().after(TerrainSet))
         .run();
 }
 
@@ -188,12 +189,12 @@ fn auto_shot(
     // --swing: draw the sword and strike in a few directions, for screenshots.
     if std::env::args().any(|a| a == "--swing") {
         combat.enabled = true;
-        let dirs = [Vec2::new(0.4, -1.0), Vec2::new(1.0, -0.2), Vec2::new(-0.8, -0.6), Vec2::new(0.2, -1.0)];
+        let dirs = [Vec2::new(0.4, -1.0), Vec2::new(1.0, -0.2), Vec2::ZERO, Vec2::new(-0.8, -0.6)];
         let k = ((shot.timer - 5.9) / 0.8).floor();
         if k >= 0.0 && (k as usize) < dirs.len() {
-            let dir = dirs[k as usize].normalize();
-            combat.aim = dir;
-            combat.attack(dir);
+            let at = dirs[k as usize].clamp_length_max(1.0);
+            combat.indicator = at;
+            combat.attack(at);
         }
     }
     let burst: u32 = arg("--burst").unwrap_or(1);
@@ -308,7 +309,7 @@ fn follow_water(players: Query<&Transform, With<FirstPerson>>, mut water: Query<
 
 fn spawn_hud(mut commands: Commands) {
     commands.spawn((
-        AimMarker,
+        Indicator,
         Node { position_type: PositionType::Absolute, width: px(8), height: px(8), ..default() },
         BackgroundColor(Color::srgba(1.0, 0.9, 0.5, 0.9)),
         Visibility::Hidden,
@@ -337,18 +338,30 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
-/// The little marker orbiting the crosshair: where the next swing will go.
+/// The indicator: a marker inside a circle around the crosshair showing what
+/// LMB will do: slash toward it, or stab when it's near the center.
 #[derive(Component)]
-struct AimMarker;
+struct Indicator;
 
-fn place_aim_marker(combat: Res<facet::combat::Combat>, windows: Query<&Window>, mut q: Query<(&mut Node, &mut Visibility), With<AimMarker>>) {
-    let (Ok(window), Ok((mut node, mut vis))) = (windows.single(), q.single_mut()) else { return };
+/// Radius (px) of the indicator's circle on screen.
+const INDICATOR_RADIUS: f32 = 34.0;
+
+fn place_indicator(
+    combat: Res<facet::combat::Combat>,
+    windows: Query<&Window>,
+    mut q: Query<(&mut Node, &mut Visibility, &mut BackgroundColor), With<Indicator>>,
+) {
+    let (Ok(window), Ok((mut node, mut vis, mut color))) = (windows.single(), q.single_mut()) else { return };
     *vis = if combat.enabled { Visibility::Inherited } else { Visibility::Hidden };
-    let dir = if facet::combat::SWING_FOLLOWS_MOUSE { combat.aim } else { -combat.aim };
     let center = Vec2::new(window.width(), window.height()) * 0.5;
-    let p = center + Vec2::new(dir.x, -dir.y) * 30.0 - Vec2::splat(4.0);
+    let p = center + Vec2::new(combat.indicator.x, -combat.indicator.y) * INDICATOR_RADIUS - Vec2::splat(4.0);
     node.left = px(p.x);
     node.top = px(p.y);
+    // Yellow = slash toward it; red-orange = stab.
+    color.0 = match combat.next_attack() {
+        facet::combat::AttackKind::Slash => Color::srgba(1.0, 0.9, 0.5, 0.9),
+        facet::combat::AttackKind::Stab => Color::srgba(1.0, 0.45, 0.3, 0.95),
+    };
 }
 
 fn tool_input(

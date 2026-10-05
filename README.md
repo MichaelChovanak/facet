@@ -10,7 +10,7 @@ cargo test -p facet            # engine tests
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
 to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
-1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw the sword: **LMB** swings in the direction the mouse last moved.
+1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw the sword: the mouse pushes the indicator around the crosshair, **LMB** slashes toward it (or stabs when it has drifted back to the center).
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
@@ -129,21 +129,28 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
 
 ## Combat
 
-Directional melee in the style of Mordhau and Chivalry (`combat.rs`).
-- **Aim:** mouse motion is accumulated with a short decay (0.1 s), so "the
-  direction the mouse last moved" means a recent flick, not jitter. A marker
-  beside the crosshair shows it.
-- **Swing:** with the sword drawn (Tab), LMB swings along that direction:
-  windup to the opposite side, a release that sweeps across the view, then
-  recovery. The swing travels the way the mouse moved (flick down for an
-  overhead chop). Set `SWING_FOLLOWS_MOUSE = false` for Mordhau's "attack comes
-  from that side" convention. AI can call `Combat::attack(dir)`.
-- **Hits:** during the release the blade's edge is swept in sub-steps.
-  - `Hittable` creatures it passes through get a `CombatHit`, once per swing.
-    Knockback pushes away from the attacker plus the sideways part of the
-    swing, so an overhead chop never pulls the target toward you.
-  - The first terrain it meets is carved with a sword mark along the swing,
-    and the blade bounces off.
+Directional melee in the style of Mordhau and Chivalry (`combat.rs`), steered by
+the **indicator**.
+- **Indicator:** a marker inside a circle around the crosshair. Mouse motion
+  pushes it around (`INDICATOR_GAIN`): sideways motion slides it around the
+  circle and pushing outward holds it at the rim. To get from one side to the
+  other it has to go around or through the middle; it never jumps. It drifts
+  back to the center over time (`CENTER_TIME`, 1.2 s), so holding still
+  settles it there in about 1.5 s.
+- **Slash:** with the sword drawn (Tab), LMB with the indicator outside
+  `STAB_RADIUS` (shown yellow) slashes toward it: windup to the opposite side,
+  then a release that sweeps across the view, then recovery. Set
+  `SWING_FOLLOWS_MOUSE = false` for Mordhau's "attack comes from that side"
+  convention.
+- **Stab:** with the indicator inside the stab zone (shown red-orange), LMB
+  stabs instead: the sword pulls back and thrusts straight out at the
+  crosshair.
+- **AI:** can call `Combat::attack(indicator)` to attack the same way.
+- **Hits:** during the release the blade is swept in sub-steps.
+  - `Hittable` creatures it passes through get a `CombatHit`, once per attack.
+    Knockback pushes away from the attacker plus the sideways part of a slash.
+  - The first terrain it meets is carved (a sword mark along a slash, a
+    puncture for a stab), and the blade bounces off.
 - **Reactions:** slimes squash, get knocked back and lose HP (3 × size). At
   zero they burst, splitting into two smaller slimes if they're big enough.
   Villagers get knocked back and flee for 4 s.

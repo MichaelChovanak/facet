@@ -1,17 +1,23 @@
-//! Directional melee, in the style of Mordhau / Chivalry: the direction the
-//! mouse last moved picks the direction of the next swing.
+//! Directional melee, in the style of Mordhau / Chivalry, steered by an
+//! on-screen **indicator**.
 //!
-//! - **Aim tracking.** Mouse motion is accumulated with a short decay
-//!   (`AIM_DECAY`), so "the direction the mouse last moved" means a recent
-//!   flick, not sub-pixel jitter. `Combat::aim` is that direction in screen
-//!   space (x right, y up); it holds while the mouse is still.
-//! - **Swing.** LMB commits a swing along `aim` (or against it, see
-//!   `SWING_FOLLOWS_MOUSE`): Windup (the blade draws back to the opposite
-//!   side) → Release (it sweeps across the view) → Recover (back to guard).
-//! - **Hits.** During Release the blade's edge is swept in sub-steps so a fast
-//!   swing can't skip a target: `Hittable` creatures it passes through get a
-//!   `CombatHit` message (once per swing); the first terrain it meets is
-//!   carved with a sword mark along the swing and the blade bounces off.
+//! - **Indicator.** A point inside a circle around the crosshair
+//!   (`Combat::indicator`, unit circle, x right, y up). Mouse motion pushes it
+//!   around: sideways motion slides it around the circle, pushing outward
+//!   holds it at the rim, and getting from one side to the other means going
+//!   around or through the middle; it never jumps. It drifts back to the
+//!   center over time (`CENTER_TIME`), so standing still settles it there.
+//! - **Attack.** LMB attacks according to where the indicator is:
+//!   - outside `STAB_RADIUS`: a **slash** along its direction (or against it,
+//!     see `SWING_FOLLOWS_MOUSE`): Windup (the blade draws back to the
+//!     opposite side) → Release (it sweeps across the view) → Recover.
+//!   - inside `STAB_RADIUS`: a **stab** straight forward: pull back → thrust
+//!     out along the view → recover.
+//! - **Hits.** During Release the blade is swept in sub-steps so a fast
+//!   attack can't skip a target: `Hittable` creatures it passes through get a
+//!   `CombatHit` message (once per attack); the first terrain it meets is
+//!   carved (a sword mark along a slash, a puncture for a stab) and the blade
+//!   bounces off.
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::light::NotShadowCaster;
@@ -25,20 +31,26 @@ use crate::query::{Brush, Shape, segment_distance};
 use crate::slash::{Slash, SlashKind};
 use crate::terrain::{Terrain, TerrainSet};
 
-/// true: the swing travels the way the mouse moved (flick down → overhead
-/// chop, flick right → left-to-right slash). false: Mordhau's convention,
-/// the attack comes FROM that side (flick down → rising underhand).
+/// true: a slash travels toward the indicator (indicator down → overhead
+/// chop). false: Mordhau's convention, the attack comes FROM the
+/// indicator's side (indicator down → rising underhand).
 pub const SWING_FOLLOWS_MOUSE: bool = true;
-/// Mouse motion older than about this (s) stops counting toward the aim.
-const AIM_DECAY: f32 = 0.1;
-/// Pixels of recent motion needed before the aim changes (ignores jitter).
-const AIM_THRESHOLD: f32 = 6.0;
+/// Indicator travel (fraction of the circle's radius) per pixel of mouse motion.
+pub const INDICATOR_GAIN: f32 = 1.0 / 70.0;
+/// Time constant (s) of the indicator's drift back to the center: from the
+/// rim it's inside the stab zone after ~1.5 s of holding still.
+pub const CENTER_TIME: f32 = 1.2;
+/// Indicator inside this radius (fraction of the circle) = stab.
+pub const STAB_RADIUS: f32 = 0.3;
 /// Blade length (m) and how much thickness counts as touching.
 const BLADE: f32 = 1.05;
 const EDGE: f32 = 0.06;
-/// Swing arc (radians) either side of straight ahead.
+/// Slash arc (radians) either side of straight ahead.
 const ARC_START: f32 = -1.95;
 const ARC_END: f32 = 1.8;
+/// Stab: how far the hand drives forward (camera space z, m).
+const STAB_BACK: f32 = -0.22;
+const STAB_OUT: f32 = -0.85;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwingState {
@@ -49,30 +61,39 @@ pub enum SwingState {
 }
 
 impl SwingState {
-    fn duration(self) -> f32 {
-        match self {
-            SwingState::Idle => f32::INFINITY,
-            SwingState::Windup => 0.16,
-            SwingState::Release => 0.24,
-            SwingState::Recover => 0.3,
+    fn duration(self, kind: AttackKind) -> f32 {
+        match (self, kind) {
+            (SwingState::Idle, _) => f32::INFINITY,
+            (SwingState::Windup, AttackKind::Slash) => 0.16,
+            (SwingState::Release, AttackKind::Slash) => 0.24,
+            (SwingState::Windup, AttackKind::Stab) => 0.14,
+            (SwingState::Release, AttackKind::Stab) => 0.14,
+            (SwingState::Recover, _) => 0.3,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackKind {
+    Slash,
+    Stab,
 }
 
 #[derive(Resource)]
 pub struct Combat {
     /// Sword out (the demo toggles this; build tools are off while it's on).
     pub enabled: bool,
-    /// Direction of recent mouse motion, screen space (x right, y up).
-    pub aim: Vec2,
-    acc: Vec2,
+    /// Where the indicator is, inside the unit circle (x right, y up).
+    pub indicator: Vec2,
     pub state: SwingState,
+    pub kind: AttackKind,
     /// Progress through the current state, 0..1.
     pub t: f32,
-    /// The committed swing direction (screen space) of the current swing.
+    /// The committed slash direction (screen space) of the current attack.
     pub swing: Vec2,
-    /// Arc angle the release reached (Recover blends back from here).
-    end_angle: f32,
+    /// How far the release got (slash: arc angle; stab: 0..1 of the thrust);
+    /// Recover blends back from here.
+    reached: f32,
     hit_terrain: bool,
     hit: Vec<Entity>,
 }
@@ -81,12 +102,12 @@ impl Default for Combat {
     fn default() -> Self {
         Self {
             enabled: false,
-            aim: Vec2::NEG_Y,
-            acc: Vec2::ZERO,
+            indicator: Vec2::ZERO,
             state: SwingState::Idle,
+            kind: AttackKind::Stab,
             t: 0.0,
             swing: Vec2::NEG_Y,
-            end_angle: ARC_END,
+            reached: 0.0,
             hit_terrain: false,
             hit: Vec::new(),
         }
@@ -94,30 +115,42 @@ impl Default for Combat {
 }
 
 impl Combat {
-    /// Start a swing along screen direction `dir` (x right, y up), if not
-    /// already swinging. LMB calls this with the tracked aim.
-    pub fn attack(&mut self, dir: Vec2) -> bool {
+    /// Attack according to an indicator position (unit circle): a stab
+    /// inside `STAB_RADIUS`, otherwise a slash toward it. Ignored mid-attack.
+    /// LMB calls this with the live indicator; AI can call it directly.
+    pub fn attack(&mut self, indicator: Vec2) -> bool {
         if !self.enabled || self.state != SwingState::Idle {
             return false;
         }
-        self.swing = dir.normalize_or(Vec2::NEG_Y);
+        if indicator.length() < STAB_RADIUS {
+            self.kind = AttackKind::Stab;
+        } else {
+            self.kind = AttackKind::Slash;
+            let dir = indicator.normalize();
+            self.swing = if SWING_FOLLOWS_MOUSE { dir } else { -dir };
+        }
         self.state = SwingState::Windup;
         self.t = 0.0;
         self.hit.clear();
         self.hit_terrain = false;
         true
     }
+
+    /// What an attack right now would be.
+    pub fn next_attack(&self) -> AttackKind {
+        if self.indicator.length() < STAB_RADIUS { AttackKind::Stab } else { AttackKind::Slash }
+    }
 }
 
-/// Something a swing can hit: an upright capsule from its feet.
+/// Something an attack can hit: an upright capsule from its feet.
 #[derive(Component, Clone, Copy)]
 pub struct Hittable {
     pub radius: f32,
     pub height: f32,
 }
 
-/// A swing connected with `target`: the blade was moving in world
-/// direction `dir`, struck at `point`, swung by someone standing at `from`.
+/// An attack connected with `target`: the blade was moving in world
+/// direction `dir`, struck at `point`, wielded by someone standing at `from`.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CombatHit {
     pub target: Entity,
@@ -149,7 +182,7 @@ impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Combat>()
             .add_message::<CombatHit>()
-            .add_systems(Update, (attach_sword, track_aim, start_swing, swing).chain().after(TerrainSet));
+            .add_systems(Update, (attach_sword, move_indicator, start_attack, swing).chain().after(TerrainSet));
     }
 }
 
@@ -180,28 +213,26 @@ fn attach_sword(
     }
 }
 
-fn track_aim(time: Res<Time>, motion: Res<AccumulatedMouseMotion>, cursors: Query<&CursorOptions>, mut combat: ResMut<Combat>) {
-    if !locked(&cursors) {
-        return;
+/// Mouse motion pushes the indicator around its circle; it drifts back to
+/// the center over time.
+fn move_indicator(time: Res<Time>, motion: Res<AccumulatedMouseMotion>, cursors: Query<&CursorOptions>, mut combat: ResMut<Combat>) {
+    let mut p = combat.indicator * (-time.delta_secs() / CENTER_TIME).exp();
+    if locked(&cursors) {
+        // Screen y grows downward; the indicator's y is up.
+        p += Vec2::new(motion.delta.x, -motion.delta.y) * INDICATOR_GAIN;
     }
-    let decay = (-time.delta_secs() / AIM_DECAY).exp();
-    // Screen y grows downward; aim y is up.
-    combat.acc = combat.acc * decay + Vec2::new(motion.delta.x, -motion.delta.y);
-    if combat.acc.length() > AIM_THRESHOLD {
-        combat.aim = combat.acc.normalize();
-    }
+    combat.indicator = p.clamp_length_max(1.0);
 }
 
-fn start_swing(mouse: Res<ButtonInput<MouseButton>>, cursors: Query<&CursorOptions>, mut combat: ResMut<Combat>) {
-    if !locked(&cursors) || !mouse.just_pressed(MouseButton::Left) {
-        return;
+fn start_attack(mouse: Res<ButtonInput<MouseButton>>, cursors: Query<&CursorOptions>, mut combat: ResMut<Combat>) {
+    if locked(&cursors) && mouse.just_pressed(MouseButton::Left) {
+        let at = combat.indicator;
+        combat.attack(at);
     }
-    let dir = if SWING_FOLLOWS_MOUSE { combat.aim } else { -combat.aim };
-    combat.attack(dir);
 }
 
 /// Hand position and blade direction (camera space) at arc angle `a` for a
-/// swing along screen direction `d`: the blade sweeps in the plane spanned
+/// slash along screen direction `d`: the blade sweeps in the plane spanned
 /// by "straight ahead" and `d`.
 fn arc_pose(d: Vec2, a: f32) -> (Vec3, Vec3) {
     let d3 = Vec3::new(d.x, d.y, 0.0);
@@ -209,6 +240,14 @@ fn arc_pose(d: Vec2, a: f32) -> (Vec3, Vec3) {
     let blade = (fwd * a.cos() + d3 * a.sin()).normalize();
     let hand = Vec3::new(0.05, -0.2, -0.45) + d3 * 0.18 * a.sin() + fwd * 0.08 * a.cos();
     (hand, blade)
+}
+
+/// Stab pose at thrust progress `p` (0 = drawn back, 1 = fully extended):
+/// the blade points at the crosshair, the hand drives forward and in.
+fn stab_pose(p: f32) -> (Vec3, Vec3) {
+    let hand = Vec3::new(0.12 * (1.0 - p) + 0.03, -0.17 + 0.05 * p, STAB_BACK + (STAB_OUT - STAB_BACK) * p);
+    let aim = Vec3::new(0.0, -0.02, -3.0);
+    (hand, (aim - hand).normalize())
 }
 
 /// Guard pose: sword held low right, tip up and in.
@@ -244,25 +283,40 @@ fn swing(
     }
 
     let dt = time.delta_secs().min(0.05);
+    let kind = combat.kind;
     let t_prev = combat.t;
-    combat.t += dt / combat.state.duration();
+    combat.t += dt / combat.state.duration(kind);
     let d = combat.swing;
     let angle = |t: f32| ARC_START + (ARC_END - ARC_START) * ease(t);
+    // The pose at release progress `r` (slash: arc angle; stab: thrust 0..1).
+    let release_pose = |r: f32| match kind {
+        AttackKind::Slash => arc_pose(d, r),
+        AttackKind::Stab => stab_pose(r),
+    };
 
     let pose = match combat.state {
         SwingState::Idle => rest_pose(),
-        SwingState::Windup => blend(rest_pose(), arc_pose(d, ARC_START), ease(combat.t)),
+        SwingState::Windup => blend(rest_pose(), release_pose(if kind == AttackKind::Slash { ARC_START } else { 0.0 }), ease(combat.t)),
         SwingState::Release => {
-            // Sweep the edge from last frame's angle to this one in sub-steps.
-            let (a0, a1) = (angle(t_prev), angle(combat.t.min(1.0)));
+            let progress = |t: f32| match kind {
+                AttackKind::Slash => angle(t),
+                // A thrust accelerates out (ease-in), it doesn't drift.
+                AttackKind::Stab => t.clamp(0.0, 1.0).powf(1.6),
+            };
+            let (r0, r1) = (progress(t_prev), progress(combat.t.min(1.0)));
+            combat.reached = r1;
+            // Sweep the blade from last frame's pose to this one in sub-steps.
             for k in 1..=4 {
-                let a = a0 + (a1 - a0) * k as f32 / 4.0;
-                let (hand, blade) = arc_pose(d, a);
+                let r = r0 + (r1 - r0) * k as f32 / 4.0;
+                let (hand, blade) = release_pose(r);
                 let hand_w = cam.transform_point(hand);
                 let blade_w = cam.rotation() * blade;
                 let tip_w = hand_w + blade_w * BLADE;
-                // Which way the edge is moving (d/da of the blade direction).
-                let motion_w = (cam.rotation() * (Vec3::NEG_Z * -a.sin() + Vec3::new(d.x, d.y, 0.0) * a.cos())).normalize_or_zero();
+                // Which way the blade is moving.
+                let motion_w = match kind {
+                    AttackKind::Slash => (cam.rotation() * (Vec3::NEG_Z * -r.sin() + Vec3::new(d.x, d.y, 0.0) * r.cos())).normalize_or_zero(),
+                    AttackKind::Stab => blade_w,
+                };
 
                 for (e, tf, h) in &targets {
                     if combat.hit.contains(&e) {
@@ -278,35 +332,30 @@ fn swing(
                 }
                 if !combat.hit_terrain {
                     if let Some(hit) = terrain.raycast(hand_w, blade_w, BLADE) {
-                        // Bite into the terrain along the swing, then bounce off.
-                        let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, motion_w, 0.55);
-                        terrain.sculpt(Shape::Slash(mark), Brush::Remove);
+                        // Bite into the terrain, then bounce off.
+                        let mark = match kind {
+                            AttackKind::Slash => Shape::Slash(Slash::new(SlashKind::Sword, hit.point, hit.normal, motion_w, 0.55)),
+                            AttackKind::Stab => Shape::Sphere { center: hit.point - hit.normal * 0.05, radius: 0.2 },
+                        };
+                        terrain.sculpt(mark, Brush::Remove);
                         combat.hit_terrain = true;
-                        combat.end_angle = a;
+                        combat.reached = r;
                         combat.state = SwingState::Recover;
                         combat.t = 0.0;
                         break;
                     }
                 }
             }
-            if combat.state == SwingState::Release {
-                combat.end_angle = a1;
-                arc_pose(d, a1)
-            } else {
-                arc_pose(d, combat.end_angle)
-            }
+            release_pose(combat.reached)
         }
-        SwingState::Recover => blend(arc_pose(d, combat.end_angle), rest_pose(), ease(combat.t)),
+        SwingState::Recover => blend(release_pose(combat.reached), rest_pose(), ease(combat.t)),
     };
 
     if combat.t >= 1.0 {
         combat.t = 0.0;
         combat.state = match combat.state {
             SwingState::Windup => SwingState::Release,
-            SwingState::Release => {
-                combat.end_angle = ARC_END;
-                SwingState::Recover
-            }
+            SwingState::Release => SwingState::Recover,
             _ => SwingState::Idle,
         };
     }
@@ -314,8 +363,11 @@ fn swing(
     let (hand, blade) = pose;
     sword_tf.translation = hand;
     // Blade along the pose direction, its flat facing the swing plane.
-    let edge = Vec3::new(d.x, d.y, 0.0).cross(Vec3::NEG_Z).normalize_or(Vec3::X);
-    let x = edge.reject_from(blade).normalize_or(blade.any_orthonormal_vector());
+    let side = match kind {
+        AttackKind::Slash => Vec3::new(d.x, d.y, 0.0).cross(Vec3::NEG_Z),
+        AttackKind::Stab => Vec3::X,
+    };
+    let x = side.reject_from(blade).normalize_or(blade.any_orthonormal_vector());
     sword_tf.rotation = Quat::from_mat3(&Mat3::from_cols(x, blade, x.cross(blade)));
 }
 
@@ -336,5 +388,23 @@ mod tests {
         let slash = hit(Vec3::X);
         let p = slash.push_dir();
         assert!(p.z < 0.0 && p.x > 0.5, "slash should push away and right, got {p}");
+    }
+
+    #[test]
+    fn indicator_picks_stab_or_slash() {
+        let mut c = Combat { enabled: true, ..default() };
+        assert!(c.attack(Vec2::new(0.1, 0.05)));
+        assert_eq!(c.kind, AttackKind::Stab);
+        let mut c = Combat { enabled: true, ..default() };
+        assert!(c.attack(Vec2::new(0.0, -0.8)));
+        assert_eq!(c.kind, AttackKind::Slash);
+        assert!(c.swing.y < -0.99);
+    }
+
+    #[test]
+    fn indicator_settles_into_the_stab_zone_when_still() {
+        // From the rim, holding still for 1.5 s lands inside the stab zone.
+        let at = (-1.5 / CENTER_TIME).exp();
+        assert!(at < STAB_RADIUS, "after 1.5 s the indicator is at {at:.2}");
     }
 }
