@@ -9,10 +9,10 @@ cargo test -p facet            # engine tests
 ```
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
-to move, jump and sprint · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
+to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
 1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake.
 
-**Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.5), `--interp 0..1`
+**Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
 (screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world).
 
@@ -29,48 +29,34 @@ to move, jump and sprint · F to fly · LMB dig · RMB build a stone (one face t
   - `palette`: material colors (top/side per material)
 - `crates/demo`: a sandbox game (tools, HUD, water)
 
+## Level of detail
+
+Chunks are laid out as an octree around the player (`terrain::layout`). A chunk
+splits into 8 finer chunks while it's closer than `lod_split` (3) of its own
+sizes. At the default 0.25 m voxels that gives:
+- 0.25 m detail out to about 48 m
+- 0.5 m out to about 96 m
+- 1 m out to about 192 m
+- 2 m out to the 256 m view edge
+
+Only full-detail chunks keep editable data and collision. A coarse chunk is
+generated from every 2^lod-th sample with the edited full-detail samples
+beneath it copied in, so builds and digs stay visible from afar. It's meshed
+once and the data is dropped. Short skirts on every chunk-boundary edge hide the
+hairline cracks where detail levels meet. When you move, the previous layout's
+meshes stay on screen until the new layout is built.
+
 ## How a frame works
 
-1. **stream**: chunks within `view_radius` of the `StreamAnchor` that aren't loaded yet get generation tasks.
-2. **finish_gen**: finished chunks with a surface are marked dirty.
-3. **start_meshing**: dirty chunks are meshed on worker threads, nearest first; edits skip the queue.
-4. **finish_mesh**: the new mesh replaces the old one and the chunk's collision triangles are updated. A result is dropped if the chunk was edited again while it was being meshed.
-5. **finish_colliders**: only chunks within `collision_distance` (24 m) keep collision triangles on the CPU. When you walk near a chunk, a collision-only rebuild runs for it.
-
-## Stone building
-
-Stone and brick build as *stones*: upright blocks, one flat face turned toward
-you, placed wherever you aim. There's no grid, and blocks may overlap freely; the
-only refusal is building into yourself. Each placed block gets a stone id on the
-samples it covers.
-
-Stones are simply merged into the terrain. They keep their rounded edges, so
-where two meet there's a natural notch.
-
-## Slash marks
-
-`Shape::Slash` (in `slash.rs`) carves strike marks with `Brush::Remove`. A strike
-ray-traces to the first solid surface and lays the mark along that surface,
-oriented by the swing direction.
-- **Sword:** one long, slightly bowed gash.
-- **Claws:** parallel raking gouges.
-
-Strokes taper to points at both ends, and their elliptical cross-section sets
-width and depth independently. Use `Slash::new(kind, point, normal, swing, size)`
-for anything that strikes terrain, whether that's the player or monsters. Marks
-much narrower than about one voxel (0.5 m by default) can't show, so claws read
-best at `--voxel 0.33`.
-
-## Ambient occlusion
-
-Each facet gets baked ambient occlusion in the mesher. The density field is
-sampled in a wide cone just outside the facet, and enclosed facets are darkened:
-the notches between placed stones, the bases of walls and cliffs, and cave walls.
-Open terrain is left untouched. Tune it with `Palette::ao_strength` and
-`ao_radius`. Every facet is still one flat color.
-
-Generators, view distance and world height are all in **meters**, so changing
-the voxel size changes only how fine the triangles are, never the world's shape.
+1. **stream**: when the player crosses a chunk, recompute the layout and queue
+   any chunks that are missing, nearest first.
+2. **finish_gen** and **start_meshing**: full-detail data and meshes, built on
+   worker threads. Edits skip the queue.
+3. **finish_mesh** and **finish_coarse**: new meshes go into the scene, and
+   full-detail chunks update their collision.
+4. **finish_colliders**: only chunks within `collision_distance` (24 m) keep
+   collision triangles.
+5. **retire**: the old layout's meshes are dropped once the new one is ready.
 
 Each chunk stores 33³ samples, duplicating its +x/+y/+z border, so every chunk
 meshes without looking at its neighbours. Edits write to every copy of a sample.

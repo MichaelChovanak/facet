@@ -141,7 +141,7 @@ fn auto_shot(
     shot.timer += time.delta_secs();
     // --stamp: build a few cubes ahead of the camera to eyeball the brush.
     if !*stamped && shot.timer > 1.0 && std::env::args().any(|a| a == "--stamp") {
-        let eye = body.translation + Vec3::Y * fp.tuning.eye_height;
+        let eye = body.translation + Vec3::Y * fp.eye_height();
         let fwd = Quat::from_rotation_y(fp.yaw) * Vec3::NEG_Z;
         let mut n = 0;
         // A stone wall (left) and a brick wall (right): 3 staggered courses of

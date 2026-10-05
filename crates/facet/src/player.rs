@@ -20,6 +20,8 @@ pub struct FirstPerson {
     pub flying: bool,
     /// Waiting for terrain under the spawn point before dropping in.
     pub placed: bool,
+    /// Legs tucked (in the air) / crouching (on the ground): shorter capsule.
+    pub crouched: bool,
     pub tuning: Tuning,
 }
 
@@ -27,9 +29,13 @@ pub struct FirstPerson {
 pub struct Tuning {
     pub radius: f32,
     pub height: f32,
-    pub eye_height: f32,
+    /// Capsule height while crouched / legs tucked.
+    pub crouch_height: f32,
+    /// Eye position below the top of the capsule.
+    pub eye_below_top: f32,
     pub walk_speed: f32,
     pub sprint_speed: f32,
+    pub crouch_speed: f32,
     pub fly_speed: f32,
     pub jump_speed: f32,
     pub gravity: f32,
@@ -45,11 +51,14 @@ impl Default for Tuning {
         Self {
             radius: 0.35,
             height: 1.8,
-            eye_height: 1.65,
+            crouch_height: 1.1,
+            eye_below_top: 0.15,
             walk_speed: 5.0,
             sprint_speed: 9.0,
+            crouch_speed: 2.5,
             fly_speed: 25.0,
-            jump_speed: 6.5,
+            // Clears ~1.3 m ledges; tucking the legs mid-air adds ~0.7 m more.
+            jump_speed: 6.0,
             gravity: 20.0,
             ground_accel: 14.0,
             air_accel: 3.0,
@@ -68,12 +77,23 @@ impl Default for FirstPerson {
             grounded: false,
             flying: false,
             placed: false,
+            crouched: false,
             tuning: Tuning::default(),
         }
     }
 }
 
 impl FirstPerson {
+    /// Current capsule height (shorter while crouched).
+    pub fn height(&self) -> f32 {
+        if self.crouched { self.tuning.crouch_height } else { self.tuning.height }
+    }
+
+    /// Eye height above the feet.
+    pub fn eye_height(&self) -> f32 {
+        self.height() - self.tuning.eye_below_top
+    }
+
     pub fn look_dir(&self) -> Vec3 {
         Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0) * Vec3::NEG_Z
     }
@@ -128,28 +148,33 @@ fn look(
         for child in children.iter() {
             if let Ok(mut cam) = cams.get_mut(child) {
                 cam.rotation = Quat::from_rotation_x(fp.pitch);
-                cam.translation = Vec3::Y * fp.tuning.eye_height;
+                cam.translation = Vec3::Y * fp.eye_height();
             }
         }
     }
 }
 
-/// Hold the player in the air until the terrain under them has meshed, then
-/// drop them onto the surface.
-fn place_on_ground(terrain: Res<Terrain>, mut players: Query<(&mut FirstPerson, &mut Transform)>) {
+/// Bring a newly spawned (or respawning) player down onto the terrain.
+/// Collision only exists at full detail, which follows the player, so while
+/// the ground under them isn't ready they sink steadily toward it; once it
+/// is, they're dropped onto the surface.
+fn place_on_ground(time: Res<Time>, terrain: Res<Terrain>, mut players: Query<(&mut FirstPerson, &mut Transform)>) {
     for (mut fp, mut tf) in &mut players {
         if fp.placed {
             continue;
         }
-        let top = Vec3::new(tf.translation.x, 400.0, tf.translation.z);
-        let below = terrain.chunk_at(tf.translation.with_y(0.0));
-        if !terrain.colliders.keys().any(|c| c.x == below.x && c.z == below.z) {
-            continue;
+        let top = Vec3::new(tf.translation.x, tf.translation.y + 64.0, tf.translation.z);
+        let column = terrain.chunk_at(tf.translation);
+        let ready = terrain.colliders.keys().any(|c| c.x == column.x && c.z == column.z);
+        if ready {
+            if let Some(hit) = terrain.raycast(top, Vec3::NEG_Y, 200.0) {
+                tf.translation = hit.point + Vec3::Y * 0.2;
+                fp.placed = true;
+                fp.velocity = Vec3::ZERO;
+                continue;
+            }
         }
-        if let Some(hit) = terrain.raycast(top, Vec3::NEG_Y, 800.0) {
-            tf.translation = hit.point + Vec3::Y * 0.2;
-            fp.placed = true;
-        }
+        tf.translation.y = (tf.translation.y - 40.0 * time.delta_secs()).max(-90.0);
     }
 }
 
@@ -190,7 +215,9 @@ fn walk(
         }
 
         let mut feet = tf.translation;
-        step_walking(&mut fp, &mut feet, input, keys.just_pressed(KeyCode::Space), sprint, dt, &terrain, &mut contacts);
+        let crouch = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+        let moves = Moves { input, jump: keys.just_pressed(KeyCode::Space), sprint, crouch };
+        step_walking(&mut fp, &mut feet, moves, dt, &terrain, &mut contacts);
         tf.translation = feet;
 
         // Fell out of the world (e.g. dug through the bottom): try again.
@@ -201,24 +228,52 @@ fn walk(
     }
 }
 
+/// One frame's movement intent.
+#[derive(Clone, Copy, Default)]
+pub struct Moves {
+    /// x = strafe right, y = forward.
+    pub input: Vec2,
+    /// Jump pressed this frame.
+    pub jump: bool,
+    pub sprint: bool,
+    /// Crouch held: on the ground, crouch; in the air, tuck the legs up.
+    pub crouch: bool,
+}
+
 /// One frame of walking physics (no input devices, no ECS: testable).
-#[allow(clippy::too_many_arguments)]
-pub fn step_walking(
-    fp: &mut FirstPerson,
-    feet: &mut Vec3,
-    input: Vec2,
-    jump: bool,
-    sprint: bool,
-    dt: f32,
-    terrain: &Terrain,
-    contacts: &mut Vec<Contact>,
-) {
+pub fn step_walking(fp: &mut FirstPerson, feet: &mut Vec3, moves: Moves, dt: f32, terrain: &Terrain, contacts: &mut Vec<Contact>) {
+    let Moves { input, jump, sprint, crouch } = moves;
     let t = fp.tuning.clone();
     unstick(terrain, feet, fp);
+
+    // Crouch / tuck. In the air the legs pull up (feet rise, head stays), which
+    // is what lets a crouch-jump clear ledges higher than a plain jump.
+    let tuck = t.height - t.crouch_height;
+    if crouch && !fp.crouched {
+        fp.crouched = true;
+        if !fp.grounded {
+            feet.y += tuck;
+        }
+    } else if !crouch && fp.crouched {
+        // Stand back up only if there's room: grow upward on the ground,
+        // extend the legs downward in the air.
+        let target = if fp.grounded { *feet } else { *feet - Vec3::Y * tuck };
+        if capsule_fits(terrain, target, t.radius, t.height, contacts) {
+            *feet = target;
+            fp.crouched = false;
+        }
+    }
     // Horizontal: accelerate toward the wished velocity.
     let rot = Quat::from_rotation_y(fp.yaw);
     let wish_dir = (rot * Vec3::new(input.x, 0.0, -input.y)).normalize_or_zero();
-    let wish = wish_dir * if sprint { t.sprint_speed } else { t.walk_speed };
+    let speed = if fp.crouched && fp.grounded {
+        t.crouch_speed
+    } else if sprint {
+        t.sprint_speed
+    } else {
+        t.walk_speed
+    };
+    let wish = wish_dir * speed;
     let accel = if fp.grounded { t.ground_accel } else { t.air_accel };
     let horiz = fp.velocity.xz().lerp(wish.xz(), (accel * dt).min(1.0));
     fp.velocity.x = horiz.x;
@@ -257,7 +312,7 @@ pub fn step_walking(
 /// nothing would push back (and the player falls through), so lift them to
 /// the first spot above where their whole body fits.
 fn unstick(terrain: &Terrain, feet: &mut Vec3, fp: &mut FirstPerson) {
-    let (r, h) = (fp.tuning.radius, fp.tuning.height);
+    let (r, h) = (fp.tuning.radius, fp.height());
     let buried = |f: Vec3| terrain.density(f + Vec3::Y * r) > 0.0 || terrain.density(f + Vec3::Y * (h - r)) > 0.0;
     if !buried(*feet) {
         return;
@@ -274,10 +329,16 @@ fn unstick(terrain: &Terrain, feet: &mut Vec3, fp: &mut FirstPerson) {
     }
 }
 
+/// Would a capsule of this height stand at `feet` without touching terrain?
+fn capsule_fits(terrain: &Terrain, feet: Vec3, radius: f32, height: f32, contacts: &mut Vec<Contact>) -> bool {
+    terrain.capsule_contacts(feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius, contacts);
+    contacts.iter().all(|c| c.depth < 0.02)
+}
+
 /// Push the capsule out of the terrain, deepest contact first.
 fn resolve(terrain: &Terrain, feet: &mut Vec3, fp: &mut FirstPerson, contacts: &mut Vec<Contact>) {
     let t = &fp.tuning;
-    let (r, h, walkable) = (t.radius, t.height, t.walkable);
+    let (r, h, walkable) = (t.radius, fp.height(), t.walkable);
     for _ in 0..6 {
         let a = *feet + Vec3::Y * r;
         let b = *feet + Vec3::Y * (h - r);
@@ -330,7 +391,7 @@ mod tests {
     fn run(fp: &mut FirstPerson, feet: &mut Vec3, terrain: &Terrain, input: Vec2, frames: usize) {
         let mut contacts = Vec::new();
         for _ in 0..frames {
-            step_walking(fp, feet, input, false, false, 1.0 / 60.0, terrain, &mut contacts);
+            step_walking(fp, feet, Moves { input, ..default() }, 1.0 / 60.0, terrain, &mut contacts);
         }
     }
 
@@ -403,5 +464,55 @@ mod tests {
         assert!(cube.distance(toward * 1.0).abs() < 1e-4);
         // ...while a corner, not a face, points along +x.
         assert!(cube.distance(Vec3::X * 1.0) < -0.2);
+    }
+
+    /// Run up to a ledge `rise` m high and jump at it, optionally tucking the
+    /// legs. Returns where the feet end up.
+    fn jump_at_ledge(rise: f32, tuck: bool) -> Vec3 {
+        // Fine voxels, like the game: a coarse world bevels the ledge's edge
+        // into a ramp you can simply walk up.
+        let palette = Palette::default();
+        let voxel = 0.25;
+        let mut terrain = Terrain::new(Arc::new(Flat { height: GROUND }), MeshSettings { voxel_size: voxel, interpolation: 1.0 });
+        let span = CHUNK as f32 * voxel;
+        for z in (-30.0 / span).floor() as i32..=1 {
+            for y in -1..=(24.0 / span) as i32 {
+                for x in (-22.0 / span).floor() as i32..=1 {
+                    terrain.load_now(IVec3::new(x, y, z), &palette);
+                }
+            }
+        }
+        // A 1.5 m wall-topped ledge: a long box whose top is 1.5 m above ground.
+        let ledge = Shape::Box { center: Vec3::new(-8.0, GROUND + rise - 2.0, -17.0), half: Vec3::new(6.0, 2.0, 8.0), rotation: Quat::IDENTITY };
+        assert!(terrain.sculpt(ledge, Brush::Add(crate::palette::mat::STONE)));
+        for c in terrain.dirty_chunks().collect::<Vec<_>>() {
+            terrain.remesh_now(c, &palette);
+        }
+        let mut fp = FirstPerson { placed: true, ..default() };
+        let mut feet = Vec3::new(-8.0, GROUND, -6.0);
+        let mut contacts = Vec::new();
+        let dt = 1.0 / 60.0;
+        for frame in 0..180 {
+            let moves = Moves {
+                input: Vec2::Y, // forward = -z, toward the ledge
+                jump: frame == 20,
+                crouch: tuck && (21..60).contains(&frame),
+                ..default()
+            };
+            step_walking(&mut fp, &mut feet, moves, dt, &terrain, &mut contacts);
+        }
+        feet
+    }
+
+    #[test]
+    fn crouch_jump_clears_a_ledge_a_plain_jump_cannot() {
+        // One placed block (1.5 m): too high for a plain jump, fine tucked.
+        let plain = jump_at_ledge(1.5, false);
+        assert!(plain.y < GROUND + 1.0, "a plain jump shouldn't make a 1.5 m ledge (feet at {plain})");
+        let tucked = jump_at_ledge(1.5, true);
+        assert!((tucked.y - (GROUND + 1.5)).abs() < 0.1, "a crouch-jump should land on 1.5 m (feet at {tucked})");
+        // 1.25 blocks.
+        let high = jump_at_ledge(1.875, true);
+        assert!((high.y - (GROUND + 1.875)).abs() < 0.1, "a crouch-jump should land on 1.875 m (feet at {high})");
     }
 }

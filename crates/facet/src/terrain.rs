@@ -1,14 +1,22 @@
 //! `Terrain` resource + the streaming/meshing pipeline.
 //!
+//! LEVEL OF DETAIL: chunks are laid out as an octree around the
+//! `StreamAnchor` (see [`layout`]): full detail (lod 0) close by, then rings
+//! of chunks that are 2x, 4x, 8x larger and sample 2x, 4x, 8x more coarsely.
+//! Only lod 0 keeps editable data (`Terrain::chunks`); coarse chunks are
+//! generated, overlaid with any edits beneath them, meshed and forgotten.
+//!
 //! Per frame, in order:
-//!   1. `stream`       pick chunks around the `StreamAnchor`, start generation
-//!                     tasks for missing ones, unload far ones
-//!   2. `finish_gen`   collect generated chunks and mark them dirty
-//!   3. `start_meshing` start a mesh task for each dirty chunk (nearest first)
-//!   4. `finish_mesh`  swap finished meshes into the scene + collision set
-//!   5. `finish_colliders` collision-only rebuilds for chunks the player
-//!                     walked close to (only nearby chunks keep triangles
-//!                     on the CPU; far ones exist only on the GPU)
+//!   1. `stream`       on anchor moves recompute the layout; start generation
+//!                     (lod 0) and generate+mesh tasks (coarse), nearest first
+//!   2. `finish_gen`   collect generated lod-0 chunks and mark them dirty
+//!   3. `start_meshing` start a mesh task for each dirty lod-0 chunk
+//!   4. `finish_mesh`  swap finished lod-0 meshes in + collision set
+//!   5. `finish_coarse` swap finished coarse meshes in
+//!   6. `finish_colliders` collision-only rebuilds for chunks the player
+//!                     walked close to
+//!   7. `retire`       drop the previous layout's meshes once the new one is
+//!                     built (so moving never opens holes)
 //!
 //! Generation and meshing both run on the async compute pool. A chunk's
 //! `version` goes up on every change, and a finished mesh whose version is
@@ -206,29 +214,32 @@ pub struct TerrainConfig {
     pub collision_distance: f32,
     pub max_gen_tasks: usize,
     pub max_mesh_tasks: usize,
+    /// Coarsest level of detail (each level halves the sample density).
+    pub lod_levels: u8,
+    /// A chunk splits into finer ones while closer than this many of its
+    /// own sizes: bigger = more full detail, more triangles.
+    pub lod_split: f32,
 }
 
 impl Default for TerrainConfig {
     fn default() -> Self {
-        Self { view_distance: 256.0, min_y: -96.0, max_y: 160.0, collision_distance: 24.0, max_gen_tasks: 32, max_mesh_tasks: 32 }
+        Self {
+            view_distance: 256.0,
+            min_y: -96.0,
+            max_y: 160.0,
+            collision_distance: 24.0,
+            max_gen_tasks: 32,
+            max_mesh_tasks: 32,
+            lod_levels: 3,
+            lod_split: 3.0,
+        }
     }
 }
 
 impl TerrainConfig {
-    /// Load radius in chunks for a given voxel size.
-    pub fn chunk_radius(&self, voxel: f32) -> i32 {
-        (self.view_distance / (CHUNK as f32 * voxel)).ceil() as i32
-    }
-
     /// Collision radius in chunks for a given voxel size.
     pub fn collision_radius(&self, voxel: f32) -> i32 {
         (self.collision_distance / (CHUNK as f32 * voxel)).ceil() as i32
-    }
-
-    /// Inclusive chunk-y range covering `min_y..max_y`.
-    pub fn chunk_y_range(&self, voxel: f32) -> (i32, i32) {
-        let span = CHUNK as f32 * voxel;
-        ((self.min_y / span).floor() as i32, (self.max_y / span).ceil() as i32)
     }
 }
 
@@ -237,15 +248,44 @@ impl TerrainConfig {
 #[derive(Resource)]
 pub struct TerrainMaterial(pub Handle<StandardMaterial>);
 
+/// A rendered chunk: `lod` 0 is full detail (the editable data in
+/// `Terrain::chunks`); level k samples every 2^k voxels and is 2^k times
+/// larger, so its `pos` is in units of that larger chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChunkKey {
+    pub lod: u8,
+    pub pos: IVec3,
+}
+
 #[derive(Resource, Default)]
 struct Jobs {
     generating: HashMap<IVec3, Task<ChunkData>>,
     mesh: HashMap<IVec3, (u64, Task<ChunkMesh>)>,
     colliders: HashMap<IVec3, (u64, Task<Vec<[Vec3; 3]>>)>,
-    entities: HashMap<IVec3, Entity>,
+    /// Coarse (lod > 0) chunks: generated and meshed in one task.
+    coarse: HashMap<ChunkKey, Task<ChunkMesh>>,
+    entities: HashMap<ChunkKey, Entity>,
+    /// The chunk layout currently wanted (from the last anchor move).
+    want0: HashSet<IVec3>,
+    want_coarse: HashSet<ChunkKey>,
+    /// Still to start, nearest first.
+    queue0: Vec<IVec3>,
+    queue_coarse: Vec<ChunkKey>,
+    /// Meshes from the previous layout, kept on screen until the new layout
+    /// has finished building so moving never opens holes.
+    retiring: Vec<Entity>,
+    retiring_for: f32,
     anchor: Option<IVec3>,
-    /// Every chunk in range is loaded (skip the scan until the anchor moves).
-    settled: bool,
+}
+
+impl Jobs {
+    fn busy(&self) -> bool {
+        !(self.queue0.is_empty()
+            && self.queue_coarse.is_empty()
+            && self.generating.is_empty()
+            && self.coarse.is_empty()
+            && self.mesh.is_empty())
+    }
 }
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -266,7 +306,9 @@ impl Plugin for TerrainPlugin {
             .add_systems(Startup, setup_material)
             .add_systems(
                 Update,
-                (stream, finish_gen, start_meshing, finish_mesh, finish_colliders).chain().in_set(TerrainSet),
+                (stream, finish_gen, start_meshing, finish_mesh, finish_coarse, finish_colliders, retire)
+                    .chain()
+                    .in_set(TerrainSet),
             );
     }
 }
@@ -281,114 +323,261 @@ fn setup_material(mut commands: Commands, mut materials: ResMut<Assets<StandardM
     commands.insert_resource(TerrainMaterial(handle));
 }
 
-fn in_range(c: IVec3, center: IVec3, r: i32) -> bool {
-    let d = (c - center).xz();
-    d.length_squared() <= r * r
-}
-
 /// Inside the square of chunk columns that keep collision triangles.
 fn near(c: IVec3, center: IVec3, r: i32) -> bool {
     let d = (c - center).xz().abs();
     d.x <= r && d.y <= r
 }
 
+/// World-space size of a chunk at `lod`.
+fn span(voxel: f32, lod: u8) -> f32 {
+    CHUNK as f32 * voxel * (1u32 << lod) as f32
+}
+
+/// Distance from `p` to the box `[min, min + size]`.
+fn box_distance(p: Vec3, min: Vec3, size: f32) -> f32 {
+    (min - p).max(p - (min + size)).max(Vec3::ZERO).length()
+}
+
+/// The chunk layout around `anchor`: an octree whose cells split into 8
+/// finer ones while closer than `lod_split` cell-sizes. Full detail near the
+/// anchor, coarser rings farther out, tiling space with no overlaps or gaps.
+pub fn layout(anchor: Vec3, voxel: f32, config: &TerrainConfig) -> Vec<ChunkKey> {
+    let top = config.lod_levels;
+    let root = span(voxel, top);
+    let mut out = Vec::new();
+    let r = (config.view_distance / root).ceil() as i32 + 1;
+    let (cx, cz) = ((anchor.x / root).floor() as i32, (anchor.z / root).floor() as i32);
+    let (y0, y1) = ((config.min_y / root).floor() as i32, (config.max_y / root).ceil() as i32 - 1);
+    fn visit(key: ChunkKey, anchor: Vec3, voxel: f32, config: &TerrainConfig, out: &mut Vec<ChunkKey>) {
+        let size = span(voxel, key.lod);
+        let min = key.pos.as_vec3() * size;
+        if min.y > config.max_y || min.y + size < config.min_y {
+            return;
+        }
+        // Horizontal view distance.
+        let flat = box_distance(anchor.with_y(0.0), min.with_y(0.0), size);
+        if flat > config.view_distance {
+            return;
+        }
+        if key.lod > 0 && box_distance(anchor, min, size) < config.lod_split * size {
+            for i in 0..8 {
+                let child = key.pos * 2 + IVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+                visit(ChunkKey { lod: key.lod - 1, pos: child }, anchor, voxel, config, out);
+            }
+        } else {
+            out.push(key);
+        }
+    }
+    for z in cz - r..=cz + r {
+        for x in cx - r..=cx + r {
+            for y in y0..=y1 {
+                visit(ChunkKey { lod: top, pos: IVec3::new(x, y, z) }, anchor, voxel, config, &mut out);
+            }
+        }
+    }
+    out
+}
+
 fn stream(
-    mut commands: Commands,
     mut terrain: ResMut<Terrain>,
     mut jobs: ResMut<Jobs>,
     config: Res<TerrainConfig>,
+    palette: Res<Palette>,
     anchors: Query<&GlobalTransform, With<StreamAnchor>>,
 ) {
     let Some(anchor) = anchors.iter().next() else { return };
-    let center = terrain.chunk_at(anchor.translation());
-    let radius = config.chunk_radius(terrain.voxel_size());
+    let anchor = anchor.translation();
+    let center = terrain.chunk_at(anchor);
+    let voxel = terrain.voxel_size();
     if jobs.anchor != Some(center) {
         jobs.anchor = Some(center);
-        jobs.settled = false;
-
-        // Unload chunks that fell out of range (with a 1-chunk hysteresis).
-        let far: Vec<IVec3> = terrain
-            .chunks
-            .keys()
-            .copied()
-            .filter(|c| !in_range(*c, center, radius + 1))
-            .collect();
-        for c in far {
-            if let Some(e) = jobs.entities.remove(&c) {
-                commands.entity(e).despawn();
-            }
-            terrain.colliders.remove(&c);
-            jobs.mesh.remove(&c);
-            terrain.dirty.remove(&c);
-            if !terrain.chunks[&c].edited {
-                terrain.chunks.remove(&c);
-            }
-        }
-        jobs.generating.retain(|c, _| in_range(*c, center, radius + 1));
-        // Edited chunks we kept in memory need meshes again once back in range.
-        let back: Vec<IVec3> = terrain
-            .chunks
-            .iter()
-            .filter(|(c, s)| s.data.has_surface() && in_range(**c, center, radius) && !jobs.entities.contains_key(*c))
-            .map(|(c, _)| *c)
-            .collect();
-        terrain.dirty.extend(back);
-
-        // Collision triangles: keep only near the anchor, rebuild ones that
-        // just came close (no re-render needed).
-        let cr = config.collision_radius(terrain.voxel_size());
-        terrain.colliders.retain(|c, _| near(*c, center, cr));
-        jobs.colliders.retain(|c, _| near(*c, center, cr));
-        let need: Vec<IVec3> = terrain
-            .chunks
-            .iter()
-            .filter(|(c, s)| {
-                near(**c, center, cr)
-                    && s.data.has_surface()
-                    && !terrain.colliders.contains_key(*c)
-                    && !terrain.dirty.contains(*c)
-                    && !jobs.mesh.contains_key(*c)
-                    && !jobs.colliders.contains_key(*c)
-            })
-            .map(|(c, _)| *c)
-            .collect();
-        let pool = AsyncComputeTaskPool::get();
-        for c in need {
-            let slot = &terrain.chunks[&c];
-            let (data, version, settings) = (slot.data.clone(), slot.version, terrain.settings);
-            let task = pool.spawn(async move { mesh_chunk(&data, c, &Palette::default(), settings).triangles });
-            jobs.colliders.insert(c, (version, task));
-        }
-    }
-    if jobs.settled || jobs.generating.len() >= config.max_gen_tasks {
-        return;
+        relayout(&mut terrain, &mut jobs, &config, anchor);
     }
 
-    let r = radius;
-    let (min_cy, max_cy) = config.chunk_y_range(terrain.voxel_size());
-    let mut missing = Vec::new();
-    for z in -r..=r {
-        for x in -r..=r {
-            if x * x + z * z > r * r {
-                continue;
-            }
-            for y in min_cy..=max_cy {
-                let c = IVec3::new(center.x + x, y, center.z + z);
-                if !terrain.chunks.contains_key(&c) && !jobs.generating.contains_key(&c) {
-                    missing.push(c);
+    // Start full-detail generation, nearest first.
+    let pool = AsyncComputeTaskPool::get();
+    while jobs.generating.len() < config.max_gen_tasks {
+        let Some(c) = jobs.queue0.pop() else { break };
+        if terrain.chunks.contains_key(&c) || jobs.generating.contains_key(&c) {
+            continue;
+        }
+        let generator = terrain.generator.clone();
+        jobs.generating.insert(c, pool.spawn(async move { generator.generate(c, voxel) }));
+    }
+
+    // Start coarse chunks: generate (overlaying any edits) and mesh in one go.
+    let palette = Arc::new(palette.clone());
+    while jobs.coarse.len() < config.max_mesh_tasks {
+        let Some(key) = jobs.queue_coarse.pop() else { break };
+        if jobs.entities.contains_key(&key) || jobs.coarse.contains_key(&key) {
+            continue;
+        }
+        let edits = edits_under(&terrain, key);
+        let (generator, palette) = (terrain.generator.clone(), palette.clone());
+        let settings = MeshSettings { voxel_size: voxel * (1u32 << key.lod) as f32, ..terrain.settings };
+        let task = pool.spawn(async move {
+            let mut data = generator.generate(key.pos, settings.voxel_size);
+            overlay_edits(&mut data, key, &edits);
+            let mut mesh = mesh_chunk(&data, key.pos, &palette, settings);
+            add_skirts(&mut mesh, key.pos, settings.voxel_size);
+            mesh
+        });
+        jobs.coarse.insert(key, task);
+    }
+}
+
+/// Recompute the wanted layout after the anchor moved.
+fn relayout(terrain: &mut Terrain, jobs: &mut Jobs, config: &TerrainConfig, anchor: Vec3) {
+    let voxel = terrain.voxel_size();
+    let keys = layout(anchor, voxel, config);
+    let want0: HashSet<IVec3> = keys.iter().filter(|k| k.lod == 0).map(|k| k.pos).collect();
+    let want_coarse: HashSet<ChunkKey> = keys.iter().filter(|k| k.lod > 0).copied().collect();
+
+    // Meshes no longer in the layout retire (stay visible until the new
+    // layout is built); their pending work is dropped.
+    let stale: Vec<ChunkKey> = jobs
+        .entities
+        .keys()
+        .copied()
+        .filter(|k| if k.lod == 0 { !want0.contains(&k.pos) } else { !want_coarse.contains(k) })
+        .collect();
+    for k in stale {
+        let e = jobs.entities.remove(&k).unwrap();
+        jobs.retiring.push(e);
+    }
+    jobs.retiring_for = 0.0;
+    jobs.coarse.retain(|k, _| want_coarse.contains(k));
+    jobs.generating.retain(|c, _| want0.contains(c));
+    jobs.mesh.retain(|c, _| want0.contains(c));
+
+    // Full-detail data outside the layout is dropped unless edited.
+    let gone: Vec<IVec3> = terrain.chunks.keys().copied().filter(|c| !want0.contains(c)).collect();
+    for c in gone {
+        terrain.colliders.remove(&c);
+        terrain.dirty.remove(&c);
+        if !terrain.chunks[&c].edited {
+            terrain.chunks.remove(&c);
+        }
+    }
+    // Edited chunks kept in memory need meshes again once back in the layout.
+    let back: Vec<IVec3> = want0
+        .iter()
+        .copied()
+        .filter(|c| terrain.chunks.get(c).is_some_and(|s| s.data.has_surface()) && !jobs.entities.contains_key(&ChunkKey { lod: 0, pos: *c }))
+        .collect();
+    terrain.dirty.extend(back);
+
+    // Queues, nearest last (they're popped from the back).
+    let dist0 = |c: &IVec3| box_distance(anchor, c.as_vec3() * span(voxel, 0), span(voxel, 0));
+    let mut queue0: Vec<IVec3> = want0.iter().copied().filter(|c| !terrain.chunks.contains_key(c)).collect();
+    queue0.sort_by(|a, b| dist0(b).total_cmp(&dist0(a)));
+    let distk = |k: &ChunkKey| box_distance(anchor, k.pos.as_vec3() * span(voxel, k.lod), span(voxel, k.lod));
+    let mut queue_coarse: Vec<ChunkKey> = want_coarse.iter().copied().filter(|k| !jobs.entities.contains_key(k)).collect();
+    queue_coarse.sort_by(|a, b| distk(b).total_cmp(&distk(a)));
+    jobs.queue0 = queue0;
+    jobs.queue_coarse = queue_coarse;
+    jobs.want0 = want0;
+    jobs.want_coarse = want_coarse;
+
+    // Collision triangles: keep only near the anchor, rebuild ones that just
+    // came close (no re-render needed).
+    let center = terrain.chunk_at(anchor);
+    let cr = config.collision_radius(voxel);
+    terrain.colliders.retain(|c, _| near(*c, center, cr));
+    jobs.colliders.retain(|c, _| near(*c, center, cr));
+    let need: Vec<IVec3> = terrain
+        .chunks
+        .iter()
+        .filter(|(c, s)| {
+            near(**c, center, cr)
+                && s.data.has_surface()
+                && !terrain.colliders.contains_key(*c)
+                && !terrain.dirty.contains(*c)
+                && !jobs.mesh.contains_key(*c)
+                && !jobs.colliders.contains_key(*c)
+        })
+        .map(|(c, _)| *c)
+        .collect();
+    let pool = AsyncComputeTaskPool::get();
+    for c in need {
+        let slot = &terrain.chunks[&c];
+        let (data, version, settings) = (slot.data.clone(), slot.version, terrain.settings);
+        let task = pool.spawn(async move { mesh_chunk(&data, c, &Palette::default(), settings).triangles });
+        jobs.colliders.insert(c, (version, task));
+    }
+}
+
+/// Edited full-detail chunks lying under a coarse chunk.
+fn edits_under(terrain: &Terrain, key: ChunkKey) -> Vec<(IVec3, Arc<ChunkData>)> {
+    let scale = 1i32 << key.lod;
+    let (lo, hi) = (key.pos * scale, (key.pos + IVec3::ONE) * scale);
+    terrain
+        .chunks
+        .iter()
+        .filter(|(c, s)| s.edited && c.cmpge(lo - IVec3::ONE).all() && c.cmple(hi).all())
+        .map(|(c, s)| (*c, s.data.clone()))
+        .collect()
+}
+
+/// Copy edited full-detail samples into a coarse chunk's samples (the coarse
+/// grid is every 2^lod-th full-detail sample), so far-away terrain still
+/// shows what the player built or dug.
+fn overlay_edits(data: &mut ChunkData, key: ChunkKey, edits: &[(IVec3, Arc<ChunkData>)]) {
+    let scale = 1i32 << key.lod;
+    let origin = chunk_origin(key.pos); // in coarse samples
+    for (c, fine) in edits {
+        let base = chunk_origin(*c); // in fine samples
+        for ly in 0..SAMPLES as i32 {
+            for lz in 0..SAMPLES as i32 {
+                for lx in 0..SAMPLES as i32 {
+                    let g = base + IVec3::new(lx, ly, lz);
+                    if g.x.rem_euclid(scale) != 0 || g.y.rem_euclid(scale) != 0 || g.z.rem_euclid(scale) != 0 {
+                        continue;
+                    }
+                    let l = g.div_euclid(IVec3::splat(scale)) - origin;
+                    if l.cmplt(IVec3::ZERO).any() || l.cmpgt(IVec3::splat(CHUNK)).any() {
+                        continue;
+                    }
+                    let (d, m) = fine.get(IVec3::new(lx, ly, lz));
+                    data.set(l, d, m);
                 }
             }
         }
     }
-    if missing.is_empty() {
-        jobs.settled = true;
-        return;
-    }
-    missing.sort_by_key(|c| (*c - center).length_squared());
-    let pool = AsyncComputeTaskPool::get();
-    for c in missing.into_iter().take(config.max_gen_tasks - jobs.generating.len()) {
-        let (generator, voxel) = (terrain.generator.clone(), terrain.voxel_size());
-        jobs.generating.insert(c, pool.spawn(async move { generator.generate(c, voxel) }));
+}
+
+/// Hang a short "skirt" off every surface edge that lies on the chunk's
+/// boundary, extruded back into the solid. Where a chunk meets one of a
+/// different detail level their surfaces don't quite match; the skirts fill
+/// the hairline cracks that would otherwise show the sky through the ground.
+pub fn add_skirts(mesh: &mut ChunkMesh, chunk: IVec3, voxel: f32) {
+    let min = chunk_origin(chunk).as_vec3() * voxel;
+    let max = min + CHUNK as f32 * voxel;
+    let eps = voxel * 1e-3;
+    let len = voxel * 1.0;
+    let on_plane = |p: Vec3, axis: usize, at: f32| (p[axis] - at).abs() < eps;
+    let n = mesh.positions.len() / 3;
+    for t in 0..n {
+        let pts: [Vec3; 3] = std::array::from_fn(|i| Vec3::from(mesh.positions[t * 3 + i]));
+        let normal = Vec3::from(mesh.normals[t * 3]);
+        let color = mesh.colors[t * 3];
+        for i in 0..3 {
+            let (a, b) = (pts[i], pts[(i + 1) % 3]);
+            let boundary = (0..3).any(|axis| {
+                (on_plane(a, axis, min[axis]) && on_plane(b, axis, min[axis])) || (on_plane(a, axis, max[axis]) && on_plane(b, axis, max[axis]))
+            });
+            if !boundary {
+                continue;
+            }
+            let (a2, b2) = (a - normal * len, b - normal * len);
+            // Both windings, so the skirt shows from either side.
+            for p in [a, b, b2, a, b2, a2, a, b2, b, a, a2, b2] {
+                mesh.positions.push(p.to_array());
+                mesh.normals.push(normal.to_array());
+                mesh.colors.push(color);
+            }
+        }
     }
 }
 
@@ -418,6 +607,10 @@ fn start_meshing(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: R
     let pool = AsyncComputeTaskPool::get();
     let palette = Arc::new(palette.clone());
     for c in dirty {
+        if !jobs.want0.contains(&c) {
+            terrain.dirty.remove(&c); // not shown at full detail right now
+            continue;
+        }
         let busy = jobs.mesh.len() >= config.max_mesh_tasks;
         // Edits near the player jump the queue even when it's full.
         let urgent = terrain.chunks.get(&c).is_some_and(|s| s.edited);
@@ -427,9 +620,32 @@ fn start_meshing(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: R
         terrain.dirty.remove(&c);
         let Some(slot) = terrain.chunks.get(&c) else { continue };
         let (data, version, settings, palette) = (slot.data.clone(), slot.version, terrain.settings, palette.clone());
-        let task = pool.spawn(async move { mesh_chunk(&data, c, &palette, settings) });
+        let task = pool.spawn(async move {
+            let mut mesh = mesh_chunk(&data, c, &palette, settings);
+            add_skirts(&mut mesh, c, settings.voxel_size);
+            mesh
+        });
         jobs.mesh.insert(c, (version, task)); // replaces (cancels) any older task
     }
+}
+
+fn spawn_chunk(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    material: &TerrainMaterial,
+    key: ChunkKey,
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+) -> Entity {
+    commands
+        .spawn((
+            Name::new(format!("chunk {} lod {}", key.pos, key.lod)),
+            Mesh3d(meshes.add(to_bevy_mesh(positions, normals, colors))),
+            MeshMaterial3d(material.0.clone()),
+            Transform::IDENTITY,
+        ))
+        .id()
 }
 
 fn finish_mesh(
@@ -453,29 +669,42 @@ fn finish_mesh(
         if terrain.chunks.get(&c).is_none_or(|s| s.version != version) {
             continue; // stale: a newer edit is already queued
         }
-        if let Some(e) = jobs.entities.remove(&c) {
+        let key = ChunkKey { lod: 0, pos: c };
+        if let Some(e) = jobs.entities.remove(&key) {
             commands.entity(e).despawn();
         }
+        jobs.colliders.remove(&c); // this result supersedes any collider-only task
         if chunk_mesh.is_empty() {
             terrain.colliders.remove(&c);
             continue;
         }
         let ChunkMesh { positions, normals, colors, triangles } = chunk_mesh;
-        let mesh = to_bevy_mesh(positions, normals, colors);
-        let e = commands
-            .spawn((
-                Name::new(format!("chunk {c}")),
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(material.0.clone()),
-                Transform::IDENTITY,
-            ))
-            .id();
-        jobs.entities.insert(c, e);
-        jobs.colliders.remove(&c); // this result supersedes any collider-only task
+        let e = spawn_chunk(&mut commands, &mut meshes, &material, key, positions, normals, colors);
+        jobs.entities.insert(key, e);
         if near(c, center, cr) {
             terrain.colliders.insert(c, Arc::new(triangles));
         } else {
             terrain.colliders.remove(&c);
+        }
+    }
+}
+
+fn finish_coarse(mut commands: Commands, mut jobs: ResMut<Jobs>, mut meshes: ResMut<Assets<Mesh>>, material: Res<TerrainMaterial>) {
+    let mut done = Vec::new();
+    for (key, task) in jobs.coarse.iter_mut() {
+        if let Some(mesh) = block_on(poll_once(task)) {
+            done.push((*key, mesh));
+        }
+    }
+    for (key, chunk_mesh) in done {
+        jobs.coarse.remove(&key);
+        if chunk_mesh.is_empty() || !jobs.want_coarse.contains(&key) {
+            continue;
+        }
+        let ChunkMesh { positions, normals, colors, .. } = chunk_mesh;
+        let e = spawn_chunk(&mut commands, &mut meshes, &material, key, positions, normals, colors);
+        if let Some(old) = jobs.entities.insert(key, e) {
+            commands.entity(old).despawn();
         }
     }
 }
@@ -495,6 +724,21 @@ fn finish_colliders(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
     }
 }
 
+/// Despawn the previous layout's meshes once the new layout is built (or
+/// after a couple of seconds, so a long backlog can't keep them forever).
+fn retire(mut commands: Commands, time: Res<Time>, mut jobs: ResMut<Jobs>) {
+    if jobs.retiring.is_empty() {
+        return;
+    }
+    jobs.retiring_for += time.delta_secs();
+    if jobs.busy() && jobs.retiring_for < 2.0 {
+        return;
+    }
+    for e in std::mem::take(&mut jobs.retiring) {
+        commands.entity(e).despawn();
+    }
+}
+
 /// Non-indexed: flat shading never shares vertices, so an index buffer would
 /// only be a 0..n ramp.
 fn to_bevy_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>) -> Mesh {
@@ -503,4 +747,41 @@ fn to_bevy_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_tiles_space_with_no_overlaps_and_full_detail_near_the_anchor() {
+        let config = TerrainConfig::default();
+        let voxel = 0.25;
+        let anchor = Vec3::new(3.0, 10.0, -5.0);
+        let keys = layout(anchor, voxel, &config);
+        // Every full-detail cell inside a probe box is covered exactly once.
+        let mut covered = HashMap::<IVec3, u32>::default();
+        let fine = span(voxel, 0);
+        for k in &keys {
+            let scale = 1i32 << k.lod;
+            for z in 0..scale {
+                for y in 0..scale {
+                    for x in 0..scale {
+                        let c = k.pos * scale + IVec3::new(x, y, z);
+                        if (c.as_vec3() * fine).distance(anchor) < 100.0 {
+                            *covered.entry(c).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(covered.values().all(|&n| n == 1), "chunks overlap");
+        // The player's own chunk and its neighbours are full detail.
+        let here = (anchor / fine).floor().as_ivec3();
+        assert!(keys.contains(&ChunkKey { lod: 0, pos: here }));
+        assert!(keys.contains(&ChunkKey { lod: 0, pos: here + IVec3::X * 3 }));
+        // Far away is coarse.
+        assert!(keys.iter().all(|k| k.lod == 0 || box_distance(anchor, k.pos.as_vec3() * span(voxel, k.lod), span(voxel, k.lod)) > 20.0));
+        eprintln!("layout: {} chunks ({} full detail)", keys.len(), keys.iter().filter(|k| k.lod == 0).count());
+    }
 }
