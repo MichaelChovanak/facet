@@ -5,17 +5,14 @@
 //! face too: the material of the cube's solid corners, using its "top" color
 //! when the face points up and its "side" color otherwise.
 //!
-//! Masonry joints: each masonry triangle is divided exactly by which nearby
-//! stone each point is closest to (using the stones' shapes), and a strip
-//! along every boundary becomes mortar. Straight, crisp joints of any width,
-//! T-junctions and corners included, still flat-colored polygons.
+//! Placed stones: where two stones fuse, the seam is a groove carved into the
+//! density field (see `Brush::Block`); facets in cells that span two stones
+//! are shaded darker so the recessed seam reads clearly.
 
 use bevy::math::{IVec3, Vec3};
 
 use crate::field::*;
 use crate::palette::Palette;
-use crate::query::Shape;
-use crate::terrain::Stones;
 use crate::tables::TRI_TABLE;
 
 /// Corner offsets in cell space (matches the table's corner numbering).
@@ -60,7 +57,7 @@ impl ChunkMesh {
     }
 }
 
-pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: MeshSettings, stones: &Stones) -> ChunkMesh {
+pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: MeshSettings) -> ChunkMesh {
     let mut out = ChunkMesh::default();
     if !data.has_surface() {
         return out;
@@ -73,8 +70,6 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
     let mut corner_stones = [NO_STONE; 8];
     let mut edge_pts = [Vec3::ZERO; 12];
     let mut edge_stones = [NO_STONE; 12];
-    let grout = palette.grout.to_linear();
-    let gw = palette.grout_half_width;
     for y in 0..CHUNK {
         for z in 0..CHUNK {
             for x in 0..CHUNK {
@@ -107,14 +102,9 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     edge_stones[e] = if va > 0.0 { corner_stones[a] } else { corner_stones[b] };
                 }
 
-                // Stones near this cell (from a ring of samples around it), so
-                // joints are found even when they fall between this cell's
-                // corners.
-                let near = if corner_stones.iter().any(|&s| s != NO_STONE) {
-                    nearby_stones(data, cell, stones)
-                } else {
-                    Vec::new()
-                };
+                // A cell spanning two stones is part of a seam between them.
+                let first = corner_stones.iter().copied().find(|&s| s != NO_STONE).unwrap_or(NO_STONE);
+                let seam = corner_stones.iter().any(|&s| s != NO_STONE && s != first);
 
                 // Density gradient points into the solid; faces must point away.
                 let grad = Vec3::new(
@@ -158,38 +148,19 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     };
                     let base = if n.y > palette.top_threshold { look.top } else { look.side };
                     let lin = base.to_linear();
-                    let facet = palette.facet_jitter * hash_signed((a + b + c) / 3.0);
-                    // Natural terrain varies per facet; a masonry stone is one even color.
-                    let shade = |stone: StoneId| {
-                        let k = 1.0 + if stone == 0 { facet } else { palette.stone_jitter * hash_stone(stone) };
-                        [lin.red * k, lin.green * k, lin.blue * k, 1.0]
+                    let stone = owners.iter().copied().find(|&s| s != NO_STONE).unwrap_or(NO_STONE);
+                    // Natural terrain varies per facet; a placed stone is one even
+                    // color, darker where it fuses with a neighbour.
+                    let k = if stone == NO_STONE || seam_with_ground {
+                        1.0 + palette.facet_jitter * hash_signed((a + b + c) / 3.0)
+                    } else {
+                        (1.0 + palette.stone_jitter * hash_stone(stone)) * if seam { palette.seam_shade } else { 1.0 }
                     };
-                    let grout_color = [grout.red, grout.green, grout.blue, 1.0];
-                    let mut emit = |p: Vec3, col: [f32; 4]| {
+                    let color = [lin.red * k, lin.green * k, lin.blue * k, 1.0];
+                    for p in [a, b, c] {
                         out.positions.push(p.to_array());
                         out.normals.push(n.to_array());
-                        out.colors.push(col);
-                    };
-                    if near.len() < 2 || owners.iter().any(|&s| s == NO_STONE) {
-                        // Plain terrain, a single stone, or where a block meets the
-                        // ground: one facet (mortar only runs between stones).
-                        let color = shade(owners.iter().copied().find(|&s| s != NO_STONE).unwrap_or(NO_STONE));
-                        for p in [a, b, c] {
-                            emit(p, color);
-                        }
-                    } else {
-                        // Joint distances bend at stone corners, so cut the triangle
-                        // into 16 and evaluate each exactly: corners stay square.
-                        for sub in subdivide([a, b, c], 2) {
-                            for (piece, stone) in masonry_pieces(sub, &near, gw) {
-                                let col = stone.map_or(grout_color, &shade);
-                                for k in 1..piece.len().saturating_sub(1) {
-                                    for p in [piece[0].0, piece[k].0, piece[k + 1].0] {
-                                        emit(p, col);
-                                    }
-                                }
-                            }
-                        }
+                        out.colors.push(color);
                     }
                     out.triangles.push([a, b, c]);
                 }
@@ -197,114 +168,6 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
         }
     }
     out
-}
-
-/// Most stones considered around one cell (corners rarely touch more).
-const MAX_NEAR: usize = 6;
-
-/// Distinct stones owning samples in a 4x4x4 ring around `cell`.
-fn nearby_stones<'a>(data: &ChunkData, cell: IVec3, stones: &'a Stones) -> Vec<(StoneId, &'a Shape)> {
-    let mut out: Vec<(StoneId, &Shape)> = Vec::new();
-    for dz in -1..=2 {
-        for dy in -1..=2 {
-            for dx in -1..=2 {
-                let l = cell + IVec3::new(dx, dy, dz);
-                if l.cmplt(IVec3::ZERO).any() || l.cmpgt(IVec3::splat(CHUNK)).any() {
-                    continue;
-                }
-                let id = data.stone(l);
-                if id != NO_STONE && out.len() < MAX_NEAR && !out.iter().any(|(s, _)| *s == id) {
-                    if let Some(shape) = stones.get(&id) {
-                        out.push((id, shape));
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Split a triangle into 4^depth by edge midpoints (winding preserved).
-fn subdivide(t: [Vec3; 3], depth: u32) -> Vec<[Vec3; 3]> {
-    if depth == 0 {
-        return vec![t];
-    }
-    let [a, b, c] = t;
-    let (ab, bc, ca) = ((a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5);
-    [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]].into_iter().flat_map(|s| subdivide(s, depth - 1)).collect()
-}
-
-/// A convex polygon whose points carry their distance to each nearby stone.
-type MPoly = Vec<(Vec3, [f32; MAX_NEAR])>;
-
-/// Split a convex polygon where `f` (a linear function of the per-point
-/// distances) crosses zero: returns (f < 0, f >= 0). Winding is preserved.
-fn split_by(poly: &[(Vec3, [f32; MAX_NEAR])], f: impl Fn(&[f32; MAX_NEAR]) -> f32) -> (MPoly, MPoly) {
-    let (mut lo, mut hi) = (Vec::new(), Vec::new());
-    for i in 0..poly.len() {
-        let (p, dp) = poly[i];
-        let (q, dq) = poly[(i + 1) % poly.len()];
-        let (a, b) = (f(&dp), f(&dq));
-        if a < 0.0 { lo.push((p, dp)) } else { hi.push((p, dp)) }
-        if (a < 0.0) != (b < 0.0) {
-            let t = a / (a - b);
-            let mut d = [0.0; MAX_NEAR];
-            for k in 0..MAX_NEAR {
-                d[k] = dp[k] + (dq[k] - dp[k]) * t;
-            }
-            let x = (p.lerp(q, t), d);
-            lo.push(x);
-            hi.push(x);
-        }
-    }
-    (lo, hi)
-}
-
-/// Divide a triangle among nearby stones: each point goes to the stone it's
-/// closest to, and points within `gw` of being equally close to another
-/// stone become mortar (None). Returns convex pieces.
-fn masonry_pieces(tri: [Vec3; 3], near: &[(StoneId, &Shape)], gw: f32) -> Vec<(MPoly, Option<StoneId>)> {
-    let n = near.len();
-    let poly: MPoly = tri
-        .iter()
-        .map(|&p| {
-            let mut d = [f32::MAX; MAX_NEAR];
-            for (k, (_, shape)) in near.iter().enumerate() {
-                d[k] = shape.joint_distance(p);
-            }
-            (p, d)
-        })
-        .collect();
-    let mut pieces = Vec::new();
-    for x in 0..n {
-        // This stone's region: at least as close to x as to every other stone.
-        let mut region = poly.clone();
-        for y in (0..n).filter(|&y| y != x) {
-            region = split_by(&region, |d| d[y] - d[x]).1;
-            if region.len() < 3 {
-                break;
-            }
-        }
-        if region.len() < 3 {
-            continue;
-        }
-        // Peel off a mortar strip along each boundary of the region.
-        let mut stone = region;
-        for y in (0..n).filter(|&y| y != x) {
-            let (mortar, rest) = split_by(&stone, |d| d[y] - d[x] - gw);
-            if mortar.len() >= 3 {
-                pieces.push((mortar, None));
-            }
-            stone = rest;
-            if stone.len() < 3 {
-                break;
-            }
-        }
-        if stone.len() >= 3 {
-            pieces.push((stone, Some(near[x].0)));
-        }
-    }
-    pieces
 }
 
 /// Deterministic per-stone value in [-1, 1].
@@ -348,7 +211,7 @@ mod tests {
     #[test]
     fn flat_ground_faces_up() {
         let data = Flat { height: 10.5 }.generate(IVec3::ZERO, 1.0);
-        let mesh = mesh_chunk(&data, IVec3::ZERO, &Palette::default(), MeshSettings { voxel_size: 1.0, interpolation: 1.0 }, &Stones::default());
+        let mesh = mesh_chunk(&data, IVec3::ZERO, &Palette::default(), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
         assert!(!mesh.is_empty());
         for n in &mesh.normals {
             assert!(n[1] > 0.99, "normal {n:?} should point up");
@@ -360,7 +223,7 @@ mod tests {
 
     #[test]
     fn air_chunk_is_empty() {
-        let mesh = mesh_chunk(&ChunkData::air(), IVec3::ZERO, &Palette::default(), MeshSettings { voxel_size: 1.0, interpolation: 1.0 }, &Stones::default());
+        let mesh = mesh_chunk(&ChunkData::air(), IVec3::ZERO, &Palette::default(), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
         assert!(mesh.is_empty());
     }
 }

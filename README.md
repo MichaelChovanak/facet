@@ -9,7 +9,7 @@ cargo test -p facet            # engine tests
 ```
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
-to move, jump and sprint · F to fly · LMB dig · RMB build a cube (one face toward you; refused if it would overlap you) · wheel for size ·
+to move, jump and sprint · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
 1–6 to pick a material · G to toggle paint mode.
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.5), `--interp 0..1`
@@ -37,26 +37,24 @@ to move, jump and sprint · F to fly · LMB dig · RMB build a cube (one face to
 4. **finish_mesh**: the new mesh replaces the old one and the chunk's collision triangles are updated. A result is dropped if the chunk was edited again while it was being meshed.
 5. **finish_colliders**: only chunks within `collision_distance` (24 m) keep collision triangles on the CPU. When you walk near a chunk, a collision-only rebuild runs for it.
 
-## Masonry (castle walls)
+## Stone building
 
-Stone and brick build as masonry blocks. Each block placed is registered as a
-*stone* (its box shape lives in `Terrain::stones`), and every density sample it
-covers records that stone's id.
-- **Joints:** for each masonry triangle, the mesher gathers the stones nearby and
-  divides the triangle by which stone each point is nearest to. Distance is
-  measured per axis, so stone corners stay square. A strip along every boundary
-  becomes grout (`Palette::grout`, `grout_half_width`). T-junctions and corners
-  come out right, the lines stay crisp at any voxel size, and digging into a
-  wall reveals the joints inside it.
-- **Flat faces:** faces pressed against existing masonry count as internal when
-  the density is written, so a wall of blocks is one flat surface with no grooves
-  along hidden joints.
-- **Grid building (default, R toggles "face me"):** blocks snap to a half-block
-  lattice, stack flush onto the face you aim at, take the height of an adjacent
-  block so courses stay level on rough ground, and refuse to overlap an existing
-  block (red preview).
-- **Even color:** each stone is one color. `Palette::stone_jitter` adds subtle
-  per-stone variation, and `STONE_SHADES` in the demo picks random shades.
+Stone and brick build as *stones*: upright blocks, one flat face turned toward
+you, placed wherever you aim. There's no grid, and blocks may overlap freely; the
+only refusal is building into yourself. Each placed block gets a stone id on the
+samples it covers.
+
+**Fusing (`Brush::Block`):**
+- **Joined inside:** faces pressed against existing stones count as internal, so
+  touching stones join solidly with no slit through the wall.
+- **Recessed seam:** where one stone's surface meets another's (their density
+  fields are nearly equal), a groove is carved, but only near the visible surface
+  (`SEAM_DEPTH`, `SEAM_WIDTH`, `SEAM_REACH` in `query.rs`).
+- **Darker seam:** the mesher shades facets in cells that span two stones darker
+  (`Palette::seam_shade`). Stones are otherwise one even color
+  (`Palette::stone_jitter` adds per-stone variation).
+
+Stones merge into natural ground without a seam.
 
 Generators, view distance and world height are all in **meters**, so changing
 the voxel size changes only how fine the triangles are, never the world's shape.

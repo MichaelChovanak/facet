@@ -14,9 +14,30 @@ pub enum Brush {
     Remove,
     /// Recolor existing surface inside the shape without changing its form.
     Paint(MaterialId),
-    /// Add a masonry block: like `Add`, but the block becomes a new stone,
-    /// and wherever it meets another stone a thin mortar line is drawn.
+    /// Add a stone: like `Add`, but it becomes its own stone, and where it
+    /// meets an existing stone the two fuse with a recessed seam (a groove
+    /// carved along where their surfaces meet, shaded darker by the mesher).
     Block { material: MaterialId },
+}
+
+/// Depth (voxels of density) carved along a seam between two stones.
+const SEAM_DEPTH: f32 = 0.6;
+/// How close (voxels of density) two stones' fields must be to count as
+/// "at the seam". Must stay under 1 so a lone stone's own surface is never
+/// grooved against empty air (air density is clamped at -DENSITY_RANGE).
+const SEAM_WIDTH: f32 = 0.8;
+
+/// How far (voxels) below the visible surface the seam groove reaches.
+const SEAM_REACH: f32 = 1.0;
+
+/// Carve a seam groove into `fused` (the new stone fused with what was
+/// there) where the old density `d` and the new stone's own density `b` are
+/// about equal: that's where one stone's surface meets the other's. Only
+/// near the visible surface (`fused` small), so stones stay joined inside.
+fn carve_seam(fused: f32, d: f32, b: f32) -> f32 {
+    let at_seam = (1.0 - (d - b).abs() / SEAM_WIDTH).max(0.0);
+    let near_surface = (1.0 - fused / SEAM_REACH).clamp(0.0, 1.0);
+    fused - SEAM_DEPTH * at_seam * near_surface
 }
 
 /// A brush volume in world space (meters).
@@ -90,16 +111,6 @@ impl Shape {
         }
     }
 
-    /// Distance used to draw masonry joints. For boxes it's measured per axis
-    /// (the largest overshoot), so joints meet at crisp right angles instead
-    /// of rounding off around stone corners.
-    pub fn joint_distance(&self, p: Vec3) -> f32 {
-        match *self {
-            Shape::Sphere { .. } => self.distance(p),
-            Shape::Box { center, half, rotation } => ((rotation.inverse() * (p - center)).abs() - half).max_element(),
-        }
-    }
-
     /// Does the shape overlap a capsule (segment `a`–`b`, `radius`)?
     pub fn overlaps_capsule(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
         // Sample the core segment; plenty for brush-sized shapes.
@@ -133,10 +144,8 @@ impl Terrain {
         if !self.is_loaded(min, max) {
             return false;
         }
-        // Pass 1 reads only the terrain as it was before this edit (fusing
-        // looks at what the new block presses against); pass 2 writes.
         let stone = match brush {
-            Brush::Block { .. } => self.add_stone(shape),
+            Brush::Block { .. } => self.new_stone(),
             _ => NO_STONE,
         };
         let mut writes = Vec::new();
@@ -152,8 +161,14 @@ impl Terrain {
                     let (nd, nm) = match brush {
                         // Only recolor samples the shape actually covers; neighbours outside
                         // it keep their material so color doesn't bleed onto the ground.
-                        Brush::Add(mat) | Brush::Block { material: mat, .. } => {
-                            (self.fused_density(&shape, world, dist, d, self.stone(g).unwrap_or(NO_STONE)), if inside > 0.0 { mat } else { m })
+                        Brush::Add(mat) => (d.max(inside), if inside > 0.0 { mat } else { m }),
+                        Brush::Block { material: mat } => {
+                            let owner = self.stone(g).unwrap_or(NO_STONE);
+                            let fused = self.fused_density(&shape, world, dist, d, owner);
+                            // Natural ground just merges with the stone; stones get a seam.
+                            let natural_ground = d > 0.0 && owner == NO_STONE;
+                            let nd = if natural_ground { fused } else { carve_seam(fused, d, inside) };
+                            (nd, if inside > 0.0 { mat } else { m })
                         }
                         Brush::Remove => (d.min(-inside), m),
                         Brush::Paint(mat) => (d, if inside > 0.0 && m != AIR { mat } else { m }),
@@ -427,17 +442,13 @@ mod tests {
 }
 
 #[cfg(test)]
-mod joint_tests {
+mod seam_tests {
     use std::sync::Arc;
 
     use super::*;
     use crate::generate::Flat;
     use crate::mesher::{MeshSettings, mesh_chunk};
     use crate::palette::{Palette, mat};
-
-    fn brick() -> Brush {
-        Brush::Block { material: mat::BRICK }
-    }
 
     fn world() -> Terrain {
         let mut t = Terrain::new(Arc::new(Flat { height: 4.0 }), MeshSettings { voxel_size: 0.5, interpolation: 1.0 });
@@ -451,97 +462,46 @@ mod joint_tests {
         t
     }
 
-    /// (area of mortar faces, area of all faces) in a chunk's mesh.
-    fn grout_area(t: &Terrain, c: IVec3) -> (f32, f32) {
+    fn cube(x: f32) -> Shape {
+        Shape::Box { center: Vec3::new(x, 4.0 + 0.7, -6.0), half: Vec3::splat(0.8), rotation: Quat::IDENTITY }
+    }
+
+    /// Front-facing facets of chunk (-1,0,-1) between x0 and x1: (deepest
+    /// recess behind the face plane, number of seam-shaded facets).
+    fn front_face(t: &Terrain, x0: f32, x1: f32) -> (f32, usize) {
         let palette = Palette::default();
-        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings, &t.stones);
-        let g = palette.grout.to_linear();
-        let (mut grout, mut total) = (0.0, 0.0);
-        for (tri, col) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3)) {
-            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(tri[i]));
-            let area = (b - a).cross(c - a).length() * 0.5;
-            total += area;
-            // Grout color (allowing for per-facet jitter).
-            if (col[0][0] / g.red - col[0][1] / g.green).abs() < 0.02 && (col[0][0] / g.red - col[0][2] / g.blue).abs() < 0.02 {
-                grout += area;
+        let c = IVec3::new(-1, 0, -1);
+        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings);
+        let face = -6.0 + 0.8;
+        let base = palette.look(mat::BRICK).side.to_linear();
+        let (mut deepest, mut dark) = (0.0f32, 0);
+        for (tri, (col, nrm)) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3).zip(mesh.normals.chunks(3))) {
+            let m = (Vec3::from(tri[0]) + Vec3::from(tri[1]) + Vec3::from(tri[2])) / 3.0;
+            // Facets on the front side (facing the viewer, not the stones' sides).
+            if nrm[0][2] < 0.3 || m.y < 4.6 || m.y > 5.2 || m.z < face - 0.6 || m.x < x0 || m.x > x1 {
+                continue;
+            }
+            deepest = deepest.max(face - m.z);
+            if col[0][0] < base.red * 0.9 {
+                dark += 1;
             }
         }
-        (grout, total)
+        (deepest, dark)
     }
 
     #[test]
-    fn a_lone_block_has_no_joints_but_touching_blocks_do() {
+    fn touching_stones_fuse_with_a_recessed_darker_seam() {
         let mut t = world();
-        let size = 1.5;
-        let cube = |x: f32| Shape::Box { center: Vec3::new(x, 4.0 + size * 0.45, -3.0), half: Vec3::splat(size / 2.0), rotation: Quat::IDENTITY };
-        let c = IVec3::new(-1, 0, -1);
+        assert!(t.sculpt(cube(-6.0), Brush::Block { material: mat::BRICK }));
+        let (lone_depth, lone_dark) = front_face(&t, -6.5, -5.5);
+        assert!(lone_depth < 0.1, "a lone stone's face should be flat, recessed {lone_depth}");
+        assert_eq!(lone_dark, 0, "a lone stone has no seam");
 
-        assert!(t.sculpt(cube(-5.0), brick()));
-        assert_eq!(grout_area(&t, c).0, 0.0, "nothing to join against yet (ground isn't masonry)");
-
-        assert!(t.sculpt(cube(-5.0 + size * 0.95), brick()));
-        let (grout, total) = grout_area(&t, c);
-        assert!(grout > 0.0, "the touching pair should show a mortar line");
-        // A thin line: front, back and top crossings of a ~0.12 m joint over
-        // ~1.5 m of block height, a few percent of the visible area at most.
-        assert!(grout / total < 0.06, "mortar should be a thin line, got {:.1}% of the surface", 100.0 * grout / total);
-    }
-}
-
-#[cfg(test)]
-mod wall_tests {
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::generate::Flat;
-    use crate::mesher::{MeshSettings, mesh_chunk};
-    use crate::palette::{Palette, mat};
-
-    /// Three courses of 1.5 m blocks in running bond, like the demo's grid
-    /// building makes them.
-    fn running_bond() -> Terrain {
-        let palette = Palette::default();
-        let mut t = Terrain::new(Arc::new(Flat { height: 2.2 }), MeshSettings { voxel_size: 0.5, interpolation: 1.0 });
-        for z in -1..=0 {
-            for y in -1..=1 {
-                for x in -1..=0 {
-                    t.load_now(IVec3::new(x, y, z), &palette);
-                }
-            }
-        }
-        for (row, y) in [2.25f32, 3.75, 5.25].into_iter().enumerate() {
-            let stagger = if row % 2 == 1 { 0.75 } else { 0.0 };
-            for col in 0..4 {
-                let center = Vec3::new(-7.5 + stagger + col as f32 * 1.5, y, -9.0);
-                assert!(t.sculpt(Shape::Box { center, half: Vec3::splat(0.765), rotation: Quat::IDENTITY }, Brush::Block { material: mat::BRICK }));
-            }
-        }
-        t
-    }
-
-    #[test]
-    fn wall_faces_are_flat_and_bed_joints_are_continuous() {
-        let t = running_bond();
-        let palette = Palette::default();
-        let c = IVec3::new(-1, 0, -1);
-        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings, &t.stones);
-        let front = -9.0 + 0.765;
-        let g = palette.grout.to_linear();
-        for joint in [3.0f32, 4.5] {
-            // Grout along the bed joint on the front face, in 0.25 m bins.
-            let mut bins = [0.0f32; 14];
-            for (tri, (col, nrm)) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3).zip(mesh.normals.chunks(3))) {
-                let [a, b, cc] = [0, 1, 2].map(|i| Vec3::from(tri[i]));
-                let m = (a + b + cc) / 3.0;
-                if (m.z - front).abs() > 0.05 || (m.y - joint).abs() > 0.3 || m.x < -7.0 || m.x >= -3.5 {
-                    continue;
-                }
-                assert!(nrm[0][2] > 0.999, "wall face should be flat, got normal {:?} at {m}", nrm[0]);
-                if (col[0][0] - g.red).abs() < 1e-4 {
-                    bins[((m.x + 7.0) / 0.25) as usize] += (b - a).cross(cc - a).length() * 0.5;
-                }
-            }
-            assert!(bins.iter().all(|&v| v > 0.0), "bed joint at y={joint} has gaps: {bins:?}");
-        }
+        // A second stone overlapping the first a little.
+        assert!(t.sculpt(cube(-6.0 + 1.4), Brush::Block { material: mat::BRICK }));
+        let (depth, dark) = front_face(&t, -5.6, -4.8);
+        eprintln!("seam recess {depth:.3} m, {dark} dark facets");
+        assert!(depth > 0.12, "the seam should be recessed, only {depth} m deep");
+        assert!(dark > 0, "the seam should be shaded darker");
     }
 }
