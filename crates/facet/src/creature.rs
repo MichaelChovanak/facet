@@ -27,6 +27,9 @@ pub struct Creature {
     pub yaw: f32,
     /// Has it found the ground yet? Hidden until it has.
     pub grounded: bool,
+    /// Velocity is set by the creature's own locomotion (e.g. a slime's
+    /// ooze cycle) instead of steering toward the goal.
+    pub driven: bool,
     pub rng: Rng,
 }
 
@@ -44,16 +47,21 @@ impl Creature {
             velocity: Vec3::ZERO,
             yaw: rng.range(0.0, std::f32::consts::TAU),
             grounded: false,
+            driven: false,
             rng,
         }
     }
 }
 
+/// Moves creatures; run locomotion that sets `Creature::velocity` before it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CreatureSet;
+
 pub struct CreaturePlugin;
 
 impl Plugin for CreaturePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, move_creatures.after(TerrainSet));
+        app.add_systems(Update, move_creatures.after(TerrainSet).in_set(CreatureSet));
     }
 }
 
@@ -97,8 +105,10 @@ fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Cre
                 }
             }
         }
-        let blend = (6.0 * dt).min(1.0);
-        c.velocity = c.velocity.lerp(want, blend);
+        if !c.driven {
+            let blend = (6.0 * dt).min(1.0);
+            c.velocity = c.velocity.lerp(want, blend);
+        }
 
         // Step, then find the ground under the new spot.
         let next = tf.translation + c.velocity * dt;

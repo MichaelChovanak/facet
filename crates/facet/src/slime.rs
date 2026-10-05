@@ -2,29 +2,67 @@
 //! re-meshed every frame with marching cubes, the same algorithm as the
 //! world, at a finer 10 cm cell, so it's made of the same faceted stuff.
 //!
-//! It oozes: a leading lobe reaches forward, then the body surges after it
-//! (movement speed pulses with the reach), with a few bubbles wobbling on
-//! top and a flat bottom where it meets the ground. A dark core floats
-//! inside the translucent jelly. It wanders, and creeps toward the player
-//! when they come close.
+//! It moves by an ooze cycle, one reach at a time:
+//!   1. Reach:  the body stays planted while a tentacle stretches toward
+//!              where it's going, until the slime is a cone (heavy at the
+//!              back, pointed at the front).
+//!   2. Shift:  with the tentacle out, the mass flows forward: the heavy end
+//!              moves to the tip and the cone reverses.
+//!   3. Gather: the back drags up after it. The slime only actually moves in
+//!              this stage, toward the tip, which stays pinned where it
+//!              reached, until it's a round mass again.
+//!   4. Rest:   a short wobble before the next reach.
+//!
+//! The body is a chain of metaballs from the back to the tip, sized from
+//! "mass shares" so the total stays about the same whether it's balled up or
+//! stretched out. A dark core floats at the center of mass inside the
+//! translucent jelly. It wanders, and creeps toward the player up close.
 
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-use crate::creature::Creature;
+use crate::creature::{Creature, CreatureSet};
 use crate::lowpoly::MeshBuilder;
 use crate::mesher::march;
 use crate::player::FirstPerson;
+use crate::terrain::Terrain;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Rest,
+    Reach,
+    Shift,
+    Gather,
+}
+
+impl Stage {
+    /// Seconds each stage takes.
+    fn duration(self) -> f32 {
+        match self {
+            Stage::Rest => 0.25,
+            Stage::Reach => 0.65,
+            Stage::Shift => 0.4,
+            Stage::Gather => 0.6,
+        }
+    }
+}
 
 #[derive(Component)]
 pub struct Slime {
-    /// Overall size (1.0 ≈ 1.2 m long, 0.6 m tall).
+    /// Overall size (1.0 ≈ 0.85 m across when balled up).
     pub size: f32,
-    /// Ooze cycle (radians).
-    pub phase: f32,
     /// Chases the player inside this range (m).
     pub aggro_range: f32,
+    pub stage: Stage,
+    /// Progress through the current stage, 0..1.
+    pub t: f32,
+    /// Direction of the current reach (world, horizontal).
+    dir: Vec3,
+    /// How far this reach goes (m).
+    reach: f32,
+    /// Where the tentacle's tip is pinned (world), once fully reached.
+    tip: Vec3,
     body: Handle<Mesh>,
     core: Entity,
 }
@@ -40,7 +78,7 @@ pub struct SlimePlugin;
 
 impl Plugin for SlimePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, setup_assets).add_systems(Update, (slime_ai, ooze));
+        app.add_systems(PreStartup, setup_assets).add_systems(Update, (slime_ai, ooze).chain().before(CreatureSet));
     }
 }
 
@@ -72,16 +110,22 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
     let jelly = commands
         .spawn((Mesh3d(body.clone()), MeshMaterial3d(assets.jelly.clone()), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster))
         .id();
-    let mut creature = Creature::new(at, 8.0, 1.1, seed);
+    let mut creature = Creature::new(at, 8.0, 1.0, seed);
     creature.pause = 0.5;
+    creature.driven = true;
+    let slime = Slime {
+        size,
+        aggro_range: 12.0,
+        stage: Stage::Rest,
+        t: (seed % 7) as f32 / 7.0,
+        dir: Vec3::NEG_Z,
+        reach: 0.0,
+        tip: at,
+        body,
+        core,
+    };
     commands
-        .spawn((
-            Name::new("slime"),
-            Transform::from_translation(at),
-            Visibility::Hidden,
-            creature,
-            Slime { size, phase: seed as f32, aggro_range: 12.0, body, core },
-        ))
+        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime))
         .add_children(&[jelly, core])
         .id()
 }
@@ -98,33 +142,43 @@ fn slime_ai(mut slimes: Query<(&Slime, &mut Creature, &Transform)>, players: Que
     }
 }
 
+/// Number of metaballs in the body chain, back (0) to tip (N-1).
+const N: usize = 5;
+/// Mass shares along the chain: heavy at the back (a cone pointing forward)...
+const BACK_HEAVY: [f32; N] = [1.0, 0.55, 0.3, 0.15, 0.06];
+/// ...heavy at the front (the cone reversed, mass shifted to the tip)...
+const FRONT_HEAVY: [f32; N] = [0.08, 0.2, 0.4, 0.7, 1.0];
+/// ...and even (it all collapses to one round mass as the chain shortens).
+const EVEN: [f32; N] = [1.0; N];
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mix(a: &[f32; N], b: &[f32; N], t: f32) -> [f32; N] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
 /// One metaball: center and radius.
 type Ball = (Vec3, f32);
 
-/// The slime's shape at ooze phase `p` (local space: feet at the origin,
-/// facing -Z), as metaballs.
-fn balls(size: f32, p: f32, t: f32, moving: f32) -> Vec<Ball> {
-    let s = size;
-    // Reach: 0..1, how far the leading lobe is stretched out.
-    let reach = p.sin().max(0.0) * moving;
-    let squash = 1.0 - 0.12 * reach;
-    let mut b = vec![
-        // Body: settles lower and back while the lobe reaches.
-        (Vec3::new(0.0, 0.26 * s * squash, 0.1 * s * reach), 0.36 * s),
-        // Leading lobe stretches ahead...
-        (Vec3::new(0.0, 0.14 * s, -(0.28 + 0.38 * reach) * s), 0.25 * s),
-        // ...trailing lobe drags behind.
-        (Vec3::new(0.0, 0.1 * s, (0.34 - 0.12 * reach) * s), 0.22 * s),
-    ];
-    // Bubbles wobbling over the top.
-    for k in 0..3 {
-        let k = k as f32 * 2.1;
-        b.push((
-            Vec3::new((t * 1.7 + k).cos() * 0.18 * s, (0.4 + 0.05 * (t * 2.3 + k).sin()) * s, (t * 1.3 + k).sin() * 0.18 * s),
-            0.12 * s,
-        ));
-    }
-    b
+/// The body: a chain of balls from the back (local origin) to `tip` (local),
+/// sized by mass `shares`, resting on the ground.
+fn chain(size: f32, tip: Vec3, shares: [f32; N]) -> Vec<Ball> {
+    // Radius of the whole mass balled up.
+    let r_total = 0.42 * size;
+    let sum: f32 = shares.iter().sum();
+    (0..N)
+        .map(|i| {
+            let u = i as f32 / (N - 1) as f32;
+            // Coincident balls of radii r_i read as one of radius sqrt(Σ r_i²),
+            // so radius ∝ sqrt(share) keeps the mass constant.
+            let r = r_total * (shares[i] / sum).sqrt();
+            let c = (tip * u).with_y(r * 0.7);
+            (c, r)
+        })
+        .collect()
 }
 
 fn field(balls: &[Ball], q: Vec3) -> f32 {
@@ -138,22 +192,81 @@ fn field(balls: &[Ball], q: Vec3) -> f32 {
     sum - 1.0
 }
 
-/// Advance the ooze cycle, pulse movement with it, and re-mesh the body.
-fn ooze(time: Res<Time>, mut slimes: Query<(&mut Slime, &mut Creature)>, mut cores: Query<&mut Transform>, mut meshes: ResMut<Assets<Mesh>>) {
-    let dt = time.delta_secs();
-    let t = time.elapsed_secs();
-    for (mut slime, mut c) in &mut slimes {
-        let moving = (c.velocity.length() / c.speed.max(0.01)).min(1.0).max(if c.target.is_some() || c.chase.is_some() { 1.0 } else { 0.0 });
-        // ~0.8 surges per second while moving, a slow wobble at rest.
-        slime.phase = (slime.phase + dt * std::f32::consts::TAU * (0.25 + 0.55 * moving)) % std::f32::consts::TAU;
-        // Surge forward as the body catches up to the lobe; nearly stop while reaching.
-        c.pace = 0.2 + 1.3 * (-slime.phase.cos()).max(0.0);
-
+/// Run the ooze cycle: shape the body, move the slime during Gather, re-mesh.
+fn ooze(
+    time: Res<Time>,
+    terrain: Res<Terrain>,
+    mut slimes: Query<(&mut Slime, &mut Creature, &Transform)>,
+    mut cores: Query<&mut Transform, Without<Slime>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let now = time.elapsed_secs();
+    for (mut slime, mut c, tf) in &mut slimes {
         let s = slime.size;
-        let bs = balls(s, slime.phase, t, moving);
+        let here = tf.translation;
+        slime.t += dt / slime.stage.duration();
+        c.velocity = Vec3::ZERO;
+
+        // Stage transitions.
+        if slime.t >= 1.0 {
+            slime.t = 0.0;
+            slime.stage = match slime.stage {
+                Stage::Rest => {
+                    // Reach toward the goal, if there is one; otherwise keep resting.
+                    match c.chase.or(c.target).map(|g| (g - here).with_y(0.0)).filter(|to| to.length() > 0.3) {
+                        Some(to) => {
+                            slime.dir = to.normalize();
+                            // Don't reach farther than the goal, or into a wall.
+                            let mut reach = (1.0 * s).min(to.length());
+                            if let Some(hit) = terrain.raycast(here + Vec3::Y * 0.25 * s, slime.dir, reach + 0.3 * s) {
+                                reach = (hit.distance - 0.3 * s).max(0.0);
+                            }
+                            slime.reach = reach;
+                            c.yaw = (-slime.dir.x).atan2(-slime.dir.z);
+                            if reach > 0.1 { Stage::Reach } else { Stage::Rest }
+                        }
+                        None => Stage::Rest,
+                    }
+                }
+                Stage::Reach => {
+                    slime.tip = here + slime.dir * slime.reach;
+                    Stage::Shift
+                }
+                Stage::Shift => Stage::Gather,
+                Stage::Gather => Stage::Rest,
+            };
+        }
+
+        // Shape for this moment, and (in Gather) the move toward the tip.
+        let to_local = |w: Vec3| tf.rotation.inverse() * (w - here);
+        let (tip, shares) = match slime.stage {
+            Stage::Rest => (Vec3::ZERO, EVEN),
+            Stage::Reach => (Vec3::NEG_Z * slime.reach * smooth(slime.t), BACK_HEAVY),
+            Stage::Shift => (Vec3::NEG_Z * slime.reach, mix(&BACK_HEAVY, &FRONT_HEAVY, smooth(slime.t))),
+            Stage::Gather => {
+                // Drag the back after the tip so it arrives by the end of the stage.
+                let left = (slime.tip - here).with_y(0.0);
+                let time_left = ((1.0 - slime.t) * Stage::Gather.duration()).max(dt);
+                c.velocity = left / time_left;
+                (to_local(slime.tip).with_y(0.0), mix(&FRONT_HEAVY, &EVEN, smooth(slime.t)))
+            }
+        };
+        let mut bs = chain(s, tip, shares);
+        // Two bubbles wobbling over the center of mass.
+        let total: f32 = shares.iter().sum();
+        let center = bs.iter().zip(shares).map(|((p, _), w)| *p * w).sum::<Vec3>() / total;
+        for k in [0.0f32, 2.6] {
+            let a = now * 1.6 + k + slime.size * 3.0;
+            bs.push((center + Vec3::new(a.cos() * 0.14 * s, 0.18 * s + 0.03 * s * (now * 2.3 + k).sin(), a.sin() * 0.14 * s), 0.09 * s));
+        }
+
+        // Re-mesh: a box around the chain (it reaches forward along -Z).
         let cell = 0.1;
-        let min = Vec3::new(-0.9, -0.1, -1.2) * s;
-        let dims = ((Vec3::new(0.9, 0.8, 1.0) * s - min) / cell).ceil().as_uvec3();
+        let front = tip.z.min(0.0) - 0.6 * s;
+        let min = Vec3::new(-0.7 * s, -0.1, front);
+        let max = Vec3::new(0.7 * s, 0.75 * s, 0.6 * s);
+        let dims = ((max - min) / cell).ceil().as_uvec3();
         let tris = march(|q| field(&bs, q), min, dims, cell);
         let mut positions = Vec::with_capacity(tris.len() * 3);
         let mut normals = Vec::with_capacity(tris.len() * 3);
@@ -171,10 +284,10 @@ fn ooze(time: Res<Time>, mut slimes: Query<(&mut Slime, &mut Creature)>, mut cor
             mesh.remove_attribute(Mesh::ATTRIBUTE_UV_0);
             mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
         }
-        // The core rides along inside the body, bobbing.
+        // The core rides at the center of mass, bobbing.
         if let Ok(mut core) = cores.get_mut(slime.core) {
-            core.translation = bs[0].0 + Vec3::Y * 0.03 * s * (t * 3.0).sin();
-            core.rotation = Quat::from_rotation_y(t * 0.7) * Quat::from_rotation_x(t * 0.4);
+            core.translation = center + Vec3::Y * 0.02 * s * (now * 3.0).sin();
+            core.rotation = Quat::from_rotation_y(now * 0.7) * Quat::from_rotation_x(now * 0.4);
         }
     }
 }

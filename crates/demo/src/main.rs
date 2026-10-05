@@ -27,7 +27,7 @@ fn main() {
     let seed = arg("--seed").unwrap_or(7);
     let mut app = App::new();
     if let Some(path) = arg::<String>("--shot") {
-        app.insert_resource(AutoShot { path, timer: 0.0, taken: false });
+        app.insert_resource(AutoShot { path, timer: 0.0, taken: false, count: 0 });
         app.add_systems(Update, auto_shot);
     }
     app
@@ -126,6 +126,8 @@ struct AutoShot {
     path: String,
     timer: f32,
     taken: bool,
+    /// Screenshots taken so far (--burst N takes N, 0.2 s apart).
+    count: u32,
 }
 
 /// Wait for the player to land and chunks to finish meshing, then capture.
@@ -180,12 +182,15 @@ fn auto_shot(
         }
         *stamped = true;
     }
-    if !shot.taken && shot.timer > 6.0 {
+    let burst: u32 = arg("--burst").unwrap_or(1);
+    if !shot.taken && shot.timer > 6.0 + shot.count as f32 * 0.2 {
         use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path.clone()));
-        shot.taken = true;
+        let path = if burst > 1 { shot.path.replace(".png", &format!("_{:02}.png", shot.count)) } else { shot.path.clone() };
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        shot.count += 1;
+        shot.taken = shot.count >= burst;
     }
-    if shot.timer > 7.5 {
+    if shot.taken && shot.timer > 7.5 + burst as f32 * 0.2 {
         exit.write(AppExit::Success);
     }
 }
@@ -235,7 +240,20 @@ fn spawn_creatures(
             c.pause = 1e9;
             commands.entity(e).insert(c);
         }
-        facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 + 3.0, 60.0, z0 - 7.0), 1.0, 101);
+        // The slime crawls across the view (left to right) so its profile shows.
+        let e = facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 - 3.5, 60.0, z0 - 2.6), 1.0, 101);
+        let goal = Vec3::new(x0 + 8.0, 0.0, z0 - 2.6);
+        let mut c = facet::creature::Creature::new(goal, 0.0, 1.0, 101);
+        c.driven = true;
+        c.pause = 1e9;
+        c.target = Some(goal);
+        commands.entity(e).insert(c);
+        // Ignore the player so it keeps crawling across.
+        commands.queue(move |world: &mut World| {
+            if let Some(mut slime) = world.get_mut::<facet::slime::Slime>(e) {
+                slime.aggro_range = 0.0;
+            }
+        });
         return;
     }
     for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {

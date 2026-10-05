@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + slime posed for screenshots).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart).
 
 ## Layout
 
@@ -109,12 +109,20 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   (`HumanLook::random`). The jointed rig (pelvis, torso, head,
   shoulders/elbows, hips/knees) is driven by a walk cycle that blends to a
   breathing, looking-around idle.
-- **Slime** (`slime.rs`): the first enemy. Its body is a few metaballs (body,
-  leading and trailing lobes, wobbling bubbles) re-meshed every frame with the
-  same marching cubes as the world, at 10 cm cells. It oozes: the lead lobe
-  reaches forward while the slime nearly stops, then the body surges after it.
-  It's translucent jelly with a dark core and a flat underside, and it creeps
-  toward the player inside 12 m.
+- **Slime** (`slime.rs`): the first enemy. Its body is a chain of metaballs
+  re-meshed every frame with the same marching cubes as the world, at 10 cm
+  cells. It moves one reach at a time:
+  1. **Reach:** the body stays planted while a tentacle stretches out until the
+     slime is a cone.
+  2. **Shift:** the mass flows forward until it's heavy at the tip.
+  3. **Gather:** the back drags up to the pinned tip and the slime rounds out
+     again. The slime only actually moves during this stage.
+  4. **Rest:** a short pause before the next reach.
+
+  Each ball's radius is set from its share of the mass, so the total volume
+  stays about constant. Reaches stop short of walls. It's translucent jelly
+  with a dark core riding at the center of mass, and it creeps toward the
+  player inside 12 m.
 - **Movement** (`creature.rs`): shared by both. Creatures wander around a home
   spot, turn to face where they're going, and keep their feet on the terrain
   with raycasts. They step up at most 0.6 m and give up on goals behind walls.
