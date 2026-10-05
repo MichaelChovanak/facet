@@ -1,0 +1,72 @@
+//! facet: a marching-cubes terrain engine for low-poly first-person games.
+//!
+//! Data flows one way:
+//!
+//! ```text
+//!   Generator ──► density field (Terrain.chunks) ──► mesher ──► chunk meshes
+//!                      ▲                                   └──► collision triangles
+//!   sculpt / Brush ────┘                                          ▲
+//!   FirstPerson controller ── capsule vs triangles ───────────────┘
+//! ```
+//!
+//! - `field`      chunked i8 density + material samples (the source of truth)
+//! - `generate`   pure functions (seed, chunk) → samples
+//! - `mesher`     marching cubes → flat-shaded, per-face-colored triangles
+//! - `terrain`    the `Terrain` resource + streaming/meshing on worker threads
+//! - `query`      sculpting, raycasts, capsule collision
+//! - `player`     kinematic first-person controller
+//! - `atmosphere` sun, sky, fog tuned for the low-poly look
+//! - `palette`    material colors
+
+pub mod atmosphere;
+pub mod field;
+pub mod generate;
+pub mod mesher;
+pub mod palette;
+pub mod player;
+pub mod query;
+mod tables;
+pub mod terrain;
+
+use std::sync::Arc;
+
+use bevy::prelude::*;
+
+pub use atmosphere::Atmosphere;
+pub use generate::Generator;
+pub use mesher::MeshSettings;
+pub use palette::{Palette, mat};
+pub use player::{FirstPerson, FirstPersonCamera};
+pub use query::{Brush, RayHit};
+pub use terrain::{StreamAnchor, Terrain, TerrainConfig, TerrainSet};
+
+/// Everything: terrain streaming, the first-person controller and atmosphere.
+pub struct FacetPlugin {
+    pub generator: Arc<dyn Generator>,
+    pub settings: MeshSettings,
+    pub config: TerrainConfig,
+}
+
+impl FacetPlugin {
+    pub fn new(generator: impl Generator) -> Self {
+        Self {
+            generator: Arc::new(generator),
+            settings: MeshSettings { voxel_size: 1.0, interpolation: 1.0 },
+            config: TerrainConfig::default(),
+        }
+    }
+}
+
+impl Plugin for FacetPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            terrain::TerrainPlugin {
+                generator: self.generator.clone(),
+                settings: self.settings,
+                config: self.config.clone(),
+            },
+            player::FirstPersonPlugin,
+            atmosphere::AtmospherePlugin,
+        ));
+    }
+}
