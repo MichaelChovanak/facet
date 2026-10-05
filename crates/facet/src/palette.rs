@@ -34,8 +34,12 @@ pub struct Palette {
     pub looks: Vec<MaterialLook>,
     /// Faces whose normal.y is above this use the `top` color.
     pub top_threshold: f32,
-    /// ± brightness variation per triangle, so neighbouring facets read apart.
+    /// ± brightness variation per triangle, so neighbouring facets read apart
+    /// (natural terrain only).
     pub facet_jitter: f32,
+    /// ± brightness variation per placed masonry stone. Each stone is one
+    /// even color, so blocks read as clean, distinct pieces.
+    pub stone_jitter: f32,
     /// Mortar color for joints between placed blocks.
     pub grout: Color,
     /// Half-width of a mortar line, in meters.
@@ -75,6 +79,7 @@ impl Default for Palette {
             ],
             top_threshold: 0.72,
             facet_jitter: 0.08,
+            stone_jitter: 0.0,
             // Dark mortar: reads as a recessed joint against both stone and brick.
             grout: Color::srgb(0.33, 0.31, 0.28),
             grout_half_width: 0.06,

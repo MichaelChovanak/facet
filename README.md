@@ -14,7 +14,7 @@ to move, jump and sprint · F to fly · LMB dig · RMB build a cube (one face to
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.5), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build sample cubes first).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls first), `--flat` (flat test world).
 
 ## Layout
 
@@ -37,16 +37,26 @@ to move, jump and sprint · F to fly · LMB dig · RMB build a cube (one face to
 4. **finish_mesh**: the new mesh replaces the old one and the chunk's collision triangles are updated. A result is dropped if the chunk was edited again while it was being meshed.
 5. **finish_colliders**: only chunks within `collision_distance` (24 m) keep collision triangles on the CPU. When you walk near a chunk, a collision-only rebuild runs for it.
 
-## Masonry joints
+## Masonry (castle walls)
 
-Stone and brick build as masonry. Each placed block is a numbered *stone*
-(cut stone also gets a random shade). Every sample records which stone it
-belongs to and its distance to that stone's nearest joint, meaning a face
-pressed against other masonry. Where a triangle spans two stones, the mesher
-splits it along the joint and colors a thin band as grout
-(`Palette::grout`, `grout_half_width`). The lines are crisp at any voxel size,
-the triangles stay flat-colored, and digging into a wall reveals the joints
-inside it.
+Stone and brick build as masonry blocks. Each block placed is registered as a
+*stone* (its box shape lives in `Terrain::stones`), and every density sample it
+covers records that stone's id.
+- **Joints:** for each masonry triangle, the mesher gathers the stones nearby and
+  divides the triangle by which stone each point is nearest to. Distance is
+  measured per axis, so stone corners stay square. A strip along every boundary
+  becomes grout (`Palette::grout`, `grout_half_width`). T-junctions and corners
+  come out right, the lines stay crisp at any voxel size, and digging into a
+  wall reveals the joints inside it.
+- **Flat faces:** faces pressed against existing masonry count as internal when
+  the density is written, so a wall of blocks is one flat surface with no grooves
+  along hidden joints.
+- **Grid building (default, R toggles "face me"):** blocks snap to a half-block
+  lattice, stack flush onto the face you aim at, take the height of an adjacent
+  block so courses stay level on rough ground, and refuse to overlap an existing
+  block (red preview).
+- **Even color:** each stone is one color. `Palette::stone_jitter` adds subtle
+  per-stone variation, and `STONE_SHADES` in the demo picks random shades.
 
 Generators, view distance and world height are all in **meters**, so changing
 the voxel size changes only how fine the triangles are, never the world's shape.

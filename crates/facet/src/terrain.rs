@@ -26,8 +26,11 @@ use crate::field::*;
 use crate::generate::Generator;
 use crate::mesher::{ChunkMesh, MeshSettings, mesh_chunk};
 use crate::palette::Palette;
+use crate::query::Shape;
 
 pub type Triangles = Arc<Vec<[Vec3; 3]>>;
+/// The shape of every placed masonry stone, by id.
+pub type Stones = HashMap<StoneId, Shape>;
 
 pub struct Slot {
     pub data: Arc<ChunkData>,
@@ -41,9 +44,12 @@ pub struct Terrain {
     pub chunks: HashMap<IVec3, Slot>,
     pub colliders: HashMap<IVec3, Triangles>,
     pub settings: MeshSettings,
+    /// Placed masonry stones (shared with mesh tasks; copy-on-write).
+    pub stones: Arc<Stones>,
     pub(crate) generator: Arc<dyn Generator>,
     dirty: HashSet<IVec3>,
     next_version: u64,
+    next_stone: StoneId,
 }
 
 impl Terrain {
@@ -55,6 +61,8 @@ impl Terrain {
             generator,
             dirty: HashSet::default(),
             next_version: 1,
+            stones: Arc::default(),
+            next_stone: 1,
         }
     }
 
@@ -73,10 +81,18 @@ impl Terrain {
         self.chunks.get(&c).map(|s| s.data.get(g - chunk_origin(c)))
     }
 
-    /// The masonry joint info of a global sample, if its chunk is loaded.
-    pub fn joint(&self, g: IVec3) -> Option<Joint> {
+    /// The stone a global sample belongs to, if its chunk is loaded.
+    pub fn stone(&self, g: IVec3) -> Option<StoneId> {
         let c = chunk_of(g);
-        self.chunks.get(&c).map(|s| s.data.joint(g - chunk_origin(c)))
+        self.chunks.get(&c).map(|s| s.data.stone(g - chunk_origin(c)))
+    }
+
+    /// Register a new masonry stone and return its id.
+    pub(crate) fn add_stone(&mut self, shape: Shape) -> StoneId {
+        let id = self.next_stone;
+        self.next_stone = self.next_stone.checked_add(1).unwrap_or(1);
+        Arc::make_mut(&mut self.stones).insert(id, shape);
+        id
     }
 
     /// Write a global sample into every chunk that stores a copy of it
@@ -92,13 +108,13 @@ impl Terrain {
         });
     }
 
-    /// Like [`Terrain::set_sample`], for masonry joint info.
-    pub fn set_joint(&mut self, g: IVec3, joint: Joint) {
+    /// Like [`Terrain::set_sample`], for the stone a sample belongs to.
+    pub fn set_stone(&mut self, g: IVec3, stone: StoneId) {
         self.edit_copies(g, |data, l| {
-            if data.joint(l) == joint {
+            if data.stone(l) == stone {
                 return false;
             }
-            Arc::make_mut(data).set_joint(l, joint);
+            Arc::make_mut(data).set_stone(l, stone);
             true
         });
     }
@@ -158,7 +174,7 @@ impl Terrain {
     /// Rebuild a loaded chunk's collision triangles on this thread.
     pub fn remesh_now(&mut self, c: IVec3, palette: &Palette) {
         let Some(slot) = self.chunks.get(&c) else { return };
-        let mesh = mesh_chunk(&slot.data, c, palette, self.settings);
+        let mesh = mesh_chunk(&slot.data, c, palette, self.settings, &self.stones);
         self.dirty.remove(&c);
         if mesh.is_empty() {
             self.colliders.remove(&c);
@@ -347,7 +363,8 @@ fn stream(
         for c in need {
             let slot = &terrain.chunks[&c];
             let (data, version, settings) = (slot.data.clone(), slot.version, terrain.settings);
-            let task = pool.spawn(async move { mesh_chunk(&data, c, &Palette::default(), settings).triangles });
+            let stones = terrain.stones.clone();
+            let task = pool.spawn(async move { mesh_chunk(&data, c, &Palette::default(), settings, &stones).triangles });
             jobs.colliders.insert(c, (version, task));
         }
     }
@@ -418,7 +435,8 @@ fn start_meshing(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: R
         terrain.dirty.remove(&c);
         let Some(slot) = terrain.chunks.get(&c) else { continue };
         let (data, version, settings, palette) = (slot.data.clone(), slot.version, terrain.settings, palette.clone());
-        let task = pool.spawn(async move { mesh_chunk(&data, c, &palette, settings) });
+        let stones = terrain.stones.clone();
+        let task = pool.spawn(async move { mesh_chunk(&data, c, &palette, settings, &stones) });
         jobs.mesh.insert(c, (version, task)); // replaces (cancels) any older task
     }
 }

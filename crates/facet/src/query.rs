@@ -14,11 +14,9 @@ pub enum Brush {
     Remove,
     /// Recolor existing surface inside the shape without changing its form.
     Paint(MaterialId),
-    /// Add a masonry block: like `Add`, but the block is stone number
-    /// `stone` (1..=255; give neighbours different numbers), and wherever it
-    /// presses against existing `bonds` masonry a joint is recorded that
-    /// renders as a thin mortar line.
-    Block { material: MaterialId, stone: u8, bonds: &'static [MaterialId] },
+    /// Add a masonry block: like `Add`, but the block becomes a new stone,
+    /// and wherever it meets another stone a thin mortar line is drawn.
+    Block { material: MaterialId },
 }
 
 /// A brush volume in world space (meters).
@@ -92,6 +90,16 @@ impl Shape {
         }
     }
 
+    /// Distance used to draw masonry joints. For boxes it's measured per axis
+    /// (the largest overshoot), so joints meet at crisp right angles instead
+    /// of rounding off around stone corners.
+    pub fn joint_distance(&self, p: Vec3) -> f32 {
+        match *self {
+            Shape::Sphere { .. } => self.distance(p),
+            Shape::Box { center, half, rotation } => ((rotation.inverse() * (p - center)).abs() - half).max_element(),
+        }
+    }
+
     /// Does the shape overlap a capsule (segment `a`–`b`, `radius`)?
     pub fn overlaps_capsule(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
         // Sample the core segment; plenty for brush-sized shapes.
@@ -119,14 +127,18 @@ impl Terrain {
     pub fn sculpt(&mut self, shape: Shape, brush: Brush) -> bool {
         let s = self.voxel_size();
         let c = shape.center() / s;
-        let reach = shape.bound_radius() / s + DENSITY_RANGE.max(SEAM_RANGE) + 1.0;
+        let reach = shape.bound_radius() / s + DENSITY_RANGE + 1.0;
         let min = (c - reach).floor().as_ivec3();
         let max = (c + reach).ceil().as_ivec3();
         if !self.is_loaded(min, max) {
             return false;
         }
-        // Pass 1 reads only the terrain as it was before this edit (joint
-        // detection looks at what the new block presses against); pass 2 writes.
+        // Pass 1 reads only the terrain as it was before this edit (fusing
+        // looks at what the new block presses against); pass 2 writes.
+        let stone = match brush {
+            Brush::Block { .. } => self.add_stone(shape),
+            _ => NO_STONE,
+        };
         let mut writes = Vec::new();
         for y in min.y..=max.y {
             for z in min.z..=max.z {
@@ -141,79 +153,72 @@ impl Terrain {
                         // Only recolor samples the shape actually covers; neighbours outside
                         // it keep their material so color doesn't bleed onto the ground.
                         Brush::Add(mat) | Brush::Block { material: mat, .. } => {
-                            (d.max(inside), if inside > 0.0 { mat } else { m })
+                            (self.fused_density(&shape, world, dist, d, self.stone(g).unwrap_or(NO_STONE)), if inside > 0.0 { mat } else { m })
                         }
                         Brush::Remove => (d.min(-inside), m),
                         Brush::Paint(mat) => (d, if inside > 0.0 && m != AIR { mat } else { m }),
                     };
-                    let joint = match brush {
-                        Brush::Block { stone, bonds, .. } => self.joint_update(&shape, world, dist, g, stone, bonds),
-                        // A plain fill isn't masonry: it erases stone identity.
-                        Brush::Add(_) if dist < 0.0 => Some(NO_JOINT),
+                    // Space the shape covers becomes this stone (or, for a plain
+                    // fill, stops being masonry).
+                    let owner = match brush {
+                        Brush::Block { .. } | Brush::Add(_) if dist < 0.0 => Some(stone),
                         _ => None,
                     };
-                    writes.push((g, quantize(nd), nm, joint));
+                    writes.push((g, quantize(nd), nm, owner));
                 }
             }
         }
-        for (g, nq, nm, joint) in writes {
+        for (g, nq, nm, owner) in writes {
             if self.sample(g) != Some((nq, nm)) {
                 self.set_sample(g, nq, nm);
             }
-            if let Some(joint) = joint {
-                self.set_joint(g, joint);
+            if let Some(owner) = owner {
+                self.set_stone(g, owner);
             }
         }
         true
     }
 
-    /// New joint info for sample `g` when masonry block `stone` is placed, or
-    /// None to leave it. A joint is a face of the new block with masonry
-    /// (`bonds`) right outside it. Each face is checked on its own: the
-    /// nearest face is often one open to the air (near a wall's front), and
-    /// the joint must still be found there, where it's visible.
-    fn joint_update(&self, shape: &Shape, world: Vec3, dist: f32, g: IVec3, stone: u8, bonds: &[MaterialId]) -> Option<Joint> {
+    /// Density (voxels) after unioning `shape` in, for a sample whose
+    /// current density is `d` and distance to the shape is `dist` (meters).
+    ///
+    /// A plain SDF union dips toward zero along faces buried against
+    /// existing solid: each piece only measures distance to its own faces,
+    /// including the now-hidden one. Where such a joint lands on the sample
+    /// grid it pulls the visible surface in as a groove. So faces pressed
+    /// against solid count as internal: inside the new block, and in the
+    /// solid just beyond those faces, density is the distance to the
+    /// remaining exposed faces. A wall of blocks becomes one flat surface.
+    /// Only existing masonry (`owner` != NO_STONE) is fused this way; natural
+    /// ground beside a block is left exactly as it was.
+    fn fused_density(&self, shape: &Shape, world: Vec3, dist: f32, d: f32, owner: StoneId) -> f32 {
         let s = self.voxel_size();
-        let band = SEAM_RANGE * s;
-        let old = self.joint(g).unwrap_or(NO_JOINT);
-        if dist >= 0.0 && (dist >= band || old.stone == 0) {
-            return None; // outside: only existing stones near the block care
+        let plain = d.max(-dist / s);
+        if !matches!(shape, Shape::Box { .. }) {
+            return plain;
         }
-        let mut best: Option<f32> = None;
+        let band = DENSITY_RANGE * s;
+        if dist > band {
+            return plain;
+        }
+        let mut exposed = band; // distance to the nearest exposed face (clamped)
+        let mut through_contact = false; // beyond a buried face, within reach
+        let mut through_exposed = false; // beyond an exposed face
         shape.for_each_face(world, |plane, point, normal, overshoot| {
-            let d = plane.abs();
-            if d >= band || overshoot > 0.5 * s || best.is_some_and(|b| b <= d) {
-                return;
-            }
-            let probe = point + normal * (0.5 * s);
-            if self.density(probe) > 0.0 && self.solid_material_near(probe).is_some_and(|m| bonds.contains(&m)) {
-                best = Some(d);
+            let buried = self.density(point + normal * (0.5 * s)) > 0.0;
+            match (buried, plane >= 0.0) {
+                (true, true) if plane < band && overshoot <= 0.0 => through_contact = true,
+                (true, true) => through_exposed = true,
+                (false, true) => through_exposed = true,
+                (false, false) => exposed = exposed.min(-plane),
+                (true, false) => {}
             }
         });
-        let best = best.map(|d| d / s);
-        if dist < 0.0 {
-            // Inside the new block: the space now belongs to this stone.
-            Some(Joint::new(stone, best))
+        if dist < 0.0 || (through_contact && !through_exposed && d > 0.0 && owner != NO_STONE) {
+            plain.max(exposed / s)
         } else {
-            // In an existing stone the block touches: keep its nearest joint.
-            let b = best?;
-            old.distance().is_none_or(|o| b < o).then(|| Joint::new(old.stone, Some(b)))
+            plain
         }
-    }
-
-    /// Material of the densest solid sample around a world point.
-    fn solid_material_near(&self, world: Vec3) -> Option<MaterialId> {
-        let g = (world / self.voxel_size()).floor().as_ivec3();
-        let mut best: Option<(i8, MaterialId)> = None;
-        for i in 0..8 {
-            let o = IVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-            if let Some((q, m)) = self.sample(g + o) {
-                if q > 0 && best.is_none_or(|(bq, _)| q > bq) {
-                    best = Some((q, m));
-                }
-            }
-        }
-        best.map(|(_, m)| m)
     }
 
     /// Trilinear density at a world point (voxel units; >0 solid). Unloaded = air.
@@ -430,10 +435,8 @@ mod joint_tests {
     use crate::mesher::{MeshSettings, mesh_chunk};
     use crate::palette::{Palette, mat};
 
-    const BONDS: &[MaterialId] = &[mat::BRICK];
-
-    fn brick(stone: u8) -> Brush {
-        Brush::Block { material: mat::BRICK, stone, bonds: BONDS }
+    fn brick() -> Brush {
+        Brush::Block { material: mat::BRICK }
     }
 
     fn world() -> Terrain {
@@ -451,7 +454,7 @@ mod joint_tests {
     /// (area of mortar faces, area of all faces) in a chunk's mesh.
     fn grout_area(t: &Terrain, c: IVec3) -> (f32, f32) {
         let palette = Palette::default();
-        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings);
+        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings, &t.stones);
         let g = palette.grout.to_linear();
         let (mut grout, mut total) = (0.0, 0.0);
         for (tri, col) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3)) {
@@ -473,14 +476,72 @@ mod joint_tests {
         let cube = |x: f32| Shape::Box { center: Vec3::new(x, 4.0 + size * 0.45, -3.0), half: Vec3::splat(size / 2.0), rotation: Quat::IDENTITY };
         let c = IVec3::new(-1, 0, -1);
 
-        assert!(t.sculpt(cube(-5.0), brick(1)));
+        assert!(t.sculpt(cube(-5.0), brick()));
         assert_eq!(grout_area(&t, c).0, 0.0, "nothing to join against yet (ground isn't masonry)");
 
-        assert!(t.sculpt(cube(-5.0 + size * 0.95), brick(2)));
+        assert!(t.sculpt(cube(-5.0 + size * 0.95), brick()));
         let (grout, total) = grout_area(&t, c);
         assert!(grout > 0.0, "the touching pair should show a mortar line");
         // A thin line: front, back and top crossings of a ~0.12 m joint over
         // ~1.5 m of block height, a few percent of the visible area at most.
         assert!(grout / total < 0.06, "mortar should be a thin line, got {:.1}% of the surface", 100.0 * grout / total);
+    }
+}
+
+#[cfg(test)]
+mod wall_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::generate::Flat;
+    use crate::mesher::{MeshSettings, mesh_chunk};
+    use crate::palette::{Palette, mat};
+
+    /// Three courses of 1.5 m blocks in running bond, like the demo's grid
+    /// building makes them.
+    fn running_bond() -> Terrain {
+        let palette = Palette::default();
+        let mut t = Terrain::new(Arc::new(Flat { height: 2.2 }), MeshSettings { voxel_size: 0.5, interpolation: 1.0 });
+        for z in -1..=0 {
+            for y in -1..=1 {
+                for x in -1..=0 {
+                    t.load_now(IVec3::new(x, y, z), &palette);
+                }
+            }
+        }
+        for (row, y) in [2.25f32, 3.75, 5.25].into_iter().enumerate() {
+            let stagger = if row % 2 == 1 { 0.75 } else { 0.0 };
+            for col in 0..4 {
+                let center = Vec3::new(-7.5 + stagger + col as f32 * 1.5, y, -9.0);
+                assert!(t.sculpt(Shape::Box { center, half: Vec3::splat(0.765), rotation: Quat::IDENTITY }, Brush::Block { material: mat::BRICK }));
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn wall_faces_are_flat_and_bed_joints_are_continuous() {
+        let t = running_bond();
+        let palette = Palette::default();
+        let c = IVec3::new(-1, 0, -1);
+        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings, &t.stones);
+        let front = -9.0 + 0.765;
+        let g = palette.grout.to_linear();
+        for joint in [3.0f32, 4.5] {
+            // Grout along the bed joint on the front face, in 0.25 m bins.
+            let mut bins = [0.0f32; 14];
+            for (tri, (col, nrm)) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3).zip(mesh.normals.chunks(3))) {
+                let [a, b, cc] = [0, 1, 2].map(|i| Vec3::from(tri[i]));
+                let m = (a + b + cc) / 3.0;
+                if (m.z - front).abs() > 0.05 || (m.y - joint).abs() > 0.3 || m.x < -7.0 || m.x >= -3.5 {
+                    continue;
+                }
+                assert!(nrm[0][2] > 0.999, "wall face should be flat, got normal {:?} at {m}", nrm[0]);
+                if (col[0][0] - g.red).abs() < 1e-4 {
+                    bins[((m.x + 7.0) / 0.25) as usize] += (b - a).cross(cc - a).length() * 0.5;
+                }
+            }
+            assert!(bins.iter().all(|&v| v > 0.0), "bed joint at y={joint} has gaps: {bins:?}");
+        }
     }
 }

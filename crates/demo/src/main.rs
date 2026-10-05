@@ -3,8 +3,9 @@
 //! Click: capture mouse   Esc: release   WASD/Space/Shift: move, jump, sprint
 //! F: fly   LMB: dig   RMB: build a cube   Wheel: brush size   1-6: material
 //! G: paint mode (RMB recolors instead of building)
+//! R: block alignment: grid (castle walls, default) / face me
 //!
-//! Dev flags: --seed N, --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
+//! Dev flags: --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
 
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -13,7 +14,8 @@ use bevy::window::{CursorOptions, PresentMode};
 use facet::field::MaterialId;
 use facet::generate::Hills;
 use facet::player::cursor_locked;
-use facet::{Brush, FacetPlugin, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
+use facet::terrain::Stones;
+use facet::{Brush, FacetPlugin, RayHit, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
 
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
@@ -47,7 +49,11 @@ fn main() {
 
 /// Voxel size sets the facet scale: bigger voxels = bigger, flatter triangles.
 fn terrain_plugin(seed: u32) -> FacetPlugin {
-    let mut plugin = FacetPlugin::new(Hills::new(seed));
+    let mut plugin = if std::env::args().any(|a| a == "--flat") {
+        FacetPlugin::new(facet::generate::Flat { height: 2.2 })
+    } else {
+        FacetPlugin::new(Hills::new(seed))
+    };
     plugin.settings.voxel_size = arg("--voxel").unwrap_or(plugin.settings.voxel_size);
     plugin.settings.interpolation = arg("--interp").unwrap_or(plugin.settings.interpolation);
     plugin
@@ -63,34 +69,108 @@ struct Tool {
     cooldown: f32,
     /// How long the build button has been held this press.
     build_held: f32,
-    /// Blocks placed so far (seeds each stone's shade).
+    /// Blocks placed so far (each one is a new stone).
     placed: u32,
+    align: Align,
 }
 
-/// Materials that bond with grout joints: blocks placed against these get
-/// mortar lines where they meet.
-const MASONRY: &[MaterialId] = &[
-    mat::BRICK,
-    mat::CUT_STONE[0],
-    mat::CUT_STONE[1],
-    mat::CUT_STONE[2],
-    mat::CUT_STONE[3],
-];
-
-/// Each placed block is its own stone (ids cycle 1..=255; 0 = not masonry).
-fn stone_id(n: u32) -> u8 {
-    (n % 255) as u8 + 1
+/// Would this block occupy space an existing block already fills? (Neighbours
+/// may share a face and the hair of overlap that fuses them, nothing more.)
+fn overlaps_stone(shape: &Shape, stones: &Stones) -> bool {
+    let Shape::Box { center, half, .. } = *shape else { return false };
+    stones.values().any(|s| match *s {
+        Shape::Box { center: c, half: h, .. } => {
+            let gap = (c - center).abs() - (h + half);
+            gap.max_element() < -0.1 * half.min_element()
+        }
+        _ => false,
+    })
 }
 
-/// Stone builds as cut-stone blocks (a random shade each) with grout joints;
-/// brick gets grout too; everything else is a plain union.
+/// Height of an existing same-size block directly beside `center` (sharing
+/// a side face) within half a block vertically, nearest first.
+fn course_height(center: Vec3, size: f32, stones: &Stones) -> Option<f32> {
+    let eps = 0.05 * size;
+    stones
+        .values()
+        .filter_map(|s| match *s {
+            Shape::Box { center: c, half, rotation } if rotation == Quat::IDENTITY && (half.x * 2.0 - size * 1.02).abs() < eps => Some(c),
+            _ => None,
+        })
+        .filter(|c| {
+            let d = (*c - center).abs();
+            let beside = ((d.x - size).abs() < eps && d.z < eps) || ((d.z - size).abs() < eps && d.x < eps);
+            beside && d.y > 1e-3 && d.y <= size * 0.5 + eps
+        })
+        .min_by(|a, b| (a.y - center.y).abs().total_cmp(&(b.y - center.y).abs()))
+        .map(|c| c.y)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Align {
+    /// Axis-aligned blocks on a half-block lattice: courses line up into
+    /// castle walls.
+    #[default]
+    Grid,
+    /// Upright, one flat face turned toward you, placed exactly where aimed.
+    FaceMe,
+}
+
+/// The cube a build click places against `hit`.
+fn place_cube(hit: &RayHit, size: f32, eye: Vec3, align: Align, stones: &Stones) -> Shape {
+    let half = size * 0.5;
+    match align {
+        Align::FaceMe => Shape::cube_facing(hit.point + hit.normal * size * 0.45, size, eye),
+        Align::Grid => {
+            // Flush against the face we hit, then snapped to a half-block
+            // lattice so neighbours share edges and courses share heights.
+            // Along the face's axis we snap INTO the surface (never leave a
+            // gap under a block on rough ground; it sinks in like a footing).
+            // Use the face's dominant axis, not the raw normal: blocks have
+            // slightly rounded edges, and a tilted normal there would drop the
+            // new block half a step.
+            let n = hit.normal;
+            let axis = if n.x.abs() > n.y.abs() && n.x.abs() > n.z.abs() { 0 } else if n.y.abs() > n.z.abs() { 1 } else { 2 };
+            let mut out = Vec3::ZERO;
+            out[axis] = n[axis].signum();
+            let target = hit.point + out * half;
+            let mut center = Vec3::ZERO;
+            for i in 0..3 {
+                let v = target[i] / half;
+                center[i] = half * if i != axis {
+                    v.round()
+                } else if n[i] > 0.0 {
+                    (v + 0.05).floor()
+                } else {
+                    (v - 0.05).ceil()
+                };
+            }
+            // Keep courses level: rough ground can tip the snap a half-step up
+            // or down, so if a same-size block sits right beside this one at
+            // nearly the same height, lay this one at exactly its height.
+            if let Some(y) = course_height(center, size, stones) {
+                center.y = y;
+            }
+            // A hair oversized so flush neighbours fuse with no crack between them.
+            Shape::Box { center, half: Vec3::splat(half * 1.02), rotation: Quat::IDENTITY }
+        }
+    }
+}
+
+/// Give each stone block one of the cut-stone shades. Off for now: a single
+/// even color reads more like dressed castle stone (see also
+/// `Palette::stone_jitter` for subtle per-stone variation).
+const STONE_SHADES: bool = false;
+
+/// Stone builds as cut-stone blocks with grout joints; brick gets grout too;
+/// everything else is a plain union.
 fn build_brush(material: MaterialId, n: u32) -> Brush {
     match material {
         mat::STONE => {
-            let shade = (n.wrapping_mul(2_654_435_761) >> 16) as usize % mat::CUT_STONE.len();
-            Brush::Block { material: mat::CUT_STONE[shade], stone: stone_id(n), bonds: MASONRY }
+            let shade = if STONE_SHADES { (n.wrapping_mul(2_654_435_761) >> 16) as usize % mat::CUT_STONE.len() } else { 0 };
+            Brush::Block { material: mat::CUT_STONE[shade] }
         }
-        mat::BRICK => Brush::Block { material: mat::BRICK, stone: stone_id(n), bonds: MASONRY },
+        mat::BRICK => Brush::Block { material: mat::BRICK },
         _ => Brush::Add(material),
     }
 }
@@ -107,7 +187,7 @@ const DIG_RADIUS: f32 = 0.6;
 
 impl Default for Tool {
     fn default() -> Self {
-        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0, placed: 0 }
+        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0, placed: 0, align: Align::Grid }
     }
 }
 
@@ -140,25 +220,29 @@ fn auto_shot(
     if !*stamped && shot.timer > 1.0 && std::env::args().any(|a| a == "--stamp") {
         let eye = body.translation + Vec3::Y * fp.tuning.eye_height;
         let fwd = Quat::from_rotation_y(fp.yaw) * Vec3::NEG_Z;
-        let right = fwd.cross(Vec3::Y);
-        let rotation = Quat::from_rotation_y(fp.yaw);
         let mut n = 0;
-        // A stone wall (left) and a brick wall (right), 3 high, laid in
-        // running bond, all squared to the camera.
-        for (material, offset) in [(mat::STONE, -5.5f32), (mat::BRICK, 2.0)] {
-            let size = 1.5;
-            // Measure the ground once, before any block is laid on it.
-            let base = eye + fwd * 9.0 + right * (offset + size);
-            let Some(ground) = terrain.raycast(base.with_y(eye.y + 4.0), Vec3::NEG_Y, 20.0) else { continue };
-            for row in 0..3 {
-                for col in 0..3 {
-                    let stagger = if row % 2 == 1 { 0.5 } else { 0.0 };
-                    let side = offset + (col as f32 + stagger) * size * 0.97;
-                    let foot = eye + fwd * 9.0 + right * side;
-                    let center = foot.with_y(ground.point.y + size * (0.45 + row as f32 * 0.97));
-                    let cube = Shape::Box { center, half: Vec3::splat(size * 0.5), rotation };
+        // A stone wall (left) and a brick wall (right), 3 courses in running
+        // bond, built through the same grid placement a player click uses:
+        // each block is dropped onto whatever is below (ground or the course
+        // under it).
+        let size = 1.5;
+        let front = eye + fwd * 9.0;
+        for (material, offset) in [(mat::STONE, -7.5f32), (mat::BRICK, 1.5)] {
+            for row in 0..4 {
+                // Running bond: odd courses shift half a block.
+                let stagger = if row % 2 == 1 { 0.5 } else { 0.0 };
+                for col in 0..4 {
+                    let x = front.x + offset + (col as f32 + stagger) * size;
+                    // Aim a little toward the wall's middle so a block hanging off
+                    // the end still lands on the course below (placement snaps x).
+                    let mid = front.x + offset + 1.75 * size;
+                    let x = x + 0.3 * (mid - x).signum();
+                    let Some(hit) = terrain.raycast(Vec3::new(x, eye.y + 8.0, front.z), Vec3::NEG_Y, 30.0) else { continue };
                     n += 1;
-                    terrain.sculpt(cube, build_brush(material, n));
+                    let cube = place_cube(&hit, size, eye, Align::Grid, &terrain.stones);
+                    if !overlaps_stone(&cube, &terrain.stones) {
+                        terrain.sculpt(cube, build_brush(material, n));
+                    }
                 }
             }
         }
@@ -255,6 +339,9 @@ fn tool_input(keys: Res<ButtonInput<KeyCode>>, scroll: Res<AccumulatedMouseScrol
     if keys.just_pressed(KeyCode::KeyG) {
         tool.paint = !tool.paint;
     }
+    if keys.just_pressed(KeyCode::KeyR) {
+        tool.align = if tool.align == Align::Grid { Align::FaceMe } else { Align::Grid };
+    }
     if scroll.delta.y != 0.0 {
         tool.size = (tool.size * 1.15f32.powf(scroll.delta.y.signum())).clamp(0.5, 10.0);
     }
@@ -293,8 +380,7 @@ fn sculpt(
     // little so it fuses), one flat face turned toward you.
     // Digging / painting: a sphere centered on the hit.
     let shape = if building {
-        let center = hit.point + hit.normal * tool.size * 0.45;
-        Shape::cube_facing(center, tool.size, cam.translation())
+        place_cube(&hit, tool.size, cam.translation(), tool.align, &terrain.stones)
     } else {
         Shape::Sphere { center: hit.point, radius: tool.size * DIG_RADIUS }
     };
@@ -303,7 +389,8 @@ fn sculpt(
     let t = &fp.tuning;
     let feet = body.translation;
     let blocked = building
-        && shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05);
+        && (shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05)
+            || overlaps_stone(&shape, &terrain.stones));
 
     match shape {
         Shape::Box { center, half, rotation } => {
@@ -367,7 +454,11 @@ fn update_hud(
         terrain.chunks.len(),
         terrain.colliders.len(),
         if fp.flying { "   FLY" } else { "" },
-        if tool.paint { "paint" } else { "build" },
+        match (tool.paint, tool.align) {
+            (true, _) => "paint",
+            (false, Align::Grid) => "build (grid)",
+            (false, Align::FaceMe) => "build (face me)",
+        },
         tool.size,
         names.join("  "),
     );

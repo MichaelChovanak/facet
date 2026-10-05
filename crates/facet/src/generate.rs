@@ -178,7 +178,7 @@ mod tests {
                     for y in y0..=y1 {
                         let c = IVec3::new(x, y, z);
                         let d = g.generate(c, voxel);
-                        tris += crate::mesher::mesh_chunk(&d, c, &palette, settings).triangles.len();
+                        tris += crate::mesher::mesh_chunk(&d, c, &palette, settings, &Default::default()).triangles.len();
                         match &d {
                             ChunkData::Uniform { .. } => uniform += 1,
                             ChunkData::Dense(_) => {

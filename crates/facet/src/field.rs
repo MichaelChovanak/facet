@@ -34,33 +34,12 @@ pub fn dequantize(q: i8) -> f32 {
     q as f32 / 127.0 * DENSITY_RANGE
 }
 
-/// Masonry joints. Each sample of a placed block remembers which stone it
-/// belongs to (`stone` 1..=255; 0 = not masonry) and its distance in voxels
-/// to that stone's nearest joint with another stone. The mesher draws mortar
-/// where two stones' distances meet, so lines are as thin as you like,
-/// independent of voxel size. Distances are tracked out to `SEAM_RANGE`.
-pub const SEAM_RANGE: f32 = 2.0;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Joint {
-    pub stone: u8,
-    /// Quantized distance; 255 = no joint within range.
-    pub dist: u8,
-}
-
-pub const NO_JOINT: Joint = Joint { stone: 0, dist: 255 };
-
-impl Joint {
-    pub fn new(stone: u8, distance: Option<f32>) -> Self {
-        let dist = distance.map_or(255, |d| ((d / SEAM_RANGE).clamp(0.0, 1.0) * 254.0).round() as u8);
-        Self { stone, dist }
-    }
-
-    /// Distance (voxels) to this stone's nearest joint, if within range.
-    pub fn distance(self) -> Option<f32> {
-        (self.dist != 255).then(|| self.dist as f32 / 254.0 * SEAM_RANGE)
-    }
-}
+/// Masonry: every sample of a placed block remembers which stone it belongs
+/// to. The stones' shapes live in [`crate::Terrain::stones`], so where two
+/// stones meet the mesher can compute the exact joint between them.
+pub type StoneId = u16;
+/// "Not part of a placed stone."
+pub const NO_STONE: StoneId = 0;
 
 /// The samples of one chunk. Chunks that sit entirely in air or entirely
 /// inside rock collapse to `Uniform` and cost almost nothing to store.
@@ -74,13 +53,13 @@ pub enum ChunkData {
 pub struct Dense {
     pub density: Vec<i8>,
     pub material: Vec<MaterialId>,
-    /// Allocated the first time a masonry block touches this chunk.
-    pub joints: Option<Vec<Joint>>,
+    /// Stone ids; allocated the first time a masonry block touches this chunk.
+    pub stones: Option<Vec<StoneId>>,
 }
 
 impl Dense {
     pub fn new(density: Vec<i8>, material: Vec<MaterialId>) -> Self {
-        Self { density, material, joints: None }
+        Self { density, material, stones: None }
     }
 }
 
@@ -126,20 +105,20 @@ impl ChunkData {
     }
 
     #[inline]
-    pub fn joint(&self, l: IVec3) -> Joint {
+    pub fn stone(&self, l: IVec3) -> StoneId {
         match self {
-            ChunkData::Dense(d) => d.joints.as_ref().map_or(NO_JOINT, |j| j[sample_index(l)]),
-            ChunkData::Uniform { .. } => NO_JOINT,
+            ChunkData::Dense(d) => d.stones.as_ref().map_or(NO_STONE, |s| s[sample_index(l)]),
+            ChunkData::Uniform { .. } => NO_STONE,
         }
     }
 
-    pub fn set_joint(&mut self, l: IVec3, joint: Joint) {
-        if self.joint(l) == joint {
+    pub fn set_stone(&mut self, l: IVec3, stone: StoneId) {
+        if self.stone(l) == stone {
             return;
         }
         self.promote();
         if let ChunkData::Dense(d) = self {
-            d.joints.get_or_insert_with(|| vec![NO_JOINT; SAMPLES3])[sample_index(l)] = joint;
+            d.stones.get_or_insert_with(|| vec![NO_STONE; SAMPLES3])[sample_index(l)] = stone;
         }
     }
 
@@ -158,7 +137,7 @@ impl ChunkData {
     pub fn compact(self) -> Self {
         if let ChunkData::Dense(d) = &self {
             let (d0, m0) = (d.density[0], d.material[0]);
-            let no_seams = d.joints.as_ref().is_none_or(|j| j.iter().all(|&v| v == NO_JOINT));
+            let no_seams = d.stones.as_ref().is_none_or(|s| s.iter().all(|&v| v == NO_STONE));
             if no_seams && d.density.iter().all(|&v| v == d0) && d.material.iter().all(|&m| m == m0) {
                 return ChunkData::Uniform { density: d0, material: m0 };
             }
