@@ -1,6 +1,10 @@
 //! World generators: fill a chunk's density samples from its coordinates.
-//! Generation is a pure function of (seed, chunk), so pristine chunks can be
-//! thrown away and rebuilt identically. Only edited chunks are kept in memory.
+//! Generation is a pure function of (seed, chunk, voxel size), so pristine
+//! chunks can be thrown away and rebuilt identically. Only edited chunks are
+//! kept in memory.
+//!
+//! Generators think in METERS so the world keeps its shape and scale at any
+//! voxel size; only the triangle density changes.
 
 use bevy::math::{IVec3, Vec3};
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin, RidgedMulti};
@@ -9,11 +13,13 @@ use crate::field::*;
 use crate::palette::mat;
 
 pub trait Generator: Send + Sync + 'static {
-    fn generate(&self, chunk: IVec3) -> ChunkData;
+    /// Fill one chunk. `voxel` is the voxel edge in meters; densities are
+    /// written in voxel units (meters / voxel).
+    fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData;
 }
 
 /// Rolling hills, terraced ridges, beaches at sea level (y = 0) and worm
-/// caves. All units are voxels.
+/// caves. All units are meters.
 pub struct Hills {
     continent: Fbm<Perlin>,
     hills: Fbm<Perlin>,
@@ -22,7 +28,7 @@ pub struct Hills {
     cave_b: Perlin,
 }
 
-/// Caves are only carved this many voxels below the surface.
+/// Caves are only carved this many meters below the surface.
 const CAVE_DEPTH: f32 = 40.0;
 
 impl Hills {
@@ -36,7 +42,7 @@ impl Hills {
         }
     }
 
-    /// Surface height (voxels) of the column at (x, z).
+    /// Surface height (meters) of the column at world (x, z).
     pub fn height(&self, x: f32, z: f32) -> f32 {
         let p = [x as f64, z as f64];
         let continent = self.continent.get(p) as f32; // ~[-1, 1]
@@ -54,47 +60,48 @@ impl Hills {
         let q = [p.x as f64 * 0.028, p.y as f64 * 0.04, p.z as f64 * 0.028];
         let a = self.cave_a.get(q) as f32;
         let b = self.cave_b.get(q) as f32;
-        // Tunnels run where both noises cross zero; scale to ~voxel distance.
+        // Tunnels run where both noises cross zero; scale to ~meters.
         ((a * a + b * b).sqrt() - 0.085) * 30.0
     }
 }
 
 impl Generator for Hills {
-    fn generate(&self, chunk: IVec3) -> ChunkData {
-        let origin = chunk_origin(chunk);
+    fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData {
+        let origin = chunk_origin(chunk).as_vec3() * voxel;
+        let range = DENSITY_RANGE * voxel;
         let mut heights = [0.0f32; SAMPLES * SAMPLES];
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for lz in 0..SAMPLES {
             for lx in 0..SAMPLES {
-                let h = self.height((origin.x + lx as i32) as f32, (origin.z + lz as i32) as f32);
+                let h = self.height(origin.x + lx as f32 * voxel, origin.z + lz as f32 * voxel);
                 heights[lx + lz * SAMPLES] = h;
                 lo = lo.min(h);
                 hi = hi.max(h);
             }
         }
-        let y0 = origin.y as f32;
-        let y1 = y0 + CHUNK as f32;
-        if y0 > hi + DENSITY_RANGE {
+        let y0 = origin.y;
+        let y1 = y0 + CHUNK as f32 * voxel;
+        if y0 > hi + range {
             return ChunkData::air();
         }
-        if y1 < lo - CAVE_DEPTH - DENSITY_RANGE {
+        if y1 < lo - CAVE_DEPTH - range {
             return ChunkData::Uniform { density: i8::MAX, material: mat::STONE };
         }
 
         let mut dense = Dense { density: vec![0; SAMPLES3], material: vec![AIR; SAMPLES3] };
         for ly in 0..SAMPLES {
-            let y = y0 + ly as f32;
+            let y = y0 + ly as f32 * voxel;
             for lz in 0..SAMPLES {
                 for lx in 0..SAMPLES {
                     let h = heights[lx + lz * SAMPLES];
                     let depth = h - y;
                     let mut d = depth;
-                    if depth > -DENSITY_RANGE && depth < CAVE_DEPTH {
-                        let p = Vec3::new((origin.x + lx as i32) as f32, y, (origin.z + lz as i32) as f32);
+                    if depth > -range && depth < CAVE_DEPTH {
+                        let p = Vec3::new(origin.x + lx as f32 * voxel, y, origin.z + lz as f32 * voxel);
                         d = d.min(self.cave(p));
                     }
                     let i = sample_index(IVec3::new(lx as i32, ly as i32, lz as i32));
-                    dense.density[i] = quantize(d);
+                    dense.density[i] = quantize(d / voxel);
                     dense.material[i] = if depth > 4.0 {
                         mat::STONE
                     } else if h < 2.5 {
@@ -111,17 +118,17 @@ impl Generator for Hills {
     }
 }
 
-/// Flat ground at `height`: handy for tests and building playgrounds.
+/// Flat ground at `height` meters: handy for tests and building playgrounds.
 pub struct Flat {
     pub height: f32,
 }
 
 impl Generator for Flat {
-    fn generate(&self, chunk: IVec3) -> ChunkData {
+    fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData {
         let origin = chunk_origin(chunk);
         let mut data = ChunkData::air();
         for ly in 0..SAMPLES as i32 {
-            let d = quantize(self.height - (origin.y + ly) as f32);
+            let d = quantize((self.height - (origin.y + ly) as f32 * voxel) / voxel);
             for lz in 0..SAMPLES as i32 {
                 for lx in 0..SAMPLES as i32 {
                     data.set(IVec3::new(lx, ly, lz), d, if d > 0 { mat::SOIL } else { AIR });
@@ -145,4 +152,45 @@ fn terrace(h: f32, step: f32, strength: f32) -> f32 {
     let shaped = smoothstep(0.35, 0.65, f);
     let stepped = (k + shaped) * step;
     h + (stepped - h) * strength
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cargo test --release -p facet census -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn census() {
+        let g = Hills::new(7);
+        for voxel in [1.0f32, 0.5] {
+            let span = CHUNK as f32 * voxel;
+            let r = (256.0 / span).ceil() as i32;
+            let (y0, y1) = ((-96.0 / span).floor() as i32, (160.0 / span).ceil() as i32);
+            let (mut uniform, mut dense, mut surface, mut no_surface_dense, mut tris) = (0, 0, 0, 0, 0usize);
+            let palette = crate::palette::Palette::default();
+            let settings = crate::mesher::MeshSettings { voxel_size: voxel, interpolation: 1.0 };
+            for z in -r..=r {
+                for x in -r..=r {
+                    if x * x + z * z > r * r {
+                        continue;
+                    }
+                    for y in y0..=y1 {
+                        let c = IVec3::new(x, y, z);
+                        let d = g.generate(c, voxel);
+                        tris += crate::mesher::mesh_chunk(&d, c, &palette, settings).triangles.len();
+                        match &d {
+                            ChunkData::Uniform { .. } => uniform += 1,
+                            ChunkData::Dense(_) => {
+                                dense += 1;
+                                if d.has_surface() { surface += 1 } else { no_surface_dense += 1 }
+                            }
+                        }
+                    }
+                }
+            }
+            println!("voxel {voxel}: uniform {uniform}, dense {dense} ({surface} with surface, {no_surface_dense} without) = {} MB dense; {:.1}M triangles",
+                dense * SAMPLES3 * 2 / (1 << 20), tris as f32 / 1e6);
+        }
+    }
 }

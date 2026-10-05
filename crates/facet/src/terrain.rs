@@ -6,6 +6,9 @@
 //!   2. `finish_gen`   collect generated chunks and mark them dirty
 //!   3. `start_meshing` start a mesh task for each dirty chunk (nearest first)
 //!   4. `finish_mesh`  swap finished meshes into the scene + collision set
+//!   5. `finish_colliders` collision-only rebuilds for chunks the player
+//!                     walked close to (only nearby chunks keep triangles
+//!                     on the CPU; far ones exist only on the GPU)
 //!
 //! Generation and meshing both run on the async compute pool. A chunk's
 //! `version` goes up on every change, and a finished mesh whose version is
@@ -14,7 +17,7 @@
 use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::PrimitiveTopology;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
@@ -121,7 +124,7 @@ impl Terrain {
     /// a render entity, only updates data and collision.
     pub fn load_now(&mut self, c: IVec3, palette: &Palette) {
         if !self.chunks.contains_key(&c) {
-            let data = self.generator.generate(c);
+            let data = self.generator.generate(c, self.settings.voxel_size);
             self.insert_generated(c, data);
         }
         self.remesh_now(c, palette);
@@ -160,18 +163,38 @@ pub struct StreamAnchor;
 
 #[derive(Resource, Clone)]
 pub struct TerrainConfig {
-    /// Horizontal load radius, in chunks.
-    pub view_radius: i32,
-    /// Vertical chunk range that exists at all (inclusive).
-    pub min_chunk_y: i32,
-    pub max_chunk_y: i32,
+    /// Horizontal load radius, in meters.
+    pub view_distance: f32,
+    /// Vertical extent of the world, in meters.
+    pub min_y: f32,
+    pub max_y: f32,
+    /// Chunks within this many meters (horizontally) keep collision triangles.
+    pub collision_distance: f32,
     pub max_gen_tasks: usize,
     pub max_mesh_tasks: usize,
 }
 
 impl Default for TerrainConfig {
     fn default() -> Self {
-        Self { view_radius: 8, min_chunk_y: -3, max_chunk_y: 4, max_gen_tasks: 32, max_mesh_tasks: 32 }
+        Self { view_distance: 256.0, min_y: -96.0, max_y: 160.0, collision_distance: 24.0, max_gen_tasks: 32, max_mesh_tasks: 32 }
+    }
+}
+
+impl TerrainConfig {
+    /// Load radius in chunks for a given voxel size.
+    pub fn chunk_radius(&self, voxel: f32) -> i32 {
+        (self.view_distance / (CHUNK as f32 * voxel)).ceil() as i32
+    }
+
+    /// Collision radius in chunks for a given voxel size.
+    pub fn collision_radius(&self, voxel: f32) -> i32 {
+        (self.collision_distance / (CHUNK as f32 * voxel)).ceil() as i32
+    }
+
+    /// Inclusive chunk-y range covering `min_y..max_y`.
+    pub fn chunk_y_range(&self, voxel: f32) -> (i32, i32) {
+        let span = CHUNK as f32 * voxel;
+        ((self.min_y / span).floor() as i32, (self.max_y / span).ceil() as i32)
     }
 }
 
@@ -184,6 +207,7 @@ pub struct TerrainMaterial(pub Handle<StandardMaterial>);
 struct Jobs {
     generating: HashMap<IVec3, Task<ChunkData>>,
     mesh: HashMap<IVec3, (u64, Task<ChunkMesh>)>,
+    colliders: HashMap<IVec3, (u64, Task<Vec<[Vec3; 3]>>)>,
     entities: HashMap<IVec3, Entity>,
     anchor: Option<IVec3>,
     /// Every chunk in range is loaded (skip the scan until the anchor moves).
@@ -208,7 +232,7 @@ impl Plugin for TerrainPlugin {
             .add_systems(Startup, setup_material)
             .add_systems(
                 Update,
-                (stream, finish_gen, start_meshing, finish_mesh).chain().in_set(TerrainSet),
+                (stream, finish_gen, start_meshing, finish_mesh, finish_colliders).chain().in_set(TerrainSet),
             );
     }
 }
@@ -228,6 +252,12 @@ fn in_range(c: IVec3, center: IVec3, r: i32) -> bool {
     d.length_squared() <= r * r
 }
 
+/// Inside the square of chunk columns that keep collision triangles.
+fn near(c: IVec3, center: IVec3, r: i32) -> bool {
+    let d = (c - center).xz().abs();
+    d.x <= r && d.y <= r
+}
+
 fn stream(
     mut commands: Commands,
     mut terrain: ResMut<Terrain>,
@@ -237,6 +267,7 @@ fn stream(
 ) {
     let Some(anchor) = anchors.iter().next() else { return };
     let center = terrain.chunk_at(anchor.translation());
+    let radius = config.chunk_radius(terrain.voxel_size());
     if jobs.anchor != Some(center) {
         jobs.anchor = Some(center);
         jobs.settled = false;
@@ -246,7 +277,7 @@ fn stream(
             .chunks
             .keys()
             .copied()
-            .filter(|c| !in_range(*c, center, config.view_radius + 1))
+            .filter(|c| !in_range(*c, center, radius + 1))
             .collect();
         for c in far {
             if let Some(e) = jobs.entities.remove(&c) {
@@ -259,28 +290,55 @@ fn stream(
                 terrain.chunks.remove(&c);
             }
         }
-        jobs.generating.retain(|c, _| in_range(*c, center, config.view_radius + 1));
+        jobs.generating.retain(|c, _| in_range(*c, center, radius + 1));
         // Edited chunks we kept in memory need meshes again once back in range.
         let back: Vec<IVec3> = terrain
             .chunks
             .iter()
-            .filter(|(c, s)| s.data.has_surface() && in_range(**c, center, config.view_radius) && !jobs.entities.contains_key(*c))
+            .filter(|(c, s)| s.data.has_surface() && in_range(**c, center, radius) && !jobs.entities.contains_key(*c))
             .map(|(c, _)| *c)
             .collect();
         terrain.dirty.extend(back);
+
+        // Collision triangles: keep only near the anchor, rebuild ones that
+        // just came close (no re-render needed).
+        let cr = config.collision_radius(terrain.voxel_size());
+        terrain.colliders.retain(|c, _| near(*c, center, cr));
+        jobs.colliders.retain(|c, _| near(*c, center, cr));
+        let need: Vec<IVec3> = terrain
+            .chunks
+            .iter()
+            .filter(|(c, s)| {
+                near(**c, center, cr)
+                    && s.data.has_surface()
+                    && !terrain.colliders.contains_key(*c)
+                    && !terrain.dirty.contains(*c)
+                    && !jobs.mesh.contains_key(*c)
+                    && !jobs.colliders.contains_key(*c)
+            })
+            .map(|(c, _)| *c)
+            .collect();
+        let pool = AsyncComputeTaskPool::get();
+        for c in need {
+            let slot = &terrain.chunks[&c];
+            let (data, version, settings) = (slot.data.clone(), slot.version, terrain.settings);
+            let task = pool.spawn(async move { mesh_chunk(&data, c, &Palette::default(), settings).triangles });
+            jobs.colliders.insert(c, (version, task));
+        }
     }
     if jobs.settled || jobs.generating.len() >= config.max_gen_tasks {
         return;
     }
 
-    let r = config.view_radius;
+    let r = radius;
+    let (min_cy, max_cy) = config.chunk_y_range(terrain.voxel_size());
     let mut missing = Vec::new();
     for z in -r..=r {
         for x in -r..=r {
             if x * x + z * z > r * r {
                 continue;
             }
-            for y in config.min_chunk_y..=config.max_chunk_y {
+            for y in min_cy..=max_cy {
                 let c = IVec3::new(center.x + x, y, center.z + z);
                 if !terrain.chunks.contains_key(&c) && !jobs.generating.contains_key(&c) {
                     missing.push(c);
@@ -295,8 +353,8 @@ fn stream(
     missing.sort_by_key(|c| (*c - center).length_squared());
     let pool = AsyncComputeTaskPool::get();
     for c in missing.into_iter().take(config.max_gen_tasks - jobs.generating.len()) {
-        let generator = terrain.generator.clone();
-        jobs.generating.insert(c, pool.spawn(async move { generator.generate(c) }));
+        let (generator, voxel) = (terrain.generator.clone(), terrain.voxel_size());
+        jobs.generating.insert(c, pool.spawn(async move { generator.generate(c, voxel) }));
     }
 }
 
@@ -346,7 +404,10 @@ fn finish_mesh(
     mut jobs: ResMut<Jobs>,
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<TerrainMaterial>,
+    config: Res<TerrainConfig>,
 ) {
+    let center = jobs.anchor.unwrap_or_default();
+    let cr = config.collision_radius(terrain.voxel_size());
     let mut done = Vec::new();
     for (c, (version, task)) in jobs.mesh.iter_mut() {
         if let Some(mesh) = block_on(poll_once(task)) {
@@ -376,16 +437,36 @@ fn finish_mesh(
             ))
             .id();
         jobs.entities.insert(c, e);
-        terrain.colliders.insert(c, Arc::new(triangles));
+        jobs.colliders.remove(&c); // this result supersedes any collider-only task
+        if near(c, center, cr) {
+            terrain.colliders.insert(c, Arc::new(triangles));
+        } else {
+            terrain.colliders.remove(&c);
+        }
     }
 }
 
+fn finish_colliders(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
+    let mut done = Vec::new();
+    for (c, (version, task)) in jobs.colliders.iter_mut() {
+        if let Some(tris) = block_on(poll_once(task)) {
+            done.push((*c, *version, tris));
+        }
+    }
+    for (c, version, tris) in done {
+        jobs.colliders.remove(&c);
+        if terrain.chunks.get(&c).is_some_and(|s| s.version == version) && !tris.is_empty() {
+            terrain.colliders.insert(c, Arc::new(tris));
+        }
+    }
+}
+
+/// Non-indexed: flat shading never shares vertices, so an index buffer would
+/// only be a 0..n ramp.
 fn to_bevy_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f32; 4]>) -> Mesh {
-    let n = positions.len() as u32;
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32((0..n).collect()));
     mesh
 }

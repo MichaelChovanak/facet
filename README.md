@@ -12,7 +12,7 @@ cargo test -p facet            # engine tests
 to move, jump and sprint · F to fly · LMB dig · RMB build · wheel for brush size ·
 1–6 to pick a material · G to toggle paint mode.
 
-**Dev flags:** `--seed N`, `--voxel SIZE` (facet scale), `--interp 0..1`
+**Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.5), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
 (screenshot after load, then quit).
 
@@ -35,6 +35,10 @@ to move, jump and sprint · F to fly · LMB dig · RMB build · wheel for brush 
 2. **finish_gen**: finished chunks with a surface are marked dirty.
 3. **start_meshing**: dirty chunks are meshed on worker threads, nearest first; edits skip the queue.
 4. **finish_mesh**: the new mesh replaces the old one and the chunk's collision triangles are updated. A result is dropped if the chunk was edited again while it was being meshed.
+5. **finish_colliders**: only chunks within `collision_distance` (24 m) keep collision triangles on the CPU. When you walk near a chunk, a collision-only rebuild runs for it.
+
+Generators, view distance and world height are all in **meters**, so changing
+the voxel size changes only how fine the triangles are, never the world's shape.
 
 Each chunk stores 33³ samples, duplicating its +x/+y/+z border, so every chunk
 meshes without looking at its neighbours. Edits write to every copy of a sample.

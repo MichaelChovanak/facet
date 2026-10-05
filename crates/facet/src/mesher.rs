@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn flat_ground_faces_up() {
-        let data = Flat { height: 10.5 }.generate(IVec3::ZERO);
+        let data = Flat { height: 10.5 }.generate(IVec3::ZERO, 1.0);
         let mesh = mesh_chunk(&data, IVec3::ZERO, &Palette::default(), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
         assert!(!mesh.is_empty());
         for n in &mesh.normals {

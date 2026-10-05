@@ -51,7 +51,7 @@ impl FacetPlugin {
     pub fn new(generator: impl Generator) -> Self {
         Self {
             generator: Arc::new(generator),
-            settings: MeshSettings { voxel_size: 1.0, interpolation: 1.0 },
+            settings: MeshSettings { voxel_size: 0.5, interpolation: 1.0 },
             config: TerrainConfig::default(),
         }
     }

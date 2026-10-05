@@ -79,7 +79,8 @@ fn fog_on_new_cameras(
     config: Res<TerrainConfig>,
     cams: Query<Entity, (Added<FirstPersonCamera>, Without<DistanceFog>)>,
 ) {
-    let edge = (config.view_radius as f32 - 0.5) * CHUNK as f32 * terrain.voxel_size();
+    // Stop half a chunk short of the load edge so pop-in hides in the fog.
+    let edge = config.view_distance - 0.5 * CHUNK as f32 * terrain.voxel_size();
     for cam in &cams {
         commands.entity(cam).insert(DistanceFog {
             color: atmo.sky,

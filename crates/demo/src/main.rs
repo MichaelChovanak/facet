@@ -194,7 +194,7 @@ fn tool_input(keys: Res<ButtonInput<KeyCode>>, scroll: Res<AccumulatedMouseScrol
         tool.paint = !tool.paint;
     }
     if scroll.delta.y != 0.0 {
-        tool.radius = (tool.radius * 1.15f32.powf(scroll.delta.y.signum())).clamp(0.6, 8.0);
+        tool.radius = (tool.radius * 1.15f32.powf(scroll.delta.y.signum())).clamp(0.3, 8.0);
     }
 }
 
@@ -273,7 +273,7 @@ fn update_hud(
         .collect();
     let p = tf.translation;
     **text = format!(
-        "{:.0} fps   pos {:.0} {:.0} {:.0}   chunks {} meshed {}{}\n{} {:.1}m   {}",
+        "{:.0} fps   pos {:.0} {:.0} {:.0}   chunks {} colliding {}{}\n{} {:.1}m   {}",
         1.0 / time.delta_secs().max(1e-4),
         p.x,
         p.y,
