@@ -88,7 +88,7 @@ impl Generator for Hills {
             return ChunkData::Uniform { density: i8::MAX, material: mat::STONE };
         }
 
-        let mut dense = Dense { density: vec![0; SAMPLES3], material: vec![AIR; SAMPLES3] };
+        let mut dense = Dense::new(vec![0; SAMPLES3], vec![AIR; SAMPLES3]);
         for ly in 0..SAMPLES {
             let y = y0 + ly as f32 * voxel;
             for lz in 0..SAMPLES {

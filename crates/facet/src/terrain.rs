@@ -73,32 +73,57 @@ impl Terrain {
         self.chunks.get(&c).map(|s| s.data.get(g - chunk_origin(c)))
     }
 
+    /// The masonry joint info of a global sample, if its chunk is loaded.
+    pub fn joint(&self, g: IVec3) -> Option<Joint> {
+        let c = chunk_of(g);
+        self.chunks.get(&c).map(|s| s.data.joint(g - chunk_origin(c)))
+    }
+
     /// Write a global sample into every chunk that stores a copy of it
     /// (up to 8 at chunk corners). Missing chunks are skipped; callers check
     /// [`Terrain::is_loaded`] first if that matters.
     pub fn set_sample(&mut self, g: IVec3, density: i8, material: MaterialId) {
+        self.edit_copies(g, |data, l| {
+            if data.get(l) == (density, material) {
+                return false;
+            }
+            Arc::make_mut(data).set(l, density, material);
+            true
+        });
+    }
+
+    /// Like [`Terrain::set_sample`], for masonry joint info.
+    pub fn set_joint(&mut self, g: IVec3, joint: Joint) {
+        self.edit_copies(g, |data, l| {
+            if data.joint(l) == joint {
+                return false;
+            }
+            Arc::make_mut(data).set_joint(l, joint);
+            true
+        });
+    }
+
+    /// Run `edit` on every loaded copy of global sample `g`; copies it
+    /// reports as changed get a new version and are queued for remeshing.
+    fn edit_copies(&mut self, g: IVec3, mut edit: impl FnMut(&mut Arc<ChunkData>, IVec3) -> bool) {
         let home = chunk_of(g);
         let local = g - chunk_origin(home);
         for dz in 0..=1 {
             for dy in 0..=1 {
                 for dx in 0..=1 {
-                    let d = IVec3::new(dx, dy, dz);
                     // A sample at local 0 on an axis is also the last sample
                     // (local CHUNK) of the neighbour below on that axis.
                     if (dx == 1 && local.x != 0) || (dy == 1 && local.y != 0) || (dz == 1 && local.z != 0) {
                         continue;
                     }
-                    let c = home - d;
+                    let c = home - IVec3::new(dx, dy, dz);
                     let Some(slot) = self.chunks.get_mut(&c) else { continue };
-                    let l = g - chunk_origin(c);
-                    if slot.data.get(l) == (density, material) {
-                        continue;
+                    if edit(&mut slot.data, g - chunk_origin(c)) {
+                        slot.edited = true;
+                        slot.version = self.next_version;
+                        self.next_version += 1;
+                        self.dirty.insert(c);
                     }
-                    Arc::make_mut(&mut slot.data).set(l, density, material);
-                    slot.edited = true;
-                    slot.version = self.next_version;
-                    self.next_version += 1;
-                    self.dirty.insert(c);
                 }
             }
         }

@@ -14,6 +14,9 @@ pub mod mat {
     pub const SNOW: MaterialId = 4;
     pub const WOOD: MaterialId = 5;
     pub const BRICK: MaterialId = 6;
+    /// Cut-stone shades: each placed stone block picks one, so neighbouring
+    /// stones read as separate pieces.
+    pub const CUT_STONE: [MaterialId; 4] = [7, 8, 9, 10];
 }
 
 #[derive(Clone)]
@@ -21,6 +24,8 @@ pub struct MaterialLook {
     pub name: &'static str,
     pub top: Color,
     pub side: Color,
+    /// Internal materials (grout, stone shades) aren't offered as tools.
+    pub hidden: bool,
 }
 
 #[derive(Resource, Clone)]
@@ -31,6 +36,10 @@ pub struct Palette {
     pub top_threshold: f32,
     /// ± brightness variation per triangle, so neighbouring facets read apart.
     pub facet_jitter: f32,
+    /// Mortar color for joints between placed blocks.
+    pub grout: Color,
+    /// Half-width of a mortar line, in meters.
+    pub grout_half_width: f32,
 }
 
 impl Palette {
@@ -40,13 +49,15 @@ impl Palette {
 
     /// Materials the player can build with (everything except air).
     pub fn buildable(&self) -> impl Iterator<Item = (MaterialId, &MaterialLook)> {
-        self.looks.iter().enumerate().skip(1).map(|(i, l)| (i as MaterialId, l))
+        self.looks.iter().enumerate().skip(1).filter(|(_, l)| !l.hidden).map(|(i, l)| (i as MaterialId, l))
     }
 }
 
 impl Default for Palette {
     fn default() -> Self {
-        let look = |name, top: Color, side: Color| MaterialLook { name, top, side };
+        let look = |name, top: Color, side: Color| MaterialLook { name, top, side, hidden: false };
+        let internal = |name, top: Color, side: Color| MaterialLook { name, top, side, hidden: true };
+        let cut = |name, r: f32, g: f32, b: f32| internal(name, Color::srgb(r + 0.04, g + 0.04, b + 0.04), Color::srgb(r, g, b));
         let rock = Color::srgb(0.50, 0.49, 0.52);
         Self {
             looks: vec![
@@ -57,9 +68,16 @@ impl Default for Palette {
                 look("snow", Color::srgb(0.94, 0.96, 0.99), rock),
                 look("wood", Color::srgb(0.63, 0.45, 0.27), Color::srgb(0.52, 0.35, 0.21)),
                 look("brick", Color::srgb(0.70, 0.36, 0.28), Color::srgb(0.62, 0.30, 0.24)),
+                cut("cut stone a", 0.60, 0.59, 0.58),
+                cut("cut stone b", 0.52, 0.52, 0.54),
+                cut("cut stone c", 0.64, 0.61, 0.56),
+                cut("cut stone d", 0.55, 0.56, 0.60),
             ],
             top_threshold: 0.72,
             facet_jitter: 0.08,
+            // Dark mortar: reads as a recessed joint against both stone and brick.
+            grout: Color::srgb(0.33, 0.31, 0.28),
+            grout_half_width: 0.06,
         }
     }
 }

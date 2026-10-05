@@ -4,6 +4,11 @@
 //! face and lighting reads as hard facets: the low-poly look. Color is per
 //! face too: the material of the cube's solid corners, using its "top" color
 //! when the face points up and its "side" color otherwise.
+//!
+//! Masonry joints: where a triangle spans two stones, each vertex gets its
+//! stone's distance to the joint (negated for the "other" stone), and the
+//! triangle is split along the +/- grout-width iso-lines. Crisp mortar lines,
+//! as thin as you like, still flat-colored polygons.
 
 use bevy::math::{IVec3, Vec3};
 
@@ -63,7 +68,12 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
 
     let mut vals = [0.0f32; 8];
     let mut mats = [0u8; 8];
+    let mut joints = [NO_JOINT; 8];
     let mut edge_pts = [Vec3::ZERO; 12];
+    let mut edge_joints = [NO_JOINT; 12];
+    let grout = palette.grout.to_linear();
+    // Grout half-width in the joint field's units (voxels).
+    let gw = palette.grout_half_width / s;
     for y in 0..CHUNK {
         for z in 0..CHUNK {
             for x in 0..CHUNK {
@@ -73,6 +83,7 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     let (d, m) = data.get(cell + *c);
                     vals[i] = d as f32;
                     mats[i] = m;
+                    joints[i] = data.joint(cell + *c);
                     if d > 0 {
                         case |= 1 << i;
                     }
@@ -91,6 +102,8 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     let pa = (cell + CORNERS[a]).as_vec3();
                     let pb = (cell + CORNERS[b]).as_vec3();
                     edge_pts[e] = (origin + pa.lerp(pb, t)) * s;
+                    // The vertex belongs to the stone on its solid side.
+                    edge_joints[e] = if va > 0.0 { joints[a] } else { joints[b] };
                 }
 
                 // Density gradient points into the solid; faces must point away.
@@ -105,28 +118,50 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                 let tri = &TRI_TABLE[case];
                 let mut i = 0;
                 while i < 16 && tri[i] >= 0 {
-                    let a = edge_pts[tri[i] as usize];
-                    let mut b = edge_pts[tri[i + 1] as usize];
-                    let mut c = edge_pts[tri[i + 2] as usize];
+                    let (ea, mut eb, mut ec) = (tri[i] as usize, tri[i + 1] as usize, tri[i + 2] as usize);
                     i += 3;
-                    let mut n = (b - a).cross(c - a);
+                    let a = edge_pts[ea];
+                    let mut n = (edge_pts[eb] - a).cross(edge_pts[ec] - a);
                     if n.length_squared() < 1e-12 {
                         continue; // degenerate sliver
                     }
                     if n.dot(grad) > 0.0 {
-                        std::mem::swap(&mut b, &mut c);
+                        std::mem::swap(&mut eb, &mut ec);
                         n = -n;
                     }
+                    let (b, c) = (edge_pts[eb], edge_pts[ec]);
                     let n = n.normalize();
                     let base = if n.y > palette.top_threshold { look.top } else { look.side };
                     let jitter = 1.0 + palette.facet_jitter * hash_signed((a + b + c) / 3.0);
                     let lin = base.to_linear();
                     let color = [lin.red * jitter, lin.green * jitter, lin.blue * jitter, 1.0];
 
-                    for p in [a, b, c] {
+                    let grout_color = [grout.red * jitter, grout.green * jitter, grout.blue * jitter, 1.0];
+                    let mut emit = |p: Vec3, col: [f32; 4]| {
                         out.positions.push(p.to_array());
                         out.normals.push(n.to_array());
-                        out.colors.push(color);
+                        out.colors.push(col);
+                    };
+                    match joint_values([edge_joints[ea], edge_joints[eb], edge_joints[ec]]) {
+                        // No joint near this triangle: one plain facet.
+                        None => {
+                            for p in [a, b, c] {
+                                emit(p, color);
+                            }
+                        }
+                        // Cut into stone | mortar | stone bands along the joint.
+                        Some(v) => {
+                            let poly = [(a, v[0]), (b, v[1]), (c, v[2])];
+                            let (stone_lo, rest) = split_poly(&poly, -gw);
+                            let (mortar, stone_hi) = split_poly(&rest, gw);
+                            for (piece, col) in [(stone_lo, color), (mortar, grout_color), (stone_hi, color)] {
+                                for k in 1..piece.len().saturating_sub(1) {
+                                    for p in [piece[0].0, piece[k].0, piece[k + 1].0] {
+                                        emit(p, col);
+                                    }
+                                }
+                            }
+                        }
                     }
                     out.triangles.push([a, b, c]);
                 }
@@ -134,6 +169,39 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
         }
     }
     out
+}
+
+/// For a triangle spanning two stones: signed distance to the joint at each
+/// vertex (positive on the first stone's side). None = one stone only.
+fn joint_values(j: [Joint; 3]) -> Option<[f32; 3]> {
+    let r = j.iter().find(|x| x.stone != 0)?.stone;
+    if j.iter().all(|x| x.stone == r || x.stone == 0) {
+        return None;
+    }
+    Some(j.map(|x| {
+        let d = x.distance().unwrap_or(SEAM_RANGE);
+        if x.stone == r || x.stone == 0 { d } else { -d }
+    }))
+}
+
+type Poly = Vec<(Vec3, f32)>;
+
+/// Split a convex polygon (points with a scalar each) at `value = k`:
+/// returns the parts below and above. Winding is preserved.
+fn split_poly(poly: &[(Vec3, f32)], k: f32) -> (Poly, Poly) {
+    let (mut lo, mut hi) = (Vec::new(), Vec::new());
+    for i in 0..poly.len() {
+        let (p, a) = poly[i];
+        let (q, b) = poly[(i + 1) % poly.len()];
+        if a < k { lo.push((p, a)) } else { hi.push((p, a)) }
+        if (a < k) != (b < k) {
+            let t = (k - a) / (b - a);
+            let x = (p.lerp(q, t), k);
+            lo.push(x);
+            hi.push(x);
+        }
+    }
+    (lo, hi)
 }
 
 /// The most common material among the cube's solid corners.

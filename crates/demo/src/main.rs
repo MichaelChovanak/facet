@@ -63,6 +63,36 @@ struct Tool {
     cooldown: f32,
     /// How long the build button has been held this press.
     build_held: f32,
+    /// Blocks placed so far (seeds each stone's shade).
+    placed: u32,
+}
+
+/// Materials that bond with grout joints: blocks placed against these get
+/// mortar lines where they meet.
+const MASONRY: &[MaterialId] = &[
+    mat::BRICK,
+    mat::CUT_STONE[0],
+    mat::CUT_STONE[1],
+    mat::CUT_STONE[2],
+    mat::CUT_STONE[3],
+];
+
+/// Each placed block is its own stone (ids cycle 1..=255; 0 = not masonry).
+fn stone_id(n: u32) -> u8 {
+    (n % 255) as u8 + 1
+}
+
+/// Stone builds as cut-stone blocks (a random shade each) with grout joints;
+/// brick gets grout too; everything else is a plain union.
+fn build_brush(material: MaterialId, n: u32) -> Brush {
+    match material {
+        mat::STONE => {
+            let shade = (n.wrapping_mul(2_654_435_761) >> 16) as usize % mat::CUT_STONE.len();
+            Brush::Block { material: mat::CUT_STONE[shade], stone: stone_id(n), bonds: MASONRY }
+        }
+        mat::BRICK => Brush::Block { material: mat::BRICK, stone: stone_id(n), bonds: MASONRY },
+        _ => Brush::Add(material),
+    }
 }
 
 /// Digging and painting repeat continuously while held.
@@ -77,7 +107,7 @@ const DIG_RADIUS: f32 = 0.6;
 
 impl Default for Tool {
     fn default() -> Self {
-        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0 }
+        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0, placed: 0 }
     }
 }
 
@@ -111,14 +141,24 @@ fn auto_shot(
         let eye = body.translation + Vec3::Y * fp.tuning.eye_height;
         let fwd = Quat::from_rotation_y(fp.yaw) * Vec3::NEG_Z;
         let right = fwd.cross(Vec3::Y);
-        for (i, size) in [1.0f32, 1.5, 2.0, 3.0].into_iter().enumerate() {
-            let at = eye + fwd * 7.0 + right * (i as f32 - 1.5) * 3.5 + Vec3::Y * 4.0;
-            if let Some(hit) = terrain.raycast(at, Vec3::NEG_Y, 20.0) {
-                let mut base = hit.point;
-                // Stack two of each to show how cubes sit on cubes.
-                for _ in 0..2 {
-                    terrain.sculpt(Shape::cube_facing(base + Vec3::Y * size * 0.45, size, eye), Brush::Add(mat::BRICK + (i % 2) as u8 - 1));
-                    base += Vec3::Y * size * 0.9;
+        let rotation = Quat::from_rotation_y(fp.yaw);
+        let mut n = 0;
+        // A stone wall (left) and a brick wall (right), 3 high, laid in
+        // running bond, all squared to the camera.
+        for (material, offset) in [(mat::STONE, -5.5f32), (mat::BRICK, 2.0)] {
+            let size = 1.5;
+            // Measure the ground once, before any block is laid on it.
+            let base = eye + fwd * 9.0 + right * (offset + size);
+            let Some(ground) = terrain.raycast(base.with_y(eye.y + 4.0), Vec3::NEG_Y, 20.0) else { continue };
+            for row in 0..3 {
+                for col in 0..3 {
+                    let stagger = if row % 2 == 1 { 0.5 } else { 0.0 };
+                    let side = offset + (col as f32 + stagger) * size * 0.97;
+                    let foot = eye + fwd * 9.0 + right * side;
+                    let center = foot.with_y(ground.point.y + size * (0.45 + row as f32 * 0.97));
+                    let cube = Shape::Box { center, half: Vec3::splat(size * 0.5), rotation };
+                    n += 1;
+                    terrain.sculpt(cube, build_brush(material, n));
                 }
             }
         }
@@ -293,7 +333,10 @@ fn sculpt(
     let brush = match (dig, tool.paint) {
         (true, _) => Brush::Remove,
         (false, true) => Brush::Paint(tool.material),
-        (false, false) => Brush::Add(tool.material),
+        (false, false) => {
+            tool.placed += 1;
+            build_brush(tool.material, tool.placed)
+        }
     };
     if terrain.sculpt(shape, brush) {
         tool.cooldown = if building { BUILD_INTERVAL } else { DIG_INTERVAL };

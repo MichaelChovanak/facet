@@ -14,6 +14,11 @@ pub enum Brush {
     Remove,
     /// Recolor existing surface inside the shape without changing its form.
     Paint(MaterialId),
+    /// Add a masonry block: like `Add`, but the block is stone number
+    /// `stone` (1..=255; give neighbours different numbers), and wherever it
+    /// presses against existing `bonds` masonry a joint is recorded that
+    /// renders as a thin mortar line.
+    Block { material: MaterialId, stone: u8, bonds: &'static [MaterialId] },
 }
 
 /// A brush volume in world space (meters).
@@ -58,6 +63,35 @@ impl Shape {
         }
     }
 
+    /// Visit each surface patch of the shape as seen from `p`:
+    /// `(signed distance to its plane, closest point on it, outward normal,
+    /// how far p lies beyond its edges)`. A sphere is one curved patch.
+    pub fn for_each_face(&self, p: Vec3, mut f: impl FnMut(f32, Vec3, Vec3, f32)) {
+        match *self {
+            Shape::Sphere { center, radius } => {
+                let dir = (p - center).normalize_or(Vec3::Y);
+                f(p.distance(center) - radius, center + dir * radius, dir, 0.0);
+            }
+            Shape::Box { center, half, rotation } => {
+                let l = rotation.inverse() * (p - center);
+                for k in 0..3 {
+                    for sign in [-1.0f32, 1.0] {
+                        let plane = sign * l[k] - half[k];
+                        let mut proj = l.clamp(-half, half);
+                        proj[k] = sign * half[k];
+                        let mut overshoot = 0.0f32;
+                        for j in (0..3).filter(|&j| j != k) {
+                            overshoot = overshoot.max(l[j].abs() - half[j]);
+                        }
+                        let mut axis = Vec3::ZERO;
+                        axis[k] = sign;
+                        f(plane, center + rotation * proj, rotation * axis, overshoot);
+                    }
+                }
+            }
+        }
+    }
+
     /// Does the shape overlap a capsule (segment `a`–`b`, `radius`)?
     pub fn overlaps_capsule(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
         // Sample the core segment; plenty for brush-sized shapes.
@@ -85,34 +119,101 @@ impl Terrain {
     pub fn sculpt(&mut self, shape: Shape, brush: Brush) -> bool {
         let s = self.voxel_size();
         let c = shape.center() / s;
-        let reach = shape.bound_radius() / s + DENSITY_RANGE + 1.0;
+        let reach = shape.bound_radius() / s + DENSITY_RANGE.max(SEAM_RANGE) + 1.0;
         let min = (c - reach).floor().as_ivec3();
         let max = (c + reach).ceil().as_ivec3();
         if !self.is_loaded(min, max) {
             return false;
         }
+        // Pass 1 reads only the terrain as it was before this edit (joint
+        // detection looks at what the new block presses against); pass 2 writes.
+        let mut writes = Vec::new();
         for y in min.y..=max.y {
             for z in min.z..=max.z {
                 for x in min.x..=max.x {
                     let g = IVec3::new(x, y, z);
                     let Some((q, m)) = self.sample(g) else { continue };
-                    let inside = -shape.distance(g.as_vec3() * s) / s; // voxels, >0 inside
+                    let world = g.as_vec3() * s;
+                    let dist = shape.distance(world); // meters, <0 inside
+                    let inside = -dist / s; // voxels, >0 inside
                     let d = dequantize(q);
                     let (nd, nm) = match brush {
                         // Only recolor samples the shape actually covers; neighbours outside
                         // it keep their material so color doesn't bleed onto the ground.
-                        Brush::Add(mat) => (d.max(inside), if inside > 0.0 { mat } else { m }),
+                        Brush::Add(mat) | Brush::Block { material: mat, .. } => {
+                            (d.max(inside), if inside > 0.0 { mat } else { m })
+                        }
                         Brush::Remove => (d.min(-inside), m),
                         Brush::Paint(mat) => (d, if inside > 0.0 && m != AIR { mat } else { m }),
                     };
-                    let nq = quantize(nd);
-                    if (nq, nm) != (q, m) {
-                        self.set_sample(g, nq, nm);
-                    }
+                    let joint = match brush {
+                        Brush::Block { stone, bonds, .. } => self.joint_update(&shape, world, dist, g, stone, bonds),
+                        // A plain fill isn't masonry: it erases stone identity.
+                        Brush::Add(_) if dist < 0.0 => Some(NO_JOINT),
+                        _ => None,
+                    };
+                    writes.push((g, quantize(nd), nm, joint));
                 }
             }
         }
+        for (g, nq, nm, joint) in writes {
+            if self.sample(g) != Some((nq, nm)) {
+                self.set_sample(g, nq, nm);
+            }
+            if let Some(joint) = joint {
+                self.set_joint(g, joint);
+            }
+        }
         true
+    }
+
+    /// New joint info for sample `g` when masonry block `stone` is placed, or
+    /// None to leave it. A joint is a face of the new block with masonry
+    /// (`bonds`) right outside it. Each face is checked on its own: the
+    /// nearest face is often one open to the air (near a wall's front), and
+    /// the joint must still be found there, where it's visible.
+    fn joint_update(&self, shape: &Shape, world: Vec3, dist: f32, g: IVec3, stone: u8, bonds: &[MaterialId]) -> Option<Joint> {
+        let s = self.voxel_size();
+        let band = SEAM_RANGE * s;
+        let old = self.joint(g).unwrap_or(NO_JOINT);
+        if dist >= 0.0 && (dist >= band || old.stone == 0) {
+            return None; // outside: only existing stones near the block care
+        }
+        let mut best: Option<f32> = None;
+        shape.for_each_face(world, |plane, point, normal, overshoot| {
+            let d = plane.abs();
+            if d >= band || overshoot > 0.5 * s || best.is_some_and(|b| b <= d) {
+                return;
+            }
+            let probe = point + normal * (0.5 * s);
+            if self.density(probe) > 0.0 && self.solid_material_near(probe).is_some_and(|m| bonds.contains(&m)) {
+                best = Some(d);
+            }
+        });
+        let best = best.map(|d| d / s);
+        if dist < 0.0 {
+            // Inside the new block: the space now belongs to this stone.
+            Some(Joint::new(stone, best))
+        } else {
+            // In an existing stone the block touches: keep its nearest joint.
+            let b = best?;
+            old.distance().is_none_or(|o| b < o).then(|| Joint::new(old.stone, Some(b)))
+        }
+    }
+
+    /// Material of the densest solid sample around a world point.
+    fn solid_material_near(&self, world: Vec3) -> Option<MaterialId> {
+        let g = (world / self.voxel_size()).floor().as_ivec3();
+        let mut best: Option<(i8, MaterialId)> = None;
+        for i in 0..8 {
+            let o = IVec3::new(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+            if let Some((q, m)) = self.sample(g + o) {
+                if q > 0 && best.is_none_or(|(bq, _)| q > bq) {
+                    best = Some((q, m));
+                }
+            }
+        }
+        best.map(|(_, m)| m)
     }
 
     /// Trilinear density at a world point (voxel units; >0 solid). Unloaded = air.
@@ -317,5 +418,69 @@ mod tests {
         let (ps, pt) = closest_segment_triangle(Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.0, 1.5, 0.0), &tri);
         assert!((ps - Vec3::new(0.0, 0.3, 0.0)).length() < 1e-4);
         assert!(pt.y.abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod joint_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::generate::Flat;
+    use crate::mesher::{MeshSettings, mesh_chunk};
+    use crate::palette::{Palette, mat};
+
+    const BONDS: &[MaterialId] = &[mat::BRICK];
+
+    fn brick(stone: u8) -> Brush {
+        Brush::Block { material: mat::BRICK, stone, bonds: BONDS }
+    }
+
+    fn world() -> Terrain {
+        let mut t = Terrain::new(Arc::new(Flat { height: 4.0 }), MeshSettings { voxel_size: 0.5, interpolation: 1.0 });
+        for z in -1..=0 {
+            for y in -1..=1 {
+                for x in -1..=0 {
+                    t.load_now(IVec3::new(x, y, z), &Palette::default());
+                }
+            }
+        }
+        t
+    }
+
+    /// (area of mortar faces, area of all faces) in a chunk's mesh.
+    fn grout_area(t: &Terrain, c: IVec3) -> (f32, f32) {
+        let palette = Palette::default();
+        let mesh = mesh_chunk(&t.chunks[&c].data, c, &palette, t.settings);
+        let g = palette.grout.to_linear();
+        let (mut grout, mut total) = (0.0, 0.0);
+        for (tri, col) in mesh.positions.chunks(3).zip(mesh.colors.chunks(3)) {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(tri[i]));
+            let area = (b - a).cross(c - a).length() * 0.5;
+            total += area;
+            // Grout color (allowing for per-facet jitter).
+            if (col[0][0] / g.red - col[0][1] / g.green).abs() < 0.02 && (col[0][0] / g.red - col[0][2] / g.blue).abs() < 0.02 {
+                grout += area;
+            }
+        }
+        (grout, total)
+    }
+
+    #[test]
+    fn a_lone_block_has_no_joints_but_touching_blocks_do() {
+        let mut t = world();
+        let size = 1.5;
+        let cube = |x: f32| Shape::Box { center: Vec3::new(x, 4.0 + size * 0.45, -3.0), half: Vec3::splat(size / 2.0), rotation: Quat::IDENTITY };
+        let c = IVec3::new(-1, 0, -1);
+
+        assert!(t.sculpt(cube(-5.0), brick(1)));
+        assert_eq!(grout_area(&t, c).0, 0.0, "nothing to join against yet (ground isn't masonry)");
+
+        assert!(t.sculpt(cube(-5.0 + size * 0.95), brick(2)));
+        let (grout, total) = grout_area(&t, c);
+        assert!(grout > 0.0, "the touching pair should show a mortar line");
+        // A thin line: front, back and top crossings of a ~0.12 m joint over
+        // ~1.5 m of block height, a few percent of the visible area at most.
+        assert!(grout / total < 0.06, "mortar should be a thin line, got {:.1}% of the surface", 100.0 * grout / total);
     }
 }

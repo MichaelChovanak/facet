@@ -37,6 +37,17 @@ to move, jump and sprint · F to fly · LMB dig · RMB build a cube (one face to
 4. **finish_mesh**: the new mesh replaces the old one and the chunk's collision triangles are updated. A result is dropped if the chunk was edited again while it was being meshed.
 5. **finish_colliders**: only chunks within `collision_distance` (24 m) keep collision triangles on the CPU. When you walk near a chunk, a collision-only rebuild runs for it.
 
+## Masonry joints
+
+Stone and brick build as masonry. Each placed block is a numbered *stone*
+(cut stone also gets a random shade). Every sample records which stone it
+belongs to and its distance to that stone's nearest joint, meaning a face
+pressed against other masonry. Where a triangle spans two stones, the mesher
+splits it along the joint and colors a thin band as grout
+(`Palette::grout`, `grout_half_width`). The lines are crisp at any voxel size,
+the triangles stay flat-colored, and digging into a wall reveals the joints
+inside it.
+
 Generators, view distance and world height are all in **meters**, so changing
 the voxel size changes only how fine the triangles are, never the world's shape.
 
