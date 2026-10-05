@@ -287,7 +287,10 @@ fn ooze(
         // The core rides at the center of mass, bobbing.
         if let Ok(mut core) = cores.get_mut(slime.core) {
             core.translation = center + Vec3::Y * 0.02 * s * (now * 3.0).sin();
-            core.rotation = Quat::from_rotation_y(now * 0.7) * Quat::from_rotation_x(now * 0.4);
+            // Spin in world space, independent of which way the slime faces:
+            // cancel the body's heading (`c.yaw` is what this frame applies).
+            let spin = Quat::from_rotation_y(now * 0.7) * Quat::from_rotation_x(now * 0.4);
+            core.rotation = Quat::from_rotation_y(c.yaw).inverse() * spin;
         }
     }
 }
