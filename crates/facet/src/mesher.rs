@@ -169,6 +169,68 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
     out
 }
 
+/// Marching cubes over any density function (positive = inside), sampled
+/// on a `dims` grid of `cell`-sized cubes starting at `min`. Returns
+/// outward-wound triangles. Used for small live shapes like slimes.
+pub fn march(field: impl Fn(Vec3) -> f32, min: Vec3, dims: bevy::math::UVec3, cell: f32) -> Vec<[Vec3; 3]> {
+    let (nx, ny, nz) = (dims.x as usize + 1, dims.y as usize + 1, dims.z as usize + 1);
+    let idx = |x: usize, y: usize, z: usize| x + nx * (y + ny * z);
+    let mut vals = vec![0.0f32; nx * ny * nz];
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                vals[idx(x, y, z)] = field(min + Vec3::new(x as f32, y as f32, z as f32) * cell);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut v = [0.0f32; 8];
+    let mut edge_pts = [Vec3::ZERO; 12];
+    for z in 0..nz - 1 {
+        for y in 0..ny - 1 {
+            for x in 0..nx - 1 {
+                let mut case = 0usize;
+                for (i, c) in CORNERS.iter().enumerate() {
+                    v[i] = vals[idx(x + c.x as usize, y + c.y as usize, z + c.z as usize)];
+                    if v[i] > 0.0 {
+                        case |= 1 << i;
+                    }
+                }
+                if case == 0 || case == 255 {
+                    continue;
+                }
+                let cell_min = min + Vec3::new(x as f32, y as f32, z as f32) * cell;
+                for (e, &(a, b)) in EDGES.iter().enumerate() {
+                    if (v[a] > 0.0) != (v[b] > 0.0) {
+                        let t = (v[a] / (v[a] - v[b])).clamp(0.0, 1.0);
+                        edge_pts[e] = cell_min + CORNERS[a].as_vec3().lerp(CORNERS[b].as_vec3(), t) * cell;
+                    }
+                }
+                let grad = Vec3::new(
+                    v[1] + v[2] + v[5] + v[6] - v[0] - v[3] - v[4] - v[7],
+                    v[2] + v[3] + v[6] + v[7] - v[0] - v[1] - v[4] - v[5],
+                    v[4] + v[5] + v[6] + v[7] - v[0] - v[1] - v[2] - v[3],
+                );
+                let tri = &TRI_TABLE[case];
+                let mut i = 0;
+                while i < 16 && tri[i] >= 0 {
+                    let (a, mut b, mut c) = (edge_pts[tri[i] as usize], edge_pts[tri[i + 1] as usize], edge_pts[tri[i + 2] as usize]);
+                    i += 3;
+                    let n = (b - a).cross(c - a);
+                    if n.length_squared() < 1e-14 {
+                        continue;
+                    }
+                    if n.dot(grad) > 0.0 {
+                        std::mem::swap(&mut b, &mut c);
+                    }
+                    out.push([a, b, c]);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Baked ambient occlusion for a facet at `p` (chunk-local voxel coords)
 /// facing `n`: how much of a cone just outside it is solid. 0 = open sky,
 /// 1 = fully enclosed. `radius` is in voxels. Samples beyond the chunk's

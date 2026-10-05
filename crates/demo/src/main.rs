@@ -42,6 +42,7 @@ fn main() {
         .add_plugins(terrain_plugin(seed))
         .init_resource::<Tool>()
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
+        .add_systems(PostStartup, spawn_creatures)
         .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud).chain().after(TerrainSet))
         .run();
 }
@@ -211,6 +212,39 @@ fn spawn_player(mut commands: Commands) {
                 Transform::default(),
             ));
         });
+}
+
+/// A few villagers wandering about, and slimes a little farther out.
+fn spawn_creatures(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    humans: Res<facet::human::HumanAssets>,
+    slimes: Res<facet::slime::SlimeAssets>,
+) {
+    let x0 = arg("--x").unwrap_or(0.0);
+    let z0 = arg("--z").unwrap_or(0.0);
+    let mut rng = facet::lowpoly::Rng(arg("--seed").unwrap_or(7u32) * 7919 + 13);
+    // --lineup: three villagers standing still facing the camera, and a
+    // slime close by (for screenshots).
+    if std::env::args().any(|a| a == "--lineup") {
+        for (i, x) in [-1.3f32, 0.0, 1.3].into_iter().enumerate() {
+            let look = facet::human::HumanLook::random(&mut rng);
+            let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, Vec3::new(x0 + x, 60.0, z0 - 4.0), look, 0.0, i as u32 + 1);
+            let mut c = facet::creature::Creature::new(Vec3::new(x0 + x, 0.0, z0 - 4.0), 0.0, 0.0, i as u32 + 1);
+            c.yaw = std::f32::consts::PI;
+            c.pause = 1e9;
+            commands.entity(e).insert(c);
+        }
+        facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 + 3.0, 60.0, z0 - 7.0), 1.0, 101);
+        return;
+    }
+    for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {
+        let look = facet::human::HumanLook::random(&mut rng);
+        facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
+    }
+    for (i, (x, z, size)) in [(-4.0, -15.0, 1.0), (5.0, -17.0, 0.8), (11.0, -11.0, 1.25)].into_iter().enumerate() {
+        facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 + x, 60.0, z0 + z), size, i as u32 + 101);
+    }
 }
 
 fn spawn_water(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {

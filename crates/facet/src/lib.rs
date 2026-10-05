@@ -18,15 +18,23 @@
 //! - `player`     kinematic first-person controller
 //! - `atmosphere` sun, sky, fog tuned for the low-poly look
 //! - `palette`    material colors
+//! - `creature`   shared movement for things that walk the terrain
+//! - `human`      procedural low-poly humans + walk cycle
+//! - `slime`      slime enemy, re-meshed live with marching cubes
+//! - `lowpoly`    faceted mesh-building toolkit
 
 pub mod atmosphere;
+pub mod creature;
 pub mod field;
 pub mod generate;
+pub mod human;
+pub mod lowpoly;
 pub mod mesher;
 pub mod palette;
 pub mod player;
 pub mod query;
 pub mod slash;
+pub mod slime;
 mod tables;
 pub mod terrain;
 
@@ -70,6 +78,9 @@ impl Plugin for FacetPlugin {
             },
             player::FirstPersonPlugin,
             atmosphere::AtmospherePlugin,
+            creature::CreaturePlugin,
+            human::HumanPlugin,
+            slime::SlimePlugin,
         ));
     }
 }
