@@ -22,6 +22,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
+use crate::combat::{CombatHit, Hittable};
 use crate::creature::{Creature, CreatureSet};
 use crate::lowpoly::MeshBuilder;
 use crate::mesher::march;
@@ -63,6 +64,10 @@ pub struct Slime {
     reach: f32,
     /// Where the tentacle's tip is pinned (world), once fully reached.
     tip: Vec3,
+    /// Hits left before it bursts (or splits).
+    pub hp: u32,
+    /// 1 right after a hit, fading to 0: drives the squash.
+    hurt: f32,
     body: Handle<Mesh>,
     core: Entity,
 }
@@ -78,7 +83,7 @@ pub struct SlimePlugin;
 
 impl Plugin for SlimePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, setup_assets).add_systems(Update, (slime_ai, ooze).chain().before(CreatureSet));
+        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, slime_ai, ooze).chain().before(CreatureSet));
     }
 }
 
@@ -121,13 +126,55 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
         dir: Vec3::NEG_Z,
         reach: 0.0,
         tip: at,
+        hp: (3.0 * size).ceil() as u32,
+        hurt: 0.0,
         body,
         core,
     };
+    let hittable = Hittable { radius: 0.42 * size, height: 0.7 * size };
     commands
-        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime))
+        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime, hittable))
         .add_children(&[jelly, core])
         .id()
+}
+
+/// Smallest slime a split can make; smaller ones just burst.
+const MIN_SPLIT: f32 = 0.4;
+
+/// Hits squash and shove the slime; out of hits, it bursts, splitting into
+/// two smaller slimes if it's big enough.
+fn take_hits(
+    mut commands: Commands,
+    mut hits: MessageReader<CombatHit>,
+    mut slimes: Query<(&mut Slime, &mut Creature, &Transform)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    assets: Res<SlimeAssets>,
+) {
+    for hit in hits.read() {
+        let Ok((mut slime, mut c, tf)) = slimes.get_mut(hit.target) else { continue };
+        let push = hit.push_dir();
+        c.knock += push * 3.0;
+        slime.hurt = 1.0;
+        slime.hp = slime.hp.saturating_sub(1);
+        if slime.hp > 0 {
+            continue;
+        }
+        commands.entity(hit.target).despawn();
+        let child = slime.size * 0.62;
+        if child >= MIN_SPLIT {
+            let side = push.cross(Vec3::Y).normalize_or(Vec3::X);
+            for (k, sign) in [-1.0f32, 1.0].into_iter().enumerate() {
+                let at = tf.translation + side * sign * 0.35 * slime.size + Vec3::Y * 0.2;
+                let seed = (tf.translation.x * 97.0 + tf.translation.z * 31.0) as u32 ^ (k as u32 + 1) * 7919;
+                let e = spawn_slime(&mut commands, &mut meshes, &assets, at, child, seed);
+                // Fly apart, then carry on hunting.
+                let mut kid = Creature::new(c.home, c.wander_radius, c.speed, seed);
+                kid.driven = true;
+                kid.knock = (side * sign * 2.5 + push * 1.5).with_y(0.0);
+                commands.entity(e).insert(kid);
+            }
+        }
+    }
 }
 
 /// Creep toward the player when they're near; otherwise wander.
@@ -137,7 +184,7 @@ fn slime_ai(mut slimes: Query<(&Slime, &mut Creature, &Transform)>, players: Que
         // Head for a spot just short of the player, not into them.
         c.chase = player.filter(|p| p.distance(tf.translation) < slime.aggro_range).map(|p| {
             let away = (tf.translation - p).with_y(0.0).normalize_or(Vec3::Z);
-            p + away * (0.9 + 0.6 * slime.size)
+            p + away * (0.5 + 0.45 * slime.size)
         });
     }
 }
@@ -196,15 +243,19 @@ fn field(balls: &[Ball], q: Vec3) -> f32 {
 fn ooze(
     time: Res<Time>,
     terrain: Res<Terrain>,
-    mut slimes: Query<(&mut Slime, &mut Creature, &Transform)>,
+    mut slimes: Query<(&mut Slime, &mut Creature, &mut Transform)>,
     mut cores: Query<&mut Transform, Without<Slime>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs();
-    for (mut slime, mut c, tf) in &mut slimes {
+    for (mut slime, mut c, mut tf) in &mut slimes {
         let s = slime.size;
         let here = tf.translation;
+        // Squash on a hit: flatten and bulge, then spring back.
+        slime.hurt = (slime.hurt - dt * 3.0).max(0.0);
+        let h = slime.hurt * slime.hurt;
+        tf.scale = Vec3::new(1.0 + 0.3 * h, 1.0 - 0.4 * h, 1.0 + 0.3 * h);
         slime.t += dt / slime.stage.duration();
         c.velocity = Vec3::ZERO;
 

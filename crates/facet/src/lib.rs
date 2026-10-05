@@ -22,8 +22,10 @@
 //! - `human`      procedural low-poly humans + walk cycle
 //! - `slime`      slime enemy, re-meshed live with marching cubes
 //! - `lowpoly`    faceted mesh-building toolkit
+//! - `combat`     directional melee (mouse-direction swings, hits, marks)
 
 pub mod atmosphere;
+pub mod combat;
 pub mod creature;
 pub mod field;
 pub mod generate;
@@ -81,6 +83,7 @@ impl Plugin for FacetPlugin {
             creature::CreaturePlugin,
             human::HumanPlugin,
             slime::SlimePlugin,
+            combat::CombatPlugin,
         ));
     }
 }

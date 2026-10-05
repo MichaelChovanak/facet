@@ -4,6 +4,8 @@
 //! F: fly   LMB: dig   RMB: build a cube   Wheel: brush size   1-6: material
 //! G: paint mode (RMB recolors instead of building)
 //! Q: sword slash (alternating swings)   E: claw rake
+//! Tab: draw / sheathe the sword. Sword out: LMB swings in the direction the
+//! mouse last moved (marker beside the crosshair); build tools are off.
 //!
 //! Dev flags: --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
@@ -43,7 +45,7 @@ fn main() {
         .init_resource::<Tool>()
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
         .add_systems(PostStartup, spawn_creatures)
-        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud).chain().after(TerrainSet))
+        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud, place_aim_marker).chain().after(TerrainSet))
         .run();
 }
 
@@ -139,6 +141,7 @@ fn auto_shot(
     mut terrain: ResMut<Terrain>,
     mut exit: MessageWriter<AppExit>,
     mut stamped: Local<bool>,
+    mut combat: ResMut<facet::combat::Combat>,
 ) {
     let Some((fp, body)) = players.iter().find(|(p, _)| p.placed) else { return };
     shot.timer += time.delta_secs();
@@ -181,6 +184,17 @@ fn auto_shot(
             }
         }
         *stamped = true;
+    }
+    // --swing: draw the sword and strike in a few directions, for screenshots.
+    if std::env::args().any(|a| a == "--swing") {
+        combat.enabled = true;
+        let dirs = [Vec2::new(0.4, -1.0), Vec2::new(1.0, -0.2), Vec2::new(-0.8, -0.6), Vec2::new(0.2, -1.0)];
+        let k = ((shot.timer - 5.9) / 0.8).floor();
+        if k >= 0.0 && (k as usize) < dirs.len() {
+            let dir = dirs[k as usize].normalize();
+            combat.aim = dir;
+            combat.attack(dir);
+        }
     }
     let burst: u32 = arg("--burst").unwrap_or(1);
     if !shot.taken && shot.timer > 6.0 + shot.count as f32 * 0.2 {
@@ -229,6 +243,11 @@ fn spawn_creatures(
     let x0 = arg("--x").unwrap_or(0.0);
     let z0 = arg("--z").unwrap_or(0.0);
     let mut rng = facet::lowpoly::Rng(arg("--seed").unwrap_or(7u32) * 7919 + 13);
+    // --duel: one big slime right in front of the player (for testing combat).
+    if std::env::args().any(|a| a == "--duel") {
+        facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0, 60.0, z0 - 2.2), 1.3, 101);
+        return;
+    }
     // --lineup: three villagers standing still facing the camera, and a
     // slime close by (for screenshots).
     if std::env::args().any(|a| a == "--lineup") {
@@ -289,6 +308,12 @@ fn follow_water(players: Query<&Transform, With<FirstPerson>>, mut water: Query<
 
 fn spawn_hud(mut commands: Commands) {
     commands.spawn((
+        AimMarker,
+        Node { position_type: PositionType::Absolute, width: px(8), height: px(8), ..default() },
+        BackgroundColor(Color::srgba(1.0, 0.9, 0.5, 0.9)),
+        Visibility::Hidden,
+    ));
+    commands.spawn((
         Text::new("+"),
         TextFont { font_size: bevy::text::FontSize::Px(22.0), ..default() },
         Node {
@@ -312,7 +337,30 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
-fn tool_input(keys: Res<ButtonInput<KeyCode>>, scroll: Res<AccumulatedMouseScroll>, palette: Res<Palette>, mut tool: ResMut<Tool>) {
+/// The little marker orbiting the crosshair: where the next swing will go.
+#[derive(Component)]
+struct AimMarker;
+
+fn place_aim_marker(combat: Res<facet::combat::Combat>, windows: Query<&Window>, mut q: Query<(&mut Node, &mut Visibility), With<AimMarker>>) {
+    let (Ok(window), Ok((mut node, mut vis))) = (windows.single(), q.single_mut()) else { return };
+    *vis = if combat.enabled { Visibility::Inherited } else { Visibility::Hidden };
+    let dir = if facet::combat::SWING_FOLLOWS_MOUSE { combat.aim } else { -combat.aim };
+    let center = Vec2::new(window.width(), window.height()) * 0.5;
+    let p = center + Vec2::new(dir.x, -dir.y) * 30.0 - Vec2::splat(4.0);
+    node.left = px(p.x);
+    node.top = px(p.y);
+}
+
+fn tool_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    palette: Res<Palette>,
+    mut tool: ResMut<Tool>,
+    mut combat: ResMut<facet::combat::Combat>,
+) {
+    if keys.just_pressed(KeyCode::Tab) {
+        combat.enabled = !combat.enabled;
+    }
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
     for ((m, _), key) in palette.buildable().zip(digits) {
         if keys.just_pressed(key) {
@@ -371,6 +419,7 @@ fn strike(
 }
 
 fn sculpt(
+    combat: Res<facet::combat::Combat>,
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     cursors: Query<&CursorOptions>,
@@ -388,7 +437,7 @@ fn sculpt(
     let locked = cursor_locked(&cursors);
     let fresh = locked && !*was_locked;
     *was_locked = locked;
-    if !locked || fresh {
+    if !locked || fresh || combat.enabled {
         return;
     }
     let Some((fp, body, children)) = players.iter().next() else { return };
@@ -454,6 +503,7 @@ fn sculpt(
 }
 
 fn update_hud(
+    combat: Res<facet::combat::Combat>,
     time: Res<Time>,
     tool: Res<Tool>,
     palette: Res<Palette>,
@@ -477,7 +527,7 @@ fn update_hud(
         terrain.chunks.len(),
         terrain.colliders.len(),
         if fp.flying { "   FLY" } else { "" },
-        if tool.paint { "paint" } else { "build" },
+        if combat.enabled { "sword (Tab: tools)" } else if tool.paint { "paint" } else { "build" },
         tool.size,
         names.join("  "),
     );

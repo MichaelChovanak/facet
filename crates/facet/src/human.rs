@@ -9,6 +9,7 @@
 
 use bevy::prelude::*;
 
+use crate::combat::{CombatHit, Hittable};
 use crate::creature::Creature;
 use crate::lowpoly::{MeshBuilder, Rng};
 
@@ -60,7 +61,7 @@ pub struct HumanPlugin;
 
 impl Plugin for HumanPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, setup_assets).add_systems(Update, animate_humans);
+        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, flee, animate_humans));
     }
 }
 
@@ -70,6 +71,40 @@ fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMat
 }
 
 const HIP_HEIGHT: f32 = 0.94;
+/// Walking and running-away speeds (m/s).
+const WALK: f32 = 1.4;
+const RUN: f32 = 3.4;
+
+/// Running away from whatever hit them, for `left` more seconds.
+#[derive(Component)]
+pub struct Flee {
+    pub from: Vec3,
+    pub left: f32,
+}
+
+/// A hit shoves the villager and sends them running.
+fn take_hits(mut commands: Commands, mut hits: MessageReader<CombatHit>, mut humans: Query<&mut Creature, With<Human>>) {
+    for hit in hits.read() {
+        let Ok(mut c) = humans.get_mut(hit.target) else { continue };
+        c.knock += hit.push_dir() * 2.5;
+        commands.entity(hit.target).insert(Flee { from: hit.from, left: 4.0 });
+    }
+}
+
+fn flee(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Flee, &mut Creature, &Transform)>) {
+    for (e, mut f, mut c, tf) in &mut q {
+        f.left -= time.delta_secs();
+        if f.left <= 0.0 {
+            c.chase = None;
+            c.speed = WALK;
+            commands.entity(e).remove::<Flee>();
+            continue;
+        }
+        let away = (tf.translation - f.from).with_y(0.0).normalize_or(Vec3::X);
+        c.chase = Some(tf.translation + away * 6.0);
+        c.speed = RUN;
+    }
+}
 
 /// Spawn a human standing at `at` (it settles onto the terrain once that's
 /// loaded), wandering within `wander_radius`.
@@ -124,7 +159,8 @@ pub fn spawn_human(
             Name::new("human"),
             Transform::from_translation(at).with_scale(Vec3::splat(l.height)),
             Visibility::Hidden,
-            Creature::new(at, wander_radius, 1.4, seed),
+            Creature::new(at, wander_radius, WALK, seed),
+            Hittable { radius: 0.28, height: 1.75 },
         ))
         .id();
     let pelvis = joint(commands, root, Vec3::Y * HIP_HEIGHT, hips_mesh);

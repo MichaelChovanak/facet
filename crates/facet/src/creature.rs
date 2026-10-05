@@ -27,6 +27,8 @@ pub struct Creature {
     pub yaw: f32,
     /// Has it found the ground yet? Hidden until it has.
     pub grounded: bool,
+    /// Knockback velocity from hits; decays quickly.
+    pub knock: Vec3,
     /// Velocity is set by the creature's own locomotion (e.g. a slime's
     /// ooze cycle) instead of steering toward the goal.
     pub driven: bool,
@@ -48,6 +50,7 @@ impl Creature {
             yaw: rng.range(0.0, std::f32::consts::TAU),
             grounded: false,
             driven: false,
+            knock: Vec3::ZERO,
             rng,
         }
     }
@@ -111,12 +114,14 @@ fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Cre
         }
 
         // Step, then find the ground under the new spot.
-        let next = tf.translation + c.velocity * dt;
+        let next = tf.translation + (c.velocity + c.knock) * dt;
+        c.knock *= (-5.0 * dt).exp();
         match terrain.raycast(next + Vec3::Y * (STEP + 0.5), Vec3::NEG_Y, STEP + 3.0) {
             Some(hit) if hit.point.y - tf.translation.y <= STEP => tf.translation = hit.point,
             // A wall or a drop we can't find footing for: give up on this goal.
             _ => {
                 c.velocity = Vec3::ZERO;
+                c.knock = Vec3::ZERO;
                 c.target = None;
                 c.pause = c.rng.range(0.5, 1.5);
             }

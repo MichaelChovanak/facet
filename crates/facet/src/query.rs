@@ -299,6 +299,13 @@ fn closest_point_triangle(p: Vec3, t: &[Vec3; 3]) -> Vec3 {
     a + ab * (vb * denom) + ac * (vc * denom)
 }
 
+/// Shortest distance between segments `p1q1` and `p2q2`, and the closest
+/// point on the second one.
+pub fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (f32, Vec3) {
+    let (a, b) = closest_segment_segment(p1, q1, p2, q2);
+    (a.distance(b), b)
+}
+
 /// Ericson §5.1.9: closest points between segments p1q1 and p2q2.
 fn closest_segment_segment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3) {
     let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
