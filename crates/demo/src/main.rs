@@ -58,12 +58,22 @@ struct Tool {
     material: MaterialId,
     radius: f32,
     paint: bool,
+    /// Seconds until the next dig/paint/build may fire.
     cooldown: f32,
+    /// How long the build button has been held this press.
+    build_held: f32,
 }
+
+/// Digging and painting repeat continuously while held.
+const DIG_INTERVAL: f32 = 0.09;
+/// Max build rate: one blob per click, and at most this often.
+const BUILD_INTERVAL: f32 = 0.25;
+/// Holding build starts repeating (at BUILD_INTERVAL) after this delay.
+const BUILD_HOLD_DELAY: f32 = 0.4;
 
 impl Default for Tool {
     fn default() -> Self {
-        Self { material: mat::STONE, radius: 1.6, paint: false, cooldown: 0.0 }
+        Self { material: mat::STONE, radius: 1.6, paint: false, cooldown: 0.0, build_held: 0.0 }
     }
 }
 
@@ -199,7 +209,9 @@ fn sculpt(
     mut gizmos: Gizmos,
     mut was_locked: Local<bool>,
 ) {
-    tool.cooldown -= time.delta_secs();
+    let dt = time.delta_secs();
+    tool.cooldown -= dt;
+    tool.build_held = if mouse.pressed(MouseButton::Right) { tool.build_held + dt } else { 0.0 };
     // The click that captures the mouse shouldn't also dig.
     let locked = cursor_locked(&cursors);
     let fresh = locked && !*was_locked;
@@ -224,7 +236,15 @@ fn sculpt(
     };
     gizmos.sphere(Isometry3d::from_translation(center), tool.radius, color).resolution(12);
 
-    if tool.cooldown > 0.0 || !(dig || place) {
+    let building = place && !dig && !tool.paint;
+    let fire = if building {
+        // A click places exactly one blob; holding repeats only after a delay.
+        let click = mouse.just_pressed(MouseButton::Right);
+        (click || tool.build_held >= BUILD_HOLD_DELAY) && tool.cooldown <= 0.0
+    } else {
+        (dig || place) && tool.cooldown <= 0.0
+    };
+    if !fire {
         return;
     }
     let brush = match (dig, tool.paint) {
@@ -233,7 +253,7 @@ fn sculpt(
         (false, false) => Brush::Add(tool.material),
     };
     if terrain.sculpt(center, tool.radius, brush) {
-        tool.cooldown = 0.09;
+        tool.cooldown = if building { BUILD_INTERVAL } else { DIG_INTERVAL };
     }
 }
 
