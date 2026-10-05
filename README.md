@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + slime posed for screenshots).
 
 ## Layout
 
@@ -27,6 +27,8 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
   - `player`: kinematic first-person controller
   - `atmosphere`: sun, sky and fog tuned for the low-poly look
   - `palette`: material colors (top/side per material)
+  - `slash`: sword and claw marks carved into struck surfaces
+  - `creature`, `human`, `slime`, `lowpoly`: characters (see below)
 - `crates/demo`: a sandbox game (tools, HUD, water)
 
 ## Level of detail
@@ -63,3 +65,59 @@ meshes without looking at its neighbours. Edits write to every copy of a sample.
 Chunks that are entirely air or entirely rock are stored as a single value.
 Chunks you haven't edited are dropped when you walk away and regenerated from
 the seed when you return. Edited chunks are kept in memory.
+
+Generators, view distance and world height are all in **meters**, so changing
+the voxel size changes only how fine the triangles are, never the world's shape.
+
+## Stone building
+
+Stone and brick build as *stones*: upright blocks, one flat face turned toward
+you, placed wherever you aim. There's no grid, and blocks may overlap freely; the
+only refusal is building into yourself. Each placed block gets a stone id on the
+samples it covers.
+
+Stones are simply merged into the terrain. They keep their rounded edges, so
+where two meet there's a natural notch.
+
+## Slash marks
+
+`Shape::Slash` (in `slash.rs`) carves strike marks with `Brush::Remove`. A strike
+ray-traces to the first solid surface and lays the mark along that surface,
+oriented by the swing direction.
+- **Sword:** one long, slightly bowed gash.
+- **Claws:** parallel raking gouges.
+
+Strokes taper to points at both ends, and their elliptical cross-section sets
+width and depth independently. Use `Slash::new(kind, point, normal, swing, size)`
+for anything that strikes terrain, whether that's the player or monsters. Marks
+much narrower than about one voxel can't show. At the default 0.25 m voxels,
+claws read as distinct gouges.
+
+## Ambient occlusion
+
+Each facet gets baked ambient occlusion in the mesher. The density field is
+sampled in a wide cone just outside the facet, and enclosed facets are darkened:
+the notches between placed stones, the bases of walls and cliffs, and cave walls.
+Open terrain is left untouched. Tune it with `Palette::ao_strength` and
+`ao_radius`. Every facet is still one flat color.
+
+## Characters
+
+- **Humans** (`human.rs`): built procedurally from faceted parts (`lowpoly.rs`),
+  with no art assets. Facets are 5–10 cm, finer than the terrain but in the same
+  flat-shaded style. Skin, hair, clothes and height vary per person
+  (`HumanLook::random`). The jointed rig (pelvis, torso, head,
+  shoulders/elbows, hips/knees) is driven by a walk cycle that blends to a
+  breathing, looking-around idle.
+- **Slime** (`slime.rs`): the first enemy. Its body is a few metaballs (body,
+  leading and trailing lobes, wobbling bubbles) re-meshed every frame with the
+  same marching cubes as the world, at 10 cm cells. It oozes: the lead lobe
+  reaches forward while the slime nearly stops, then the body surges after it.
+  It's translucent jelly with a dark core and a flat underside, and it creeps
+  toward the player inside 12 m.
+- **Movement** (`creature.rs`): shared by both. Creatures wander around a home
+  spot, turn to face where they're going, and keep their feet on the terrain
+  with raycasts. They step up at most 0.6 m and give up on goals behind walls.
+
+Demo: `spawn_creatures` places 5 villagers and 3 slimes. `--lineup` places
+three still villagers facing the camera plus a slime, for screenshots.
