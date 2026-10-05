@@ -1,7 +1,7 @@
 //! facet demo: walk a low-poly marching-cubes world and sculpt it.
 //!
 //! Click: capture mouse   Esc: release   WASD/Space/Shift: move, jump, sprint
-//! F: fly   LMB: dig   RMB: build   Wheel: brush size   1-6: material
+//! F: fly   LMB: dig   RMB: build a cube   Wheel: brush size   1-6: material
 //! G: paint mode (RMB recolors instead of building)
 //!
 //! Dev flags: --seed N, --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
@@ -13,7 +13,7 @@ use bevy::window::{CursorOptions, PresentMode};
 use facet::field::MaterialId;
 use facet::generate::Hills;
 use facet::player::cursor_locked;
-use facet::{Brush, FacetPlugin, FirstPerson, FirstPersonCamera, Palette, Terrain, TerrainSet, mat};
+use facet::{Brush, FacetPlugin, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
 
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
@@ -56,7 +56,8 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
 #[derive(Resource)]
 struct Tool {
     material: MaterialId,
-    radius: f32,
+    /// Cube edge length; the dig sphere scales with it.
+    size: f32,
     paint: bool,
     /// Seconds until the next dig/paint/build may fire.
     cooldown: f32,
@@ -70,10 +71,13 @@ const DIG_INTERVAL: f32 = 0.09;
 const BUILD_INTERVAL: f32 = 0.25;
 /// Holding build starts repeating (at BUILD_INTERVAL) after this delay.
 const BUILD_HOLD_DELAY: f32 = 0.4;
+/// Dig/paint sphere radius as a fraction of the tool size: a bit more than
+/// half, so digging where a cube stands removes it cleanly.
+const DIG_RADIUS: f32 = 0.6;
 
 impl Default for Tool {
     fn default() -> Self {
-        Self { material: mat::STONE, radius: 1.6, paint: false, cooldown: 0.0, build_held: 0.0 }
+        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0 }
     }
 }
 
@@ -95,13 +99,31 @@ fn auto_shot(
     mut commands: Commands,
     time: Res<Time>,
     mut shot: ResMut<AutoShot>,
-    players: Query<&FirstPerson>,
+    players: Query<(&FirstPerson, &Transform)>,
+    mut terrain: ResMut<Terrain>,
     mut exit: MessageWriter<AppExit>,
+    mut stamped: Local<bool>,
 ) {
-    if !players.iter().any(|p| p.placed) {
-        return;
-    }
+    let Some((fp, body)) = players.iter().find(|(p, _)| p.placed) else { return };
     shot.timer += time.delta_secs();
+    // --stamp: build a few cubes ahead of the camera to eyeball the brush.
+    if !*stamped && shot.timer > 1.0 && std::env::args().any(|a| a == "--stamp") {
+        let eye = body.translation + Vec3::Y * fp.tuning.eye_height;
+        let fwd = Quat::from_rotation_y(fp.yaw) * Vec3::NEG_Z;
+        let right = fwd.cross(Vec3::Y);
+        for (i, size) in [1.0f32, 1.5, 2.0, 3.0].into_iter().enumerate() {
+            let at = eye + fwd * 7.0 + right * (i as f32 - 1.5) * 3.5 + Vec3::Y * 4.0;
+            if let Some(hit) = terrain.raycast(at, Vec3::NEG_Y, 20.0) {
+                let mut base = hit.point;
+                // Stack two of each to show how cubes sit on cubes.
+                for _ in 0..2 {
+                    terrain.sculpt(Shape::cube_facing(base + Vec3::Y * size * 0.45, size, eye), Brush::Add(mat::BRICK + (i % 2) as u8 - 1));
+                    base += Vec3::Y * size * 0.9;
+                }
+            }
+        }
+        *stamped = true;
+    }
     if !shot.taken && shot.timer > 6.0 {
         use bevy::render::view::screenshot::{Screenshot, save_to_disk};
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path.clone()));
@@ -194,7 +216,7 @@ fn tool_input(keys: Res<ButtonInput<KeyCode>>, scroll: Res<AccumulatedMouseScrol
         tool.paint = !tool.paint;
     }
     if scroll.delta.y != 0.0 {
-        tool.radius = (tool.radius * 1.15f32.powf(scroll.delta.y.signum())).clamp(0.3, 8.0);
+        tool.size = (tool.size * 1.15f32.powf(scroll.delta.y.signum())).clamp(0.5, 10.0);
     }
 }
 
@@ -204,7 +226,7 @@ fn sculpt(
     cursors: Query<&CursorOptions>,
     mut terrain: ResMut<Terrain>,
     mut tool: ResMut<Tool>,
-    players: Query<(&FirstPerson, &Children)>,
+    players: Query<(&FirstPerson, &Transform, &Children)>,
     cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
     mut gizmos: Gizmos,
     mut was_locked: Local<bool>,
@@ -219,24 +241,45 @@ fn sculpt(
     if !locked || fresh {
         return;
     }
-    let Some((fp, children)) = players.iter().next() else { return };
+    let Some((fp, body, children)) = players.iter().next() else { return };
     let Some(cam) = children.iter().find_map(|c| cams.get(c).ok()) else { return };
     let Some(hit) = terrain.raycast(cam.translation(), fp.look_dir(), REACH) else { return };
 
     let dig = mouse.pressed(MouseButton::Left);
     let place = mouse.pressed(MouseButton::Right);
-    // Building grows out from the face you point at; digging bites into it.
-    let center = if place && !tool.paint { hit.point + hit.normal * tool.radius * 0.5 } else { hit.point };
-    let color = if dig {
-        Color::srgb(1.0, 0.4, 0.3)
-    } else if tool.paint {
-        Color::srgb(0.9, 0.9, 0.3)
-    } else {
-        Color::srgba(1.0, 1.0, 1.0, 0.6)
-    };
-    gizmos.sphere(Isometry3d::from_translation(center), tool.radius, color).resolution(12);
+    let building = !dig && !tool.paint;
 
-    let building = place && !dig && !tool.paint;
+    // Building: an upright cube resting on the face you point at (sunk in a
+    // little so it fuses), one flat face turned toward you.
+    // Digging / painting: a sphere centered on the hit.
+    let shape = if building {
+        let center = hit.point + hit.normal * tool.size * 0.45;
+        Shape::cube_facing(center, tool.size, cam.translation())
+    } else {
+        Shape::Sphere { center: hit.point, radius: tool.size * DIG_RADIUS }
+    };
+
+    // Never build into the player: you'd end up inside the rock.
+    let t = &fp.tuning;
+    let feet = body.translation;
+    let blocked = building
+        && shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05);
+
+    match shape {
+        Shape::Box { center, half, rotation } => {
+            let color = if blocked { Color::srgb(1.0, 0.25, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.7) };
+            gizmos.cube(Transform { translation: center, rotation, scale: half * 2.0 }, color);
+        }
+        Shape::Sphere { center, radius } => {
+            let color = if dig { Color::srgb(1.0, 0.4, 0.3) } else { Color::srgb(0.9, 0.9, 0.3) };
+            gizmos.sphere(Isometry3d::from_translation(center), radius, color).resolution(12);
+        }
+    }
+
+    let building = building && place;
+    if building && blocked {
+        return;
+    }
     let fire = if building {
         // A click places exactly one blob; holding repeats only after a delay.
         let click = mouse.just_pressed(MouseButton::Right);
@@ -252,7 +295,7 @@ fn sculpt(
         (false, true) => Brush::Paint(tool.material),
         (false, false) => Brush::Add(tool.material),
     };
-    if terrain.sculpt(center, tool.radius, brush) {
+    if terrain.sculpt(shape, brush) {
         tool.cooldown = if building { BUILD_INTERVAL } else { DIG_INTERVAL };
     }
 }
@@ -282,7 +325,7 @@ fn update_hud(
         terrain.colliders.len(),
         if fp.flying { "   FLY" } else { "" },
         if tool.paint { "paint" } else { "build" },
-        tool.radius,
+        tool.size,
         names.join("  "),
     );
 }

@@ -214,6 +214,7 @@ pub fn step_walking(
     contacts: &mut Vec<Contact>,
 ) {
     let t = fp.tuning.clone();
+    unstick(terrain, feet, fp);
     // Horizontal: accelerate toward the wished velocity.
     let rot = Quat::from_rotation_y(fp.yaw);
     let wish_dir = (rot * Vec3::new(input.x, 0.0, -input.y)).normalize_or_zero();
@@ -247,6 +248,28 @@ pub fn step_walking(
         resolve(terrain, feet, fp, contacts);
         if !fp.grounded {
             *feet = saved;
+        }
+    }
+}
+
+/// Triangle collision only pushes outward from surfaces the capsule touches
+/// from the front. If an edit buries the capsule's core inside solid ground,
+/// nothing would push back (and the player falls through), so lift them to
+/// the first spot above where their whole body fits.
+fn unstick(terrain: &Terrain, feet: &mut Vec3, fp: &mut FirstPerson) {
+    let (r, h) = (fp.tuning.radius, fp.tuning.height);
+    let buried = |f: Vec3| terrain.density(f + Vec3::Y * r) > 0.0 || terrain.density(f + Vec3::Y * (h - r)) > 0.0;
+    if !buried(*feet) {
+        return;
+    }
+    let step = terrain.voxel_size() * 0.25;
+    let mut probe = *feet;
+    for _ in 0..(16.0 / step) as usize {
+        probe.y += step;
+        if !buried(probe) {
+            *feet = probe;
+            fp.velocity.y = fp.velocity.y.max(0.0);
+            return;
         }
     }
 }
@@ -287,7 +310,7 @@ mod tests {
     use crate::generate::Flat;
     use crate::mesher::MeshSettings;
     use crate::palette::Palette;
-    use crate::query::Brush;
+    use crate::query::{Brush, Shape};
 
     const GROUND: f32 = 10.5;
 
@@ -329,7 +352,7 @@ mod tests {
     #[test]
     fn digging_at_a_chunk_corner_keeps_borders_in_sync_and_drops_the_player() {
         let (mut terrain, palette) = flat_world();
-        assert!(terrain.sculpt(Vec3::new(0.0, GROUND, 0.0), 2.5, Brush::Remove));
+        assert!(terrain.sculpt(Shape::Sphere { center: Vec3::new(0.0, GROUND, 0.0), radius: 2.5 }, Brush::Remove));
         let dirty: Vec<_> = terrain.dirty_chunks().collect();
         assert!(dirty.len() >= 4, "corner dig touches several chunks: {dirty:?}");
         for c in dirty {
@@ -353,5 +376,32 @@ mod tests {
         run(&mut fp, &mut feet, &terrain, Vec2::ZERO, 120);
         assert!(feet.y < GROUND - 1.0, "should fall into the pit, at {feet}");
         assert!(feet.y > GROUND - 3.5, "but not through its floor, at {feet}");
+    }
+
+    #[test]
+    fn burying_the_player_lifts_them_out_instead_of_dropping_them() {
+        let (mut terrain, palette) = flat_world();
+        let mut fp = FirstPerson { placed: true, ..default() };
+        let mut feet = Vec3::new(-8.0, GROUND, -8.0);
+        run(&mut fp, &mut feet, &terrain, Vec2::ZERO, 30);
+        // A cube swallowing the whole player.
+        let cube = Shape::Box { center: feet + Vec3::Y, half: Vec3::splat(1.5), rotation: Quat::IDENTITY };
+        assert!(terrain.sculpt(cube, Brush::Add(crate::palette::mat::STONE)));
+        for c in terrain.dirty_chunks().collect::<Vec<_>>() {
+            terrain.remesh_now(c, &palette);
+        }
+        run(&mut fp, &mut feet, &terrain, Vec2::ZERO, 60);
+        assert!(feet.y > GROUND + 2.4, "should stand on top of the cube, at {feet}");
+        assert!(fp.grounded);
+    }
+
+    #[test]
+    fn cube_faces_the_viewer() {
+        let cube = Shape::cube_facing(Vec3::ZERO, 2.0, Vec3::new(5.0, 3.0, 5.0));
+        // The face toward the viewer is flat: its center is exactly 1 m out along the 45° diagonal.
+        let toward = Vec3::new(1.0, 0.0, 1.0).normalize();
+        assert!(cube.distance(toward * 1.0).abs() < 1e-4);
+        // ...while a corner, not a face, points along +x.
+        assert!(cube.distance(Vec3::X * 1.0) < -0.2);
     }
 }

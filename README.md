@@ -9,12 +9,12 @@ cargo test -p facet            # engine tests
 ```
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
-to move, jump and sprint · F to fly · LMB dig · RMB build · wheel for brush size ·
+to move, jump and sprint · F to fly · LMB dig · RMB build a cube (one face toward you; refused if it would overlap you) · wheel for size ·
 1–6 to pick a material · G to toggle paint mode.
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.5), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit).
+(screenshot after load, then quit), `--stamp` (with --shot: build sample cubes first).
 
 ## Layout
 

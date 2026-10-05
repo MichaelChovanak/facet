@@ -37,7 +37,7 @@ pub use generate::Generator;
 pub use mesher::MeshSettings;
 pub use palette::{Palette, mat};
 pub use player::{FirstPerson, FirstPersonCamera};
-pub use query::{Brush, RayHit};
+pub use query::{Brush, RayHit, Shape};
 pub use terrain::{StreamAnchor, Terrain, TerrainConfig, TerrainSet};
 
 /// Everything: terrain streaming, the first-person controller and atmosphere.

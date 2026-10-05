@@ -8,12 +8,61 @@ use crate::terrain::Terrain;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Brush {
-    /// Union a sphere of this material into the terrain.
+    /// Union the shape into the terrain with this material.
     Add(MaterialId),
-    /// Carve a sphere out.
+    /// Carve the shape out.
     Remove,
-    /// Recolor existing surface inside the sphere without changing its shape.
+    /// Recolor existing surface inside the shape without changing its form.
     Paint(MaterialId),
+}
+
+/// A brush volume in world space (meters).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Sphere { center: Vec3, radius: f32 },
+    /// An oriented box; `half` = half its edge lengths.
+    Box { center: Vec3, half: Vec3, rotation: Quat },
+}
+
+impl Shape {
+    /// An upright cube of edge `size` sitting at `center`, turned about the
+    /// vertical axis so one flat face points toward `facing`.
+    pub fn cube_facing(center: Vec3, size: f32, facing: Vec3) -> Self {
+        let to = (facing - center).with_y(0.0);
+        let yaw = if to.length_squared() > 1e-6 { to.x.atan2(to.z) } else { 0.0 };
+        Shape::Box { center, half: Vec3::splat(size * 0.5), rotation: Quat::from_rotation_y(yaw) }
+    }
+
+    pub fn center(&self) -> Vec3 {
+        match *self {
+            Shape::Sphere { center, .. } | Shape::Box { center, .. } => center,
+        }
+    }
+
+    /// Radius of a sphere that contains the whole shape.
+    pub fn bound_radius(&self) -> f32 {
+        match *self {
+            Shape::Sphere { radius, .. } => radius,
+            Shape::Box { half, .. } => half.length(),
+        }
+    }
+
+    /// Signed distance from `p` to the shape's surface (negative inside).
+    pub fn distance(&self, p: Vec3) -> f32 {
+        match *self {
+            Shape::Sphere { center, radius } => p.distance(center) - radius,
+            Shape::Box { center, half, rotation } => {
+                let q = (rotation.inverse() * (p - center)).abs() - half;
+                q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
+            }
+        }
+    }
+
+    /// Does the shape overlap a capsule (segment `a`–`b`, `radius`)?
+    pub fn overlaps_capsule(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
+        // Sample the core segment; plenty for brush-sized shapes.
+        (0..=8).any(|i| self.distance(a.lerp(b, i as f32 / 8.0)) < radius)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -31,12 +80,12 @@ pub struct Contact {
 }
 
 impl Terrain {
-    /// Apply a spherical brush (world-space center and radius). Returns false
-    /// (and changes nothing) if part of the brush is in unloaded terrain.
-    pub fn sculpt(&mut self, center: Vec3, radius: f32, brush: Brush) -> bool {
+    /// Apply a brush over a shape. Returns false (and changes nothing) if
+    /// part of the shape is in unloaded terrain.
+    pub fn sculpt(&mut self, shape: Shape, brush: Brush) -> bool {
         let s = self.voxel_size();
-        let (c, r) = (center / s, radius / s);
-        let reach = r + DENSITY_RANGE + 1.0;
+        let c = shape.center() / s;
+        let reach = shape.bound_radius() / s + DENSITY_RANGE + 1.0;
         let min = (c - reach).floor().as_ivec3();
         let max = (c + reach).ceil().as_ivec3();
         if !self.is_loaded(min, max) {
@@ -47,10 +96,12 @@ impl Terrain {
                 for x in min.x..=max.x {
                     let g = IVec3::new(x, y, z);
                     let Some((q, m)) = self.sample(g) else { continue };
-                    let inside = r - g.as_vec3().distance(c); // >0 inside the sphere
+                    let inside = -shape.distance(g.as_vec3() * s) / s; // voxels, >0 inside
                     let d = dequantize(q);
                     let (nd, nm) = match brush {
-                        Brush::Add(mat) => (d.max(inside), if inside > -0.75 { mat } else { m }),
+                        // Only recolor samples the shape actually covers; neighbours outside
+                        // it keep their material so color doesn't bleed onto the ground.
+                        Brush::Add(mat) => (d.max(inside), if inside > 0.0 { mat } else { m }),
                         Brush::Remove => (d.min(-inside), m),
                         Brush::Paint(mat) => (d, if inside > 0.0 && m != AIR { mat } else { m }),
                     };
