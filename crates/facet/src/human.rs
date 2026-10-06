@@ -2,6 +2,10 @@
 //! jointed as a small hierarchy, animated with a walk cycle that blends to
 //! idle. Facets are 5-10 cm, finer than the terrain, same flat-shaded style.
 //!
+//! Several body styles share one rig so the art direction can be compared
+//! side by side ([`HumanStyle`]): the original plain proportions plus four
+//! cartoon takes (chibi, bean, heroic, toy).
+//!
 //! Rig (model faces -Z, feet at the root's origin):
 //!   root ─ pelvis ─┬─ torso ─┬─ head
 //!                  │         ├─ shoulder L/R ─ elbow L/R
@@ -13,15 +17,50 @@ use crate::combat::{CombatHit, Hittable};
 use crate::creature::Creature;
 use crate::lowpoly::{MeshBuilder, Rng};
 
+/// Body style: proportions, part shapes and face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum HumanStyle {
+    /// The original: roughly realistic proportions, small dot eyes.
+    #[default]
+    Plain,
+    /// Big round head (about a third of the height), stubby limbs, huge eyes, blush.
+    Chibi,
+    /// One egg-shaped body with the face on it, nub arms, big round feet.
+    Bean,
+    /// Exaggerated V-taper: broad chest, tiny waist, big fists and boots, small head.
+    Heroic,
+    /// Toy figure: cylinder head, block torso, peg limbs, dot eyes and a smile.
+    Toy,
+}
+
+impl HumanStyle {
+    pub const ALL: [HumanStyle; 5] = [HumanStyle::Plain, HumanStyle::Chibi, HumanStyle::Bean, HumanStyle::Heroic, HumanStyle::Toy];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            HumanStyle::Plain => "plain",
+            HumanStyle::Chibi => "chibi",
+            HumanStyle::Bean => "bean",
+            HumanStyle::Heroic => "heroic",
+            HumanStyle::Toy => "toy",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
 /// How a human looks; pick with [`HumanLook::random`] or set by hand.
 #[derive(Clone, Copy, Debug)]
 pub struct HumanLook {
+    pub style: HumanStyle,
     pub skin: Color,
     pub hair: Color,
     pub shirt: Color,
     pub pants: Color,
     pub boots: Color,
-    /// Overall scale (1.0 ≈ 1.75 m tall).
+    /// Overall scale (1.0 = the style's normal size).
     pub height: f32,
 }
 
@@ -33,7 +72,20 @@ impl HumanLook {
         let pants = rng.pick(&[(0.36, 0.26, 0.18), (0.20, 0.24, 0.36), (0.32, 0.32, 0.34), (0.38, 0.40, 0.26)]);
         let boots = rng.pick(&[(0.20, 0.14, 0.10), (0.12, 0.10, 0.09)]);
         let c = |(r, g, b): (f32, f32, f32)| Color::srgb(r, g, b);
-        Self { skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), height: rng.range(0.92, 1.08) }
+        Self { style: HumanStyle::Plain, skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), height: rng.range(0.92, 1.08) }
+    }
+
+    pub fn with_style(self, style: HumanStyle) -> Self {
+        Self { style, ..self }
+    }
+
+    /// Cartoon styles get punchier clothes and hair (skin is left alone).
+    fn vivid(self) -> Self {
+        let pop = |c: Color, s: f32, l: f32| {
+            let h = Hsla::from(c);
+            Color::from(Hsla { saturation: (h.saturation * s).min(1.0), lightness: (h.lightness * l).min(0.9), ..h })
+        };
+        Self { hair: pop(self.hair, 1.3, 1.05), shirt: pop(self.shirt, 1.45, 1.08), pants: pop(self.pants, 1.3, 1.05), ..self }
     }
 }
 
@@ -49,6 +101,7 @@ pub struct Human {
     hips: [Entity; 2],
     knees: [Entity; 2],
     seed: f32,
+    rig: Rig,
 }
 
 /// The material humans draw with (vertex colors carry the look).
@@ -70,7 +123,6 @@ fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMat
     commands.insert_resource(HumanAssets { material });
 }
 
-const HIP_HEIGHT: f32 = 0.94;
 /// Walking and running-away speeds (m/s).
 const WALK: f32 = 1.4;
 const RUN: f32 = 3.4;
@@ -106,6 +158,271 @@ fn flee(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Flee
     }
 }
 
+// ── Rig proportions ────────────────────────────────────────────────────────
+
+/// Joint layout for a style (model units, before the root's scale).
+#[derive(Clone, Copy, Debug)]
+struct Rig {
+    hip_height: f32,
+    /// Pelvis → torso joint.
+    torso_at: f32,
+    /// Torso → head joint.
+    head_at: f32,
+    /// Torso → shoulder (x is per side).
+    shoulder: Vec2,
+    upper_arm: f32,
+    hip_x: f32,
+    thigh: f32,
+    /// Shoulders' resting outward tilt (rad).
+    arm_out: f32,
+    /// Meters per stride (two steps).
+    stride: f32,
+    /// Style's base scale (multiplied by `HumanLook::height`).
+    scale: f32,
+    /// Standing height before scaling (for the hit capsule).
+    height: f32,
+}
+
+fn rig(style: HumanStyle) -> Rig {
+    match style {
+        HumanStyle::Plain => Rig {
+            hip_height: 0.94,
+            torso_at: 0.07,
+            head_at: 0.52,
+            shoulder: Vec2::new(0.235, 0.45),
+            upper_arm: 0.29,
+            hip_x: 0.095,
+            thigh: 0.45,
+            arm_out: 0.07,
+            stride: 1.5,
+            scale: 1.0,
+            height: 1.75,
+        },
+        HumanStyle::Chibi => Rig {
+            hip_height: 0.36,
+            torso_at: 0.05,
+            head_at: 0.30,
+            shoulder: Vec2::new(0.15, 0.25),
+            upper_arm: 0.13,
+            hip_x: 0.075,
+            thigh: 0.17,
+            arm_out: 0.3,
+            stride: 0.75,
+            scale: 1.15,
+            height: 1.22,
+        },
+        HumanStyle::Bean => Rig {
+            hip_height: 0.30,
+            torso_at: 0.0,
+            head_at: 0.9,
+            shoulder: Vec2::new(0.27, 0.36),
+            upper_arm: 0.12,
+            hip_x: 0.12,
+            thigh: 0.14,
+            arm_out: 0.55,
+            stride: 0.7,
+            scale: 1.15,
+            height: 1.22,
+        },
+        HumanStyle::Heroic => Rig {
+            hip_height: 0.98,
+            torso_at: 0.06,
+            head_at: 0.58,
+            shoulder: Vec2::new(0.33, 0.48),
+            upper_arm: 0.3,
+            hip_x: 0.1,
+            thigh: 0.48,
+            arm_out: 0.2,
+            stride: 1.7,
+            scale: 1.0,
+            height: 1.88,
+        },
+        HumanStyle::Toy => Rig {
+            hip_height: 0.40,
+            torso_at: 0.03,
+            head_at: 0.36,
+            shoulder: Vec2::new(0.25, 0.28),
+            upper_arm: 0.14,
+            hip_x: 0.075,
+            thigh: 0.19,
+            arm_out: 0.08,
+            stride: 0.8,
+            scale: 1.5,
+            height: 1.03,
+        },
+    }
+}
+
+/// Meshes for each body part, in joint-local space.
+struct Parts {
+    hips: MeshBuilder,
+    torso: MeshBuilder,
+    head: MeshBuilder,
+    upper_arm: MeshBuilder,
+    forearm: MeshBuilder,
+    thigh: MeshBuilder,
+    shin: MeshBuilder,
+}
+
+const INK: Color = Color::srgb(0.07, 0.06, 0.07);
+const WHITE: Color = Color::srgb(0.97, 0.97, 0.95);
+
+/// Point on the front (-Z) of the ellipsoid (center `c`, radii `r`) at
+/// offset (`x`, `y`) from its center, pushed `out` meters past the surface.
+fn front(c: Vec3, r: Vec3, x: f32, y: f32, out: f32) -> Vec3 {
+    let k = (1.0 - (x / r.x).powi(2) - (y / r.y).powi(2)).max(0.0).sqrt();
+    c + Vec3::new(x, y, -(r.z * k + out))
+}
+
+/// Big cartoon eyes on a head ellipsoid: white, pupil, highlight.
+fn big_eyes(b: &mut MeshBuilder, c: Vec3, r: Vec3, x: f32, y: f32, size: f32) {
+    for side in [-1.0f32, 1.0] {
+        let at = front(c, r, x * side, y, -size * 0.35);
+        b.blob(at, Vec3::new(size * 0.8, size, size * 0.55), 0.0, 1, WHITE, |_| true);
+        let pupil = at + Vec3::new(-0.15 * size * side, -0.12 * size, -size * 0.32);
+        b.blob(pupil, Vec3::new(size * 0.52, size * 0.66, size * 0.35), 0.0, 2, INK, |_| true);
+        b.blob(pupil + Vec3::new(size * 0.18, size * 0.24, -size * 0.3), Vec3::splat(size * 0.17), 0.0, 3, WHITE, |_| true);
+    }
+}
+
+fn parts(style: HumanStyle, l: HumanLook) -> Parts {
+    let mut p = Parts {
+        hips: MeshBuilder::new(),
+        torso: MeshBuilder::new(),
+        head: MeshBuilder::new(),
+        upper_arm: MeshBuilder::new(),
+        forearm: MeshBuilder::new(),
+        thigh: MeshBuilder::new(),
+        shin: MeshBuilder::new(),
+    };
+    let blush = Color::srgb(0.95, 0.52, 0.52);
+    match style {
+        HumanStyle::Plain => {
+            p.hips.cuboid(Vec3::ZERO, Vec3::new(0.17, 0.09, 0.1), l.pants);
+            p.torso.prism(Vec3::ZERO, Vec3::Y * 0.5, 0.155, 0.205, 7, 0.62, l.shirt);
+            p.torso.prism(Vec3::Y * 0.47, Vec3::Y * 0.55, 0.058, 0.052, 6, 1.0, l.skin);
+            let c = Vec3::Y * 0.12;
+            p.head.blob(c, Vec3::new(0.105, 0.125, 0.115), 0.06, 7, l.skin, |_| true);
+            p.head.blob(c + Vec3::new(0.0, 0.015, 0.012), Vec3::new(0.118, 0.13, 0.125), 0.08, 11, l.hair, |u| u.y > 0.15 || (u.z > 0.35 && u.y > -0.45));
+            for x in [-0.04, 0.04] {
+                p.head.cuboid(c + Vec3::new(x, 0.01, -0.108), Vec3::new(0.014, 0.01, 0.006), Color::srgb(0.08, 0.07, 0.07));
+            }
+            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.29, 0.058, 0.048, 6, 1.0, l.shirt);
+            p.forearm.prism(Vec3::ZERO, Vec3::Y * -0.25, 0.046, 0.038, 6, 1.0, l.skin);
+            p.forearm.blob(Vec3::Y * -0.29, Vec3::new(0.04, 0.055, 0.03), 0.05, 3, l.skin, |_| true);
+            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.45, 0.085, 0.064, 7, 1.0, l.pants);
+            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.41, 0.062, 0.05, 7, 1.0, l.pants);
+            p.shin.cuboid(Vec3::new(0.0, -0.45, -0.04), Vec3::new(0.055, 0.04, 0.115), l.boots);
+        }
+        HumanStyle::Chibi => {
+            p.hips.blob(Vec3::Y * 0.01, Vec3::new(0.13, 0.08, 0.1), 0.04, 4, l.pants, |_| true);
+            // Round little body, wider at the bottom.
+            p.torso.blob(Vec3::Y * 0.13, Vec3::new(0.15, 0.17, 0.12), 0.04, 5, l.shirt, |_| true);
+            p.torso.prism(Vec3::Y * 0.26, Vec3::Y * 0.33, 0.045, 0.045, 6, 1.0, l.skin);
+            // Huge head.
+            let (c, r) = (Vec3::Y * 0.2, Vec3::new(0.25, 0.23, 0.23));
+            p.head.blob(c, r, 0.03, 7, l.skin, |_| true);
+            // Hair: a cap with a fringe swept over the forehead.
+            p.head.blob(c + Vec3::new(0.0, 0.025, 0.015), r * Vec3::new(1.07, 1.06, 1.07), 0.1, 11, l.hair, |u| u.y > 0.3 || (u.z > 0.2 && u.y > -0.55));
+            p.head.blob(front(c, r, 0.07, 0.15, 0.0) + Vec3::Z * 0.02, Vec3::new(0.11, 0.05, 0.06), 0.1, 12, l.hair, |_| true);
+            big_eyes(&mut p.head, c, r, 0.09, -0.02, 0.05);
+            for side in [-1.0f32, 1.0] {
+                p.head.blob(front(c, r, 0.15 * side, -0.09, -0.012), Vec3::new(0.035, 0.018, 0.012), 0.0, 4, blush, |_| true);
+            }
+            for (i, x) in [-0.03f32, -0.015, 0.0, 0.015, 0.03].into_iter().enumerate() {
+                let y = -0.115 - 0.008 * (2.0 - (i as f32 - 2.0).abs());
+                p.head.cuboid(front(c, r, x, y, -0.004), Vec3::new(0.01, 0.006, 0.006), INK);
+            }
+            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.13, 0.045, 0.04, 6, 1.0, l.shirt);
+            p.forearm.prism(Vec3::ZERO, Vec3::Y * -0.08, 0.038, 0.034, 6, 1.0, l.skin);
+            p.forearm.blob(Vec3::Y * -0.12, Vec3::new(0.05, 0.055, 0.045), 0.05, 3, l.skin, |_| true);
+            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.17, 0.065, 0.058, 6, 1.0, l.pants);
+            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.13, 0.056, 0.05, 6, 1.0, l.pants);
+            p.shin.blob(Vec3::new(0.0, -0.15, -0.025), Vec3::new(0.07, 0.05, 0.1), 0.04, 5, l.boots, |_| true);
+        }
+        HumanStyle::Bean => {
+            p.hips.blob(Vec3::ZERO, Vec3::new(0.16, 0.06, 0.12), 0.03, 4, l.pants, |_| true);
+            // One egg: skin on top, clothes below (same seed, split by height).
+            let (c, r) = (Vec3::Y * 0.40, Vec3::new(0.30, 0.48, 0.28));
+            p.torso.blob(c, r, 0.03, 9, l.skin, |u| u.y > 0.12);
+            p.torso.blob(c, r, 0.03, 9, l.shirt, |u| u.y <= 0.12);
+            big_eyes(&mut p.torso, c, r, 0.1, 0.24, 0.055);
+            // A wide smile.
+            for (i, x) in [-0.06f32, -0.03, 0.0, 0.03, 0.06].into_iter().enumerate() {
+                let y = 0.13 - 0.012 * (2.0 - (i as f32 - 2.0).abs());
+                p.torso.cuboid(front(c, r, x, y, -0.004), Vec3::new(0.017, 0.007, 0.006), INK);
+            }
+            for side in [-1.0f32, 1.0] {
+                p.torso.blob(front(c, r, 0.19 * side, 0.15, -0.012), Vec3::new(0.035, 0.02, 0.012), 0.0, 4, blush, |_| true);
+            }
+            // Head joint carries a beanie with a pom-pom.
+            let top = c.y + r.y - 0.9;
+            p.head.blob(Vec3::Y * (top - 0.1), Vec3::new(0.2, 0.15, 0.19), 0.06, 13, l.hair, |u| u.y > -0.1);
+            p.head.prism(Vec3::Y * (top - 0.14), Vec3::Y * (top - 0.08), 0.215, 0.21, 9, 0.95, l.shirt);
+            p.head.blob(Vec3::Y * (top + 0.06), Vec3::splat(0.045), 0.1, 14, WHITE, |_| true);
+            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.12, 0.05, 0.045, 6, 1.0, l.shirt);
+            p.forearm.blob(Vec3::Y * -0.06, Vec3::new(0.058, 0.07, 0.05), 0.05, 3, l.skin, |_| true);
+            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.14, 0.065, 0.06, 6, 1.0, l.pants);
+            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.11, 0.06, 0.055, 6, 1.0, l.pants);
+            p.shin.blob(Vec3::new(0.0, -0.13, -0.035), Vec3::new(0.085, 0.055, 0.12), 0.04, 5, l.boots, |_| true);
+        }
+        HumanStyle::Heroic => {
+            let belt = Color::srgb(0.22, 0.14, 0.09);
+            p.hips.cuboid(Vec3::ZERO, Vec3::new(0.15, 0.08, 0.1), l.pants);
+            p.hips.cuboid(Vec3::Y * 0.06, Vec3::new(0.155, 0.03, 0.105), belt);
+            p.hips.cuboid(Vec3::new(0.0, 0.06, -0.105), Vec3::new(0.035, 0.025, 0.006), Color::srgb(0.85, 0.68, 0.25));
+            // Narrow waist flaring to a huge chest.
+            p.torso.prism(Vec3::ZERO, Vec3::Y * 0.18, 0.13, 0.17, 7, 0.65, l.shirt);
+            p.torso.prism(Vec3::Y * 0.18, Vec3::Y * 0.5, 0.17, 0.3, 7, 0.55, l.shirt);
+            p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.54, 0.3, 0.16, 7, 0.55, l.shirt);
+            p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.075, 0.065, 6, 1.0, l.skin);
+            // Small head, square jaw, heavy brow, spiky hair.
+            let (c, r) = (Vec3::Y * 0.12, Vec3::new(0.088, 0.112, 0.1));
+            p.head.blob(c, r, 0.05, 7, l.skin, |_| true);
+            p.head.cuboid(c + Vec3::new(0.0, -0.065, -0.03), Vec3::new(0.07, 0.04, 0.065), l.skin);
+            p.head.blob(c + Vec3::new(0.0, 0.03, 0.012), Vec3::new(0.1, 0.12, 0.11), 0.3, 21, l.hair, |u| u.y > 0.25 || (u.z > 0.4 && u.y > -0.3));
+            p.head.cuboid(front(c, r, 0.0, 0.025, -0.012), Vec3::new(0.07, 0.012, 0.014), l.hair);
+            for x in [-0.034, 0.034] {
+                p.head.cuboid(front(c, r, x, 0.0, -0.004), Vec3::new(0.016, 0.008, 0.006), INK);
+            }
+            p.upper_arm.blob(Vec3::Y * -0.03, Vec3::new(0.1, 0.09, 0.09), 0.05, 6, l.shirt, |_| true);
+            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.3, 0.08, 0.055, 6, 1.0, l.skin);
+            p.forearm.prism(Vec3::ZERO, Vec3::Y * -0.24, 0.062, 0.05, 6, 1.0, l.skin);
+            p.forearm.prism(Vec3::Y * -0.13, Vec3::Y * -0.22, 0.066, 0.066, 6, 1.0, belt);
+            p.forearm.blob(Vec3::Y * -0.29, Vec3::new(0.065, 0.07, 0.06), 0.06, 3, l.skin, |_| true);
+            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.48, 0.1, 0.06, 7, 1.0, l.pants);
+            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.26, 0.06, 0.042, 7, 1.0, l.pants);
+            p.shin.prism(Vec3::Y * -0.24, Vec3::Y * -0.42, 0.075, 0.07, 7, 1.0, l.boots);
+            p.shin.cuboid(Vec3::new(0.0, -0.45, -0.05), Vec3::new(0.07, 0.045, 0.13), l.boots);
+        }
+        HumanStyle::Toy => {
+            p.hips.cuboid(Vec3::Y * 0.0, Vec3::new(0.15, 0.06, 0.08), l.pants);
+            // Block torso, slightly wider at the shoulders.
+            p.torso.prism(Vec3::ZERO, Vec3::Y * 0.32, 0.17, 0.2, 4, 0.5, l.shirt);
+            p.torso.prism(Vec3::Y * 0.31, Vec3::Y * 0.36, 0.05, 0.05, 8, 1.0, l.skin);
+            // Cylinder head, helmet hair, dot eyes and a smile.
+            p.head.prism(Vec3::ZERO, Vec3::Y * 0.2, 0.105, 0.105, 12, 1.0, l.skin);
+            p.head.prism(Vec3::Y * 0.12, Vec3::Y * 0.235, 0.118, 0.11, 12, 1.0, l.hair);
+            p.head.prism(Vec3::new(0.0, 0.03, 0.03), Vec3::new(0.0, 0.14, 0.03), 0.1, 0.11, 12, 1.0, l.hair);
+            for x in [-0.04, 0.04] {
+                p.head.blob(Vec3::new(x, 0.1, -0.103), Vec3::new(0.014, 0.016, 0.008), 0.0, 1, INK, |_| true);
+            }
+            for (i, x) in [-0.035f32, -0.018, 0.0, 0.018, 0.035].into_iter().enumerate() {
+                let y = 0.055 - 0.008 * (2.0 - (i as f32 - 2.0).abs());
+                let z = -(0.105f32.powi(2) - x * x).sqrt() - 0.002;
+                p.head.cuboid(Vec3::new(x, y, z), Vec3::new(0.011, 0.004, 0.004), INK);
+            }
+            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.14, 0.05, 0.045, 8, 1.0, l.shirt);
+            p.forearm.prism(Vec3::ZERO, Vec3::Y * -0.12, 0.045, 0.042, 8, 1.0, l.shirt);
+            p.forearm.blob(Vec3::Y * -0.16, Vec3::new(0.05, 0.05, 0.05), 0.0, 3, l.skin, |_| true);
+            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.19, 0.075, 0.07, 4, 0.8, l.pants);
+            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.17, 0.07, 0.07, 4, 0.8, l.pants);
+            p.shin.cuboid(Vec3::new(0.0, -0.19, -0.03), Vec3::new(0.06, 0.025, 0.09), l.pants);
+        }
+    }
+    p
+}
+
 /// Spawn a human standing at `at` (it settles onto the terrain once that's
 /// loaded), wandering within `wander_radius`.
 pub fn spawn_human(
@@ -117,80 +434,60 @@ pub fn spawn_human(
     wander_radius: f32,
     seed: u32,
 ) -> Entity {
-    let mut part = |build: &dyn Fn(&mut MeshBuilder)| {
-        let mut b = MeshBuilder::new();
-        build(&mut b);
-        (Mesh3d(meshes.add(b.build())), MeshMaterial3d(material.clone()))
-    };
-    let l = look;
+    let style = look.style;
+    let look = if style == HumanStyle::Plain { look } else { look.vivid() };
+    let r = rig(style);
+    let p = parts(style, look);
+    let mut mesh = |b: MeshBuilder| (Mesh3d(meshes.add(b.build())), MeshMaterial3d(material.clone()));
+    let (hips_mesh, torso_mesh, head_mesh) = (mesh(p.hips), mesh(p.torso), mesh(p.head));
+    let (upper_arm, forearm, thigh, shin) = (mesh(p.upper_arm), mesh(p.forearm), mesh(p.thigh), mesh(p.shin));
     let joint = |commands: &mut Commands, parent: Entity, at: Vec3, mesh: (Mesh3d, MeshMaterial3d<StandardMaterial>)| {
         let e = commands.spawn((Transform::from_translation(at), Visibility::default(), mesh)).id();
         commands.entity(parent).add_child(e);
         e
     };
 
-    let hips_mesh = part(&|b| b.cuboid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.17, 0.09, 0.1), l.pants));
-    let torso_mesh = part(&|b| {
-        b.prism(Vec3::ZERO, Vec3::Y * 0.5, 0.155, 0.205, 7, 0.62, l.shirt);
-        b.prism(Vec3::Y * 0.47, Vec3::Y * 0.55, 0.058, 0.052, 6, 1.0, l.skin); // neck
-    });
-    let head_mesh = part(&|b| {
-        let c = Vec3::Y * 0.12;
-        b.blob(c, Vec3::new(0.105, 0.125, 0.115), 0.06, 7, l.skin, |_| true);
-        // Hair: a slightly larger cap over the top and back of the head.
-        b.blob(c + Vec3::new(0.0, 0.015, 0.012), Vec3::new(0.118, 0.13, 0.125), 0.08, 11, l.hair, |u| u.y > 0.15 || (u.z > 0.35 && u.y > -0.45));
-        for x in [-0.04, 0.04] {
-            b.cuboid(c + Vec3::new(x, 0.01, -0.108), Vec3::new(0.014, 0.01, 0.006), Color::srgb(0.08, 0.07, 0.07));
-        }
-    });
-    let upper_arm = part(&|b| b.prism(Vec3::ZERO, Vec3::Y * -0.29, 0.058, 0.048, 6, 1.0, l.shirt));
-    let forearm = part(&|b| {
-        b.prism(Vec3::ZERO, Vec3::Y * -0.25, 0.046, 0.038, 6, 1.0, l.skin);
-        b.blob(Vec3::Y * -0.29, Vec3::new(0.04, 0.055, 0.03), 0.05, 3, l.skin, |_| true);
-    });
-    let thigh = part(&|b| b.prism(Vec3::ZERO, Vec3::Y * -0.45, 0.085, 0.064, 7, 1.0, l.pants));
-    let shin = part(&|b| {
-        b.prism(Vec3::ZERO, Vec3::Y * -0.41, 0.062, 0.05, 7, 1.0, l.pants);
-        b.cuboid(Vec3::new(0.0, -0.45, -0.04), Vec3::new(0.055, 0.04, 0.115), l.boots);
-    });
-
+    let scale = look.height * r.scale;
     let root = commands
         .spawn((
             Name::new("human"),
-            Transform::from_translation(at).with_scale(Vec3::splat(l.height)),
+            Transform::from_translation(at).with_scale(Vec3::splat(scale)),
             Visibility::Hidden,
             Creature::new(at, wander_radius, WALK, seed),
-            Hittable { radius: 0.28, height: 1.75 },
+            Hittable { radius: 0.28, height: r.height * scale },
         ))
         .id();
-    let pelvis = joint(commands, root, Vec3::Y * HIP_HEIGHT, hips_mesh);
-    let torso = joint(commands, pelvis, Vec3::Y * 0.07, torso_mesh);
-    let head = joint(commands, torso, Vec3::Y * 0.52, head_mesh);
+    let pelvis = joint(commands, root, Vec3::Y * r.hip_height, hips_mesh);
+    let torso = joint(commands, pelvis, Vec3::Y * r.torso_at, torso_mesh);
+    let head = joint(commands, torso, Vec3::Y * r.head_at, head_mesh);
     let mut shoulders = [root; 2];
     let mut elbows = [root; 2];
     let mut hips = [root; 2];
     let mut knees = [root; 2];
     for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
-        shoulders[i] = joint(commands, torso, Vec3::new(0.235 * side, 0.45, 0.0), upper_arm.clone());
-        elbows[i] = joint(commands, shoulders[i], Vec3::Y * -0.29, forearm.clone());
-        hips[i] = joint(commands, pelvis, Vec3::new(0.095 * side, -0.02, 0.0), thigh.clone());
-        knees[i] = joint(commands, hips[i], Vec3::Y * -0.45, shin.clone());
+        shoulders[i] = joint(commands, torso, Vec3::new(r.shoulder.x * side, r.shoulder.y, 0.0), upper_arm.clone());
+        elbows[i] = joint(commands, shoulders[i], Vec3::Y * -r.upper_arm, forearm.clone());
+        hips[i] = joint(commands, pelvis, Vec3::new(r.hip_x * side, -0.02, 0.0), thigh.clone());
+        knees[i] = joint(commands, hips[i], Vec3::Y * -r.thigh, shin.clone());
     }
-    commands.entity(root).insert(Human { phase: 0.0, pelvis, torso, head, shoulders, elbows, hips, knees, seed: seed as f32 * 0.618 });
+    commands.entity(root).insert(Human { phase: 0.0, pelvis, torso, head, shoulders, elbows, hips, knees, seed: seed as f32 * 0.618, rig: r });
     root
 }
 
 /// Walk cycle driven by the creature's speed, blending to a breathing idle.
-fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature)>, mut joints: Query<&mut Transform, Without<Human>>) {
+fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Transform)>, mut joints: Query<&mut Transform, Without<Human>>) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
-    for (mut h, c) in &mut humans {
-        let speed = c.velocity.length();
-        // One stride (two steps) per ~1.5 m.
-        h.phase = (h.phase + speed * dt * std::f32::consts::TAU / 1.5) % std::f32::consts::TAU;
+    for (mut h, c, root) in &mut humans {
+        let r = h.rig;
+        // Speed in the model's own units, so short legs patter faster.
+        let speed = c.velocity.length() / root.scale.y.max(0.1);
+        h.phase = (h.phase + speed * dt * std::f32::consts::TAU / r.stride) % std::f32::consts::TAU;
         let walk = (speed / 1.2).min(1.0);
         let p = h.phase;
         let breathe = (t * 1.7 + h.seed).sin();
+        // Bob in proportion to leg length.
+        let bob = r.hip_height / 0.94;
 
         let set = |joints: &mut Query<&mut Transform, Without<Human>>, e: Entity, rot: Quat| {
             if let Ok(mut tf) = joints.get_mut(e) {
@@ -198,7 +495,7 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature)>, m
             }
         };
         if let Ok(mut tf) = joints.get_mut(h.pelvis) {
-            tf.translation.y = HIP_HEIGHT - 0.015 * walk + 0.035 * walk * (2.0 * p).cos().abs();
+            tf.translation.y = r.hip_height + bob * (-0.015 * walk + 0.035 * walk * (2.0 * p).cos().abs());
             tf.rotation = Quat::from_rotation_y(0.08 * walk * p.sin());
         }
         set(&mut joints, h.torso, Quat::from_rotation_y(-0.12 * walk * p.sin()) * Quat::from_rotation_x(0.04 * walk + 0.01 * breathe));
@@ -214,7 +511,7 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature)>, m
             set(&mut joints, h.knees[i], Quat::from_rotation_x(-(0.05 + 0.95 * fold) * walk - 0.03));
             // Arms swing opposite to the leg on the same side.
             let side = if i == 0 { -1.0 } else { 1.0 };
-            set(&mut joints, h.shoulders[i], Quat::from_rotation_z(0.07 * side) * Quat::from_rotation_x(-0.45 * walk * leg.sin() + 0.02 * breathe));
+            set(&mut joints, h.shoulders[i], Quat::from_rotation_z(r.arm_out * side) * Quat::from_rotation_x(-0.45 * walk * leg.sin() + 0.02 * breathe));
             set(&mut joints, h.elbows[i], Quat::from_rotation_x(0.2 + 0.35 * walk));
         }
     }

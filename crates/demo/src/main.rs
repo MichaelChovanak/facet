@@ -263,6 +263,21 @@ fn spawn_creatures(
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0, 60.0, z0 - 2.2), 1.3, 101);
         return;
     }
+    // --styles: one villager of each body style in a row facing the camera.
+    if std::env::args().any(|a| a == "--styles") {
+        let styles = facet::human::HumanStyle::ALL;
+        for (i, style) in styles.into_iter().enumerate() {
+            let x = (i as f32 - (styles.len() - 1) as f32 * 0.5) * 1.15;
+            let look = facet::human::HumanLook::random(&mut rng).with_style(style);
+            let at = Vec3::new(x0 + x, 60.0, z0 - 4.5);
+            let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, at, look, 0.0, i as u32 + 1);
+            let mut c = facet::creature::Creature::new(at.with_y(0.0), 0.0, 0.0, i as u32 + 1);
+            c.yaw = std::f32::consts::PI;
+            c.pause = 1e9;
+            commands.entity(e).insert(c);
+        }
+        return;
+    }
     // --lineup: three villagers standing still facing the camera, and a
     // slime close by (for screenshots).
     if std::env::args().any(|a| a == "--lineup") {
@@ -290,8 +305,11 @@ fn spawn_creatures(
         });
         return;
     }
+    // One villager per body style, or all one style with --style NAME.
+    let forced = std::env::args().skip_while(|a| a != "--style").nth(1).and_then(|n| facet::human::HumanStyle::from_name(&n));
     for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {
-        let look = facet::human::HumanLook::random(&mut rng);
+        let style = forced.unwrap_or(facet::human::HumanStyle::ALL[i % facet::human::HumanStyle::ALL.len()]);
+        let look = facet::human::HumanLook::random(&mut rng).with_style(style);
         facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
     }
     for (i, (x, z, size)) in [(-4.0, -15.0, 1.0), (5.0, -17.0, 0.8), (11.0, -11.0, 1.25)].into_iter().enumerate() {

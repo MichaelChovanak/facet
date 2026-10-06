@@ -109,6 +109,21 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   (`HumanLook::random`). The jointed rig (pelvis, torso, head,
   shoulders/elbows, hips/knees) is driven by a walk cycle that blends to a
   breathing, looking-around idle.
+- **Body styles** (`HumanStyle`): five takes on the same rig, for picking an
+  art direction. Each sets its own proportions (`Rig`), part meshes and face.
+  The cartoon styles also get punchier clothes and hair colors.
+  - `Plain`: the original, roughly realistic proportions.
+  - `Chibi`: a huge round head (about a third of the height), stubby limbs,
+    big eyes, blush.
+  - `Bean`: one egg-shaped body with the face on it, nub arms, big round feet,
+    a beanie.
+  - `Heroic`: V-taper (broad chest, tiny waist), small head with square jaw
+    and heavy brow, big fists and boots.
+  - `Toy`: a figurine with a cylinder head, block torso, peg limbs, dot eyes
+    and a smile.
+
+  Demo: the five villagers get one style each; `--style NAME` makes them all
+  one style; `--styles` lines one of each up facing the camera.
 - **Slime** (`slime.rs`): the first enemy. Its body is a chain of metaballs
   re-meshed every frame with the same marching cubes as the world, at 10 cm
   cells. It moves one reach at a time:
