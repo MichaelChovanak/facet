@@ -117,13 +117,17 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
     big eyes, blush.
   - `Bean`: one egg-shaped body with the face on it, nub arms, big round feet,
     a beanie.
-  - `Heroic`: V-taper (broad chest, tiny waist), small head with square jaw
-    and heavy brow, big fists and boots.
+  - `Heroic`: athletic V-taper with modeled muscles: quads (with the
+    teardrop above the knee on the inside), hamstrings, calves and shins;
+    biceps, triceps and forearms; pecs, traps, lats and glutes. Square jaw,
+    heavy brow, wristbands and boots. Limb meshes are built per side so inner
+    and outer muscles sit correctly.
   - `Toy`: a figurine with a cylinder head, block torso, peg limbs, dot eyes
     and a smile.
 
   Demo: the five villagers get one style each; `--style NAME` makes them all
-  one style; `--styles` lines one of each up facing the camera.
+  one style; `--styles` lines one of each up facing the camera (five of one style with
+  `--style NAME`).
 - **Slime** (`slime.rs`): the first enemy. Its body is a chain of metaballs
   re-meshed every frame with the same marching cubes as the world, at 10 cm
   cells. It moves one reach at a time:

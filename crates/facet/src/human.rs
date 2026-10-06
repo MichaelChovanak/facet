@@ -27,7 +27,8 @@ pub enum HumanStyle {
     Chibi,
     /// One egg-shaped body with the face on it, nub arms, big round feet.
     Bean,
-    /// Exaggerated V-taper: broad chest, tiny waist, big fists and boots, small head.
+    /// Athletic V-taper with modeled muscles (quads, calves, biceps, triceps,
+    /// pecs, traps, lats), square jaw, wristbands and boots.
     Heroic,
     /// Toy figure: cylinder head, block torso, peg limbs, dot eyes and a smile.
     Toy,
@@ -228,11 +229,11 @@ fn rig(style: HumanStyle) -> Rig {
             hip_height: 0.98,
             torso_at: 0.06,
             head_at: 0.58,
-            shoulder: Vec2::new(0.33, 0.48),
+            shoulder: Vec2::new(0.27, 0.46),
             upper_arm: 0.3,
             hip_x: 0.1,
             thigh: 0.48,
-            arm_out: 0.2,
+            arm_out: 0.16,
             stride: 1.7,
             scale: 1.0,
             height: 1.88,
@@ -285,7 +286,9 @@ fn big_eyes(b: &mut MeshBuilder, c: Vec3, r: Vec3, x: f32, y: f32, size: f32) {
     }
 }
 
-fn parts(style: HumanStyle, l: HumanLook) -> Parts {
+/// Body part meshes. `side` is the limbs' side (-1 left, +1 right) so
+/// asymmetric muscles can sit on the inside or outside.
+fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
     let mut p = Parts {
         hips: MeshBuilder::new(),
         torso: MeshBuilder::new(),
@@ -367,33 +370,63 @@ fn parts(style: HumanStyle, l: HumanLook) -> Parts {
             p.shin.blob(Vec3::new(0.0, -0.13, -0.035), Vec3::new(0.085, 0.055, 0.12), 0.04, 5, l.boots, |_| true);
         }
         HumanStyle::Heroic => {
+            // Muscles are overlapping faceted masses over a tapered core, so
+            // the silhouette reads as anatomy: quads and hamstrings, calves,
+            // biceps and triceps, pecs, traps and lats. `side` puts the inner
+            // muscles (e.g. the teardrop above the knee) on the inside.
             let belt = Color::srgb(0.22, 0.14, 0.09);
+            let out = side;
             p.hips.cuboid(Vec3::ZERO, Vec3::new(0.15, 0.08, 0.1), l.pants);
+            for x in [-0.075f32, 0.075] {
+                p.hips.blob(Vec3::new(x, -0.03, 0.055), Vec3::new(0.08, 0.085, 0.065), 0.04, 8, l.pants, |_| true);
+            }
             p.hips.cuboid(Vec3::Y * 0.06, Vec3::new(0.155, 0.03, 0.105), belt);
             p.hips.cuboid(Vec3::new(0.0, 0.06, -0.105), Vec3::new(0.035, 0.025, 0.006), Color::srgb(0.85, 0.68, 0.25));
-            // Narrow waist flaring to a huge chest.
-            p.torso.prism(Vec3::ZERO, Vec3::Y * 0.18, 0.13, 0.17, 7, 0.65, l.shirt);
-            p.torso.prism(Vec3::Y * 0.18, Vec3::Y * 0.5, 0.17, 0.3, 7, 0.55, l.shirt);
-            p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.54, 0.3, 0.16, 7, 0.55, l.shirt);
-            p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.075, 0.065, 6, 1.0, l.skin);
-            // Small head, square jaw, heavy brow, spiky hair.
-            let (c, r) = (Vec3::Y * 0.12, Vec3::new(0.088, 0.112, 0.1));
+            // Waist → ribcage → shoulders, then the muscle masses on top.
+            p.torso.prism(Vec3::ZERO, Vec3::Y * 0.18, 0.125, 0.155, 7, 0.68, l.shirt);
+            p.torso.prism(Vec3::Y * 0.18, Vec3::Y * 0.47, 0.155, 0.25, 7, 0.6, l.shirt);
+            p.torso.prism(Vec3::Y * 0.47, Vec3::Y * 0.53, 0.25, 0.13, 7, 0.6, l.shirt);
+            for x in [-1.0f32, 1.0] {
+                // Pecs, lats, traps.
+                p.torso.blob(Vec3::new(0.068 * x, 0.405, -0.088), Vec3::new(0.105, 0.062, 0.045), 0.02, 9, l.shirt, |_| true);
+                p.torso.blob(Vec3::new(0.15 * x, 0.3, 0.015), Vec3::new(0.06, 0.14, 0.085), 0.04, 10, l.shirt, |_| true);
+                p.torso.blob(Vec3::new(0.085 * x, 0.52, 0.015), Vec3::new(0.085, 0.045, 0.06), 0.04, 11, l.shirt, |_| true);
+            }
+            p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.07, 0.062, 6, 1.0, l.skin);
+            // Head: square jaw, heavy brow, spiky hair.
+            let (c, r) = (Vec3::Y * 0.12, Vec3::new(0.092, 0.115, 0.103));
             p.head.blob(c, r, 0.05, 7, l.skin, |_| true);
-            p.head.cuboid(c + Vec3::new(0.0, -0.065, -0.03), Vec3::new(0.07, 0.04, 0.065), l.skin);
-            p.head.blob(c + Vec3::new(0.0, 0.03, 0.012), Vec3::new(0.1, 0.12, 0.11), 0.3, 21, l.hair, |u| u.y > 0.25 || (u.z > 0.4 && u.y > -0.3));
+            p.head.cuboid(c + Vec3::new(0.0, -0.065, -0.03), Vec3::new(0.068, 0.04, 0.065), l.skin);
+            p.head.blob(c + Vec3::new(0.0, 0.03, 0.012), Vec3::new(0.104, 0.122, 0.113), 0.3, 21, l.hair, |u| u.y > 0.25 || (u.z > 0.4 && u.y > -0.3));
             p.head.cuboid(front(c, r, 0.0, 0.025, -0.012), Vec3::new(0.07, 0.012, 0.014), l.hair);
             for x in [-0.034, 0.034] {
                 p.head.cuboid(front(c, r, x, 0.0, -0.004), Vec3::new(0.016, 0.008, 0.006), INK);
             }
-            p.upper_arm.blob(Vec3::Y * -0.03, Vec3::new(0.1, 0.09, 0.09), 0.05, 6, l.shirt, |_| true);
-            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.3, 0.08, 0.055, 6, 1.0, l.skin);
-            p.forearm.prism(Vec3::ZERO, Vec3::Y * -0.24, 0.062, 0.05, 6, 1.0, l.skin);
-            p.forearm.prism(Vec3::Y * -0.13, Vec3::Y * -0.22, 0.066, 0.066, 6, 1.0, belt);
-            p.forearm.blob(Vec3::Y * -0.29, Vec3::new(0.065, 0.07, 0.06), 0.06, 3, l.skin, |_| true);
-            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.48, 0.1, 0.06, 7, 1.0, l.pants);
-            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.26, 0.06, 0.042, 7, 1.0, l.pants);
-            p.shin.prism(Vec3::Y * -0.24, Vec3::Y * -0.42, 0.075, 0.07, 7, 1.0, l.boots);
-            p.shin.cuboid(Vec3::new(0.0, -0.45, -0.05), Vec3::new(0.07, 0.045, 0.13), l.boots);
+            // Upper arm: sleeve over the deltoid, biceps in front, triceps behind.
+            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.29, 0.055, 0.042, 6, 1.0, l.skin);
+            p.upper_arm.blob(Vec3::new(-0.01 * out, -0.04, 0.0), Vec3::new(0.07, 0.09, 0.07), 0.04, 6, l.shirt, |_| true);
+            p.upper_arm.blob(Vec3::new(0.0, -0.16, -0.022), Vec3::new(0.048, 0.085, 0.048), 0.04, 12, l.skin, |_| true);
+            p.upper_arm.blob(Vec3::new(0.008 * out, -0.13, 0.026), Vec3::new(0.05, 0.1, 0.048), 0.04, 13, l.skin, |_| true);
+            // Forearm: thick near the elbow, narrow at the wrist; wristband; fist.
+            p.forearm.blob(Vec3::new(0.008 * out, -0.07, -0.004), Vec3::new(0.058, 0.09, 0.052), 0.04, 14, l.skin, |_| true);
+            p.forearm.prism(Vec3::ZERO, Vec3::Y * -0.25, 0.048, 0.034, 6, 1.0, l.skin);
+            p.forearm.prism(Vec3::Y * -0.17, Vec3::Y * -0.23, 0.045, 0.043, 6, 1.0, belt);
+            p.forearm.blob(Vec3::Y * -0.29, Vec3::new(0.052, 0.062, 0.048), 0.06, 3, l.skin, |_| true);
+            // Thigh: quads in front (with the teardrop on the inside above the
+            // knee), hamstrings behind, kneecap.
+            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.47, 0.08, 0.05, 7, 1.0, l.pants);
+            p.thigh.blob(Vec3::new(0.012 * out, -0.2, -0.022), Vec3::new(0.085, 0.2, 0.075), 0.04, 15, l.pants, |_| true);
+            p.thigh.blob(Vec3::new(-0.028 * out, -0.33, -0.024), Vec3::new(0.044, 0.07, 0.044), 0.03, 16, l.pants, |_| true);
+            p.thigh.blob(Vec3::new(0.0, -0.21, 0.03), Vec3::new(0.072, 0.17, 0.062), 0.04, 17, l.pants, |_| true);
+            p.thigh.blob(Vec3::new(0.0, -0.465, -0.03), Vec3::new(0.033, 0.036, 0.025), 0.03, 18, l.pants, |_| true);
+            // Shin: calf bulging behind (inner head lower), shin muscle in front,
+            // then the boot.
+            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.3, 0.052, 0.038, 7, 1.0, l.pants);
+            p.shin.blob(Vec3::new(0.008 * out, -0.12, 0.028), Vec3::new(0.058, 0.1, 0.055), 0.04, 19, l.pants, |_| true);
+            p.shin.blob(Vec3::new(-0.014 * out, -0.15, 0.024), Vec3::new(0.05, 0.095, 0.05), 0.04, 20, l.pants, |_| true);
+            p.shin.blob(Vec3::new(0.012 * out, -0.15, -0.024), Vec3::new(0.032, 0.11, 0.032), 0.04, 22, l.pants, |_| true);
+            p.shin.prism(Vec3::Y * -0.27, Vec3::Y * -0.42, 0.064, 0.06, 7, 1.0, l.boots);
+            p.shin.cuboid(Vec3::new(0.0, -0.45, -0.05), Vec3::new(0.065, 0.045, 0.125), l.boots);
         }
         HumanStyle::Toy => {
             p.hips.cuboid(Vec3::Y * 0.0, Vec3::new(0.15, 0.06, 0.08), l.pants);
@@ -437,10 +470,14 @@ pub fn spawn_human(
     let style = look.style;
     let look = if style == HumanStyle::Plain { look } else { look.vivid() };
     let r = rig(style);
-    let p = parts(style, look);
     let mut mesh = |b: MeshBuilder| (Mesh3d(meshes.add(b.build())), MeshMaterial3d(material.clone()));
-    let (hips_mesh, torso_mesh, head_mesh) = (mesh(p.hips), mesh(p.torso), mesh(p.head));
-    let (upper_arm, forearm, thigh, shin) = (mesh(p.upper_arm), mesh(p.forearm), mesh(p.thigh), mesh(p.shin));
+    let left = parts(style, look, -1.0);
+    let right = parts(style, look, 1.0);
+    let (hips_mesh, torso_mesh, head_mesh) = (mesh(left.hips), mesh(left.torso), mesh(left.head));
+    let limbs = [
+        (mesh(left.upper_arm), mesh(left.forearm), mesh(left.thigh), mesh(left.shin)),
+        (mesh(right.upper_arm), mesh(right.forearm), mesh(right.thigh), mesh(right.shin)),
+    ];
     let joint = |commands: &mut Commands, parent: Entity, at: Vec3, mesh: (Mesh3d, MeshMaterial3d<StandardMaterial>)| {
         let e = commands.spawn((Transform::from_translation(at), Visibility::default(), mesh)).id();
         commands.entity(parent).add_child(e);
@@ -465,6 +502,7 @@ pub fn spawn_human(
     let mut hips = [root; 2];
     let mut knees = [root; 2];
     for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+        let (upper_arm, forearm, thigh, shin) = &limbs[i];
         shoulders[i] = joint(commands, torso, Vec3::new(r.shoulder.x * side, r.shoulder.y, 0.0), upper_arm.clone());
         elbows[i] = joint(commands, shoulders[i], Vec3::Y * -r.upper_arm, forearm.clone());
         hips[i] = joint(commands, pelvis, Vec3::new(r.hip_x * side, -0.02, 0.0), thigh.clone());
