@@ -1,23 +1,33 @@
-//! Directional melee, in the style of Mordhau / Chivalry, steered by an
-//! on-screen **indicator**.
+//! First-person melee and archery, ported from ABYSS
+//! (`~/code/2026-03-10-claude-project`): you hold the weapon in a hand you
+//! steer with the mouse.
 //!
-//! - **Indicator.** A point inside a circle around the crosshair
-//!   (`Combat::indicator`, unit circle, x right, y up). Mouse motion pushes it
-//!   around: sideways motion slides it around the circle, pushing outward
-//!   holds it at the rim, and getting from one side to the other means going
-//!   around or through the middle; it never jumps. It drifts back to the
-//!   center over time (`CENTER_TIME`), so standing still settles it there.
-//! - **Attack.** LMB attacks according to where the indicator is:
-//!   - outside `STAB_RADIUS`: a **slash** along its direction (or against it,
-//!     see `SWING_FOLLOWS_MOUSE`): Windup (the blade draws back to the
-//!     opposite side) → Release (it sweeps across the view) → Recover.
-//!   - inside `STAB_RADIUS`: a **stab** straight forward: pull back → thrust
-//!     out along the view → recover.
-//! - **Hits.** During Release the blade is swept in sub-steps so a fast
-//!   attack can't skip a target: `Hittable` creatures it passes through get a
-//!   `CombatHit` message (once per attack); the first terrain it meets is
-//!   carved (a sword mark along a slash, a puncture for a stab) and the blade
-//!   bounces off.
+//! - **Hand.** `Combat::hand_offset` is the hand's (right, up) offset in
+//!   camera space, shown as the dot in the crosshair ring. Mouse motion moves
+//!   it (in sub-steps, so fast flicks stay smooth) and a spring pulls it back
+//!   past the weapon's radius. While a weapon is engaged the camera turns at
+//!   only `ENGAGED_LOOK_SCALE`, so mouse travel goes into the hand. A and D
+//!   (strafing) also drift the elbow.
+//! - **Sword.** Idle, the blade points toward the dot (0→90° off straight
+//!   ahead as the dot goes 0→`HAND_MAX_RADIUS`). Hold LMB to grip: the blade's
+//!   angle locks in the hand, the hand's range grows, and you swing it by
+//!   moving the mouse; the blade stays rigid in the hand as the forearm turns
+//!   (parallel transport). Anything the hand or blade passes close to is hit,
+//!   once per grip. Release eases it back to idle. A full-length swing that
+//!   connects as the hand crosses the inner circle is a technique crit
+//!   (×1.5; the ring turns green when it's set up).
+//! - **Spear.** Hold LMB and drag the dot outward: the spear pulls back with
+//!   it. Release outside the center dot to thrust (the dot snaps back to the
+//!   center as the spear drives forward); inside, the attack is cancelled.
+//!   Holding through recovery charges again.
+//! - **Bow.** Hold LMB to draw, release to loose an arrow whose speed and
+//!   damage scale with the draw; it arcs under gravity.
+//!
+//! Strikes also reach the world: a sword blade that meets terrain carves a
+//! mark along its motion and bounces back; a spear punctures it; arrows
+//! stick in it.
+
+use std::collections::VecDeque;
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::light::NotShadowCaster;
@@ -25,156 +35,371 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 
 use crate::human::HumanAssets;
-use crate::lowpoly::MeshBuilder;
+use crate::lowpoly::{MeshBuilder, Rng};
 use crate::player::{FirstPerson, FirstPersonCamera};
-use crate::query::{Brush, Shape, segment_distance};
+use crate::query::{Brush, Shape};
 use crate::slash::{Slash, SlashKind};
 use crate::terrain::{Terrain, TerrainSet};
 
-/// true: a slash travels toward the indicator (indicator down → overhead
-/// chop). false: Mordhau's convention, the attack comes FROM the
-/// indicator's side (indicator down → rising underhand).
-pub const SWING_FOLLOWS_MOUSE: bool = true;
-/// Indicator travel (fraction of the circle's radius) per pixel of mouse motion.
-pub const INDICATOR_GAIN: f32 = 1.0 / 70.0;
-/// Time constant (s) of the indicator's drift back to the center: from the
-/// rim it's inside the stab zone after ~1.5 s of holding still.
-pub const CENTER_TIME: f32 = 1.2;
-/// Indicator inside this radius (fraction of the circle) = stab.
-pub const STAB_RADIUS: f32 = 0.3;
-/// Blade length (m) and how much thickness counts as touching.
-const BLADE: f32 = 1.05;
-const EDGE: f32 = 0.06;
-/// Slash arc (radians) either side of straight ahead.
-const ARC_START: f32 = -1.95;
-const ARC_END: f32 = 1.8;
-/// Stab: how far the hand drives forward (camera space z, m).
-const STAB_BACK: f32 = -0.22;
-const STAB_OUT: f32 = -0.85;
+// ── Hand / arm ─────────────────────────────────────────────────────────────
+/// Hand travel (m) per pixel of mouse motion.
+pub const HAND_SENSITIVITY: f32 = 0.001;
+/// Mouse motion is applied in this many sub-steps per frame.
+const PRECISION_SUBS: u32 = 6;
+/// Spring rate pulling the hand back inside its radius (per second).
+const HAND_SPRING: f32 = 5.0;
+/// Camera sensitivity multiplier while a weapon is engaged.
+pub const ENGAGED_LOOK_SCALE: f32 = 0.35;
+/// Elbow drift while A / D are held (rad/s) and its clamp.
+const ELBOW_DRIFT_SPEED: f32 = 5.0;
+const ELBOW_MAX_ANGLE: f32 = 1.2;
+const BASE_ATTACK: f32 = 15.0;
+const CRIT_CHANCE: f32 = 0.10;
+
+// ── Sword ──────────────────────────────────────────────────────────────────
+/// Hand radius while idle (also the inner "technique" circle).
+pub const HAND_MAX_RADIUS: f32 = 0.22;
+/// Hand radius while gripping (the full swing arc).
+pub const HAND_MAX_RADIUS_GRIPPED: f32 = 0.55;
+const SWORD_LENGTH: f32 = 0.65;
+const SWORD_RETURN_TIME: f32 = 0.18;
+const SWING_HIT_RADIUS: f32 = 0.90;
+/// Seconds of hand history kept for the technique crit.
+pub const TECHNIQUE_WINDOW: f32 = 0.40;
+const TECHNIQUE_SWING_THRESHOLD: f32 = 0.16;
+const TECHNIQUE_HIT_WINDOW: f32 = 0.05;
+const PARRY_BOUNCE_DURATION: f32 = 0.30;
+const PARRY_BOUNCE_DIST: f32 = 0.30;
+
+// ── Spear ──────────────────────────────────────────────────────────────────
+const SPEAR_LENGTH: f32 = 1.50;
+const SPEAR_MAX_PULLBACK: f32 = 0.70;
+const SPEAR_THRUST_DIST: f32 = 0.70;
+const SPEAR_HIT_RADIUS: f32 = 0.22;
+pub const SPEAR_IDLE_RADIUS: f32 = 0.06;
+const SPEAR_CHARGE_RADIUS: f32 = 0.50;
+const SPEAR_THRUST_TIME: f32 = 0.14;
+const SPEAR_LINGER_TIME: f32 = 0.08;
+const SPEAR_RECOVER_TIME: f32 = 0.25;
+
+// ── Bow ────────────────────────────────────────────────────────────────────
+const BOW_DRAW_TIME: f32 = 0.80;
+const BOW_MIN_CHARGE: f32 = 0.20;
+const BOW_COOLDOWN: f32 = 0.40;
+const BOW_IDLE_RADIUS: f32 = 0.04;
+const ARROW_SPEED_MIN: f32 = 8.0;
+const ARROW_SPEED_MAX: f32 = 24.0;
+const ARROW_GRAVITY: f32 = 12.0;
+const ARROW_LIFETIME: f32 = 3.0;
+const ARROW_HIT_RADIUS: f32 = 0.40;
+/// How long an arrow stays stuck in terrain.
+const ARROW_STUCK_TIME: f32 = 8.0;
+/// How far back the string pulls at full draw (m).
+const BOW_PULL: f32 = 0.16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WeaponKind {
+    #[default]
+    Sword,
+    Spear,
+    Bow,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwingState {
+pub enum SwingPhase {
     Idle,
-    Windup,
-    Release,
-    Recover,
-}
-
-impl SwingState {
-    fn duration(self, kind: AttackKind) -> f32 {
-        match (self, kind) {
-            (SwingState::Idle, _) => f32::INFINITY,
-            (SwingState::Windup, AttackKind::Slash) => 0.16,
-            (SwingState::Release, AttackKind::Slash) => 0.24,
-            (SwingState::Windup, AttackKind::Stab) => 0.14,
-            (SwingState::Release, AttackKind::Stab) => 0.14,
-            (SwingState::Recover, _) => 0.3,
-        }
-    }
+    /// LMB held: blade angle locked in the hand, hits active.
+    Active,
+    /// The blade was knocked back (parried / struck terrain): input ignored.
+    ParryRecovery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttackKind {
-    Slash,
-    Stab,
+pub enum StabPhase {
+    Idle,
+    /// LMB held: dragging the dot out pulls the spear back.
+    Charging,
+    /// Released outside the center dot: the thrust animates forward.
+    Thrusting,
+    /// Held at full extension for a moment.
+    Linger,
+    Recovery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BowPhase {
+    Idle,
+    Drawing,
+    Cooldown,
+}
+
+/// Overrides the mouse and LMB for scripted tests and screenshots.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScriptedInput {
+    /// Mouse motion this frame, in pixels (screen y down).
+    pub mouse: Vec2,
+    pub lmb: bool,
 }
 
 #[derive(Resource)]
 pub struct Combat {
-    /// Sword out (the demo toggles this; build tools are off while it's on).
+    /// Weapon out (the demo toggles this; build tools are off while it's on).
     pub enabled: bool,
-    /// Where the indicator is, inside the unit circle (x right, y up).
-    pub indicator: Vec2,
-    pub state: SwingState,
-    pub kind: AttackKind,
-    /// Progress through the current state, 0..1.
-    pub t: f32,
-    /// The committed slash direction (screen space) of the current attack.
-    pub swing: Vec2,
-    /// How far the release got (slash: arc angle; stab: 0..1 of the thrust);
-    /// Recover blends back from here.
-    reached: f32,
-    hit_terrain: bool,
+    pub weapon: WeaponKind,
+    /// The hand's (right, up) offset in camera space, meters.
+    pub hand_offset: Vec2,
+    pub elbow_angle: f32,
+    /// Recent (time, hand_offset) samples, newest last.
+    pub history: VecDeque<(f32, Vec2)>,
+    pub time: f32,
+    pub script: Option<ScriptedInput>,
+
+    pub swing: SwingPhase,
+    /// Blade direction locked in camera space while gripping.
+    locked_sword: Option<Vec3>,
+    forearm_prev: Vec3,
+    return_rot: Quat,
+    return_blend: f32,
+    parry_timer: f32,
+    bounce_start: Vec2,
+    bounce_end: Vec2,
+
+    pub stab: StabPhase,
+    /// Spear grip slide along the view: negative = pulled back, positive = thrust.
+    pub spear_z: f32,
+    thrust_timer: f32,
+    thrust_start_offset: Vec2,
+    thrust_start_z: f32,
+    recovery_start_z: f32,
+
+    pub bow: BowPhase,
+    /// Draw, 0..1.
+    pub charge: f32,
+    bow_cooldown: f32,
+
     hit: Vec<Entity>,
+    struck_terrain: bool,
+    prev_tip: Option<Vec3>,
+    lmb_prev: bool,
+    rng: Rng,
 }
 
 impl Default for Combat {
     fn default() -> Self {
         Self {
             enabled: false,
-            indicator: Vec2::ZERO,
-            state: SwingState::Idle,
-            kind: AttackKind::Stab,
-            t: 0.0,
-            swing: Vec2::NEG_Y,
-            reached: 0.0,
-            hit_terrain: false,
+            weapon: WeaponKind::Sword,
+            hand_offset: Vec2::ZERO,
+            elbow_angle: 0.0,
+            history: VecDeque::new(),
+            time: 0.0,
+            script: None,
+            swing: SwingPhase::Idle,
+            locked_sword: None,
+            forearm_prev: Vec3::NEG_Z,
+            return_rot: Quat::IDENTITY,
+            return_blend: 0.0,
+            parry_timer: 0.0,
+            bounce_start: Vec2::ZERO,
+            bounce_end: Vec2::ZERO,
+            stab: StabPhase::Idle,
+            spear_z: 0.0,
+            thrust_timer: 0.0,
+            thrust_start_offset: Vec2::ZERO,
+            thrust_start_z: 0.0,
+            recovery_start_z: 0.0,
+            bow: BowPhase::Idle,
+            charge: 0.0,
+            bow_cooldown: 0.0,
             hit: Vec::new(),
+            struck_terrain: false,
+            prev_tip: None,
+            lmb_prev: false,
+            rng: Rng(0x9e37_79b9),
         }
     }
 }
 
 impl Combat {
-    /// Attack according to an indicator position (unit circle): a stab
-    /// inside `STAB_RADIUS`, otherwise a slash toward it. Ignored mid-attack.
-    /// LMB calls this with the live indicator; AI can call it directly.
-    pub fn attack(&mut self, indicator: Vec2) -> bool {
-        if !self.enabled || self.state != SwingState::Idle {
-            return false;
-        }
-        if indicator.length() < STAB_RADIUS {
-            self.kind = AttackKind::Stab;
-        } else {
-            self.kind = AttackKind::Slash;
-            let dir = indicator.normalize();
-            self.swing = if SWING_FOLLOWS_MOUSE { dir } else { -dir };
-        }
-        self.state = SwingState::Windup;
-        self.t = 0.0;
-        self.hit.clear();
-        self.hit_terrain = false;
-        true
+    /// Switch weapons (resets every weapon's state).
+    pub fn equip(&mut self, weapon: WeaponKind) {
+        *self = Self { enabled: self.enabled, weapon, elbow_angle: self.elbow_angle, script: self.script, ..default() };
     }
 
-    /// What an attack right now would be.
-    pub fn next_attack(&self) -> AttackKind {
-        if self.indicator.length() < STAB_RADIUS { AttackKind::Stab } else { AttackKind::Slash }
+    /// Is the weapon in use (gripped / charging / drawing)? The camera slows.
+    pub fn engaged(&self) -> bool {
+        match self.weapon {
+            WeaponKind::Sword => self.swing == SwingPhase::Active,
+            WeaponKind::Spear => self.stab != StabPhase::Idle,
+            WeaponKind::Bow => self.bow == BowPhase::Drawing,
+        }
+    }
+
+    /// A gripped swing would technique-crit right now: a full-length swing
+    /// whose recent trail crosses the inner circle.
+    pub fn technique_ready(&self) -> bool {
+        self.weapon == WeaponKind::Sword && self.swing == SwingPhase::Active && technique(&self.history, self.time)
+    }
+
+    /// The hand's current radius limit for the equipped weapon and phase.
+    fn max_radius(&self) -> f32 {
+        match self.weapon {
+            WeaponKind::Sword => {
+                if self.swing == SwingPhase::Active {
+                    HAND_MAX_RADIUS_GRIPPED
+                } else {
+                    // Contract smoothly after a release instead of snapping.
+                    HAND_MAX_RADIUS + (HAND_MAX_RADIUS_GRIPPED - HAND_MAX_RADIUS) * self.return_blend
+                }
+            }
+            WeaponKind::Spear => {
+                if self.stab == StabPhase::Charging { SPEAR_CHARGE_RADIUS } else { SPEAR_IDLE_RADIUS }
+            }
+            WeaponKind::Bow => BOW_IDLE_RADIUS,
+        }
+    }
+
+    fn roll_crit(&mut self) -> bool {
+        self.rng.f() < CRIT_CHANCE
     }
 }
 
-/// Something an attack can hit: an upright capsule from its feet.
+/// Technique crit test over the hand history (see `Combat::technique_ready`).
+fn technique(history: &VecDeque<(f32, Vec2)>, now: f32) -> bool {
+    let crossed = history_min_dist(history, now, TECHNIQUE_HIT_WINDOW) < HAND_MAX_RADIUS;
+    let reach = history.iter().map(|(_, o)| o.length()).fold(0.0, f32::max);
+    crossed && reach >= TECHNIQUE_SWING_THRESHOLD
+}
+
+/// Closest approach to the center of the hand trail's last `window` seconds.
+fn history_min_dist(history: &VecDeque<(f32, Vec2)>, now: f32, window: f32) -> f32 {
+    let cutoff = now - window;
+    let mut best = f32::MAX;
+    let mut prev: Option<Vec2> = None;
+    for &(t, p) in history {
+        if let Some(a) = prev {
+            if t >= cutoff {
+                let seg = p - a;
+                let u = if seg.length_squared() > 0.0 { (-a.dot(seg) / seg.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                best = best.min((a + seg * u).length()).min(p.length());
+            }
+        }
+        prev = Some(p);
+    }
+    best
+}
+
+/// Recent hand velocity (m/s, camera space) from the history.
+fn hand_velocity(history: &VecDeque<(f32, Vec2)>, now: f32) -> Vec2 {
+    let first = history.iter().find(|(t, _)| *t >= now - 0.06);
+    match (first, history.back()) {
+        (Some(&(t0, o0)), Some(&(t1, o1))) if t1 - t0 > 0.001 => (o1 - o0) / (t1 - t0),
+        _ => Vec2::ZERO,
+    }
+}
+
+// ── Arm model (camera space: +x right, +y up, -z forward) ──────────────────
+
+/// (shoulder, elbow, hand) in camera space.
+pub fn arm_positions(elbow_angle: f32, hand_offset: Vec2) -> (Vec3, Vec3, Vec3) {
+    let shoulder = Vec3::new(0.38, -0.22, -0.06);
+    let elbow = shoulder + Vec3::new(elbow_angle.sin() * 0.12, elbow_angle.cos() * 0.04 - 0.04, -0.18);
+    let hand = Vec3::new(0.20 + hand_offset.x, -0.04 + hand_offset.y, -0.52);
+    (shoulder, elbow, hand)
+}
+
+/// Idle blade direction (camera space): toward the dot, 0→90° off straight
+/// ahead as the dot goes 0→`HAND_MAX_RADIUS`.
+pub fn idle_sword_dir(hand_offset: Vec2) -> Vec3 {
+    let len = hand_offset.length();
+    if len <= 0.001 {
+        return Vec3::NEG_Z;
+    }
+    let a = (len / HAND_MAX_RADIUS).clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
+    let uv = hand_offset / len;
+    Vec3::new(uv.x * a.sin(), uv.y * a.sin(), -a.cos()).normalize_or(Vec3::NEG_Z)
+}
+
+/// Spear direction (camera space) that puts the tip on the crosshair line
+/// despite the hand sitting off to the right and below.
+pub fn spear_tip_dir(hand_offset: Vec2) -> Vec3 {
+    let bx = 0.20 + hand_offset.x;
+    let by = 0.04 - hand_offset.y;
+    let fwd = (SPEAR_LENGTH * SPEAR_LENGTH - bx * bx - by * by).max(0.0).sqrt();
+    Vec3::new(-bx, by, -fwd) / SPEAR_LENGTH
+}
+
+/// A strike landed on `target`.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct CombatHit {
+    pub target: Entity,
+    /// Which way the weapon was moving (world).
+    pub dir: Vec3,
+    pub point: Vec3,
+    /// Where the attacker stood.
+    pub from: Vec3,
+    pub damage: f32,
+    pub crit: bool,
+    pub technique: bool,
+}
+
+impl CombatHit {
+    /// Horizontal knockback direction: away from the attacker, plus the
+    /// sideways part of the weapon's motion (an overhead chop, whose blade
+    /// moves back toward the attacker, never pulls the target in).
+    pub fn push_dir(&self) -> Vec3 {
+        let away = (self.point - self.from).with_y(0.0).normalize_or_zero();
+        let motion = self.dir.with_y(0.0);
+        let sideways = motion - away * motion.dot(away);
+        (away + sideways).normalize_or(away)
+    }
+}
+
+/// Something a weapon can hit: an upright capsule from its feet.
 #[derive(Component, Clone, Copy)]
 pub struct Hittable {
     pub radius: f32,
     pub height: f32,
 }
 
-/// An attack connected with `target`: the blade was moving in world
-/// direction `dir`, struck at `point`, wielded by someone standing at `from`.
-#[derive(Message, Clone, Copy, Debug)]
-pub struct CombatHit {
-    pub target: Entity,
-    pub dir: Vec3,
-    pub point: Vec3,
-    pub from: Vec3,
-}
-
-impl CombatHit {
-    /// Horizontal knockback direction: away from the attacker, plus the
-    /// sideways part of the swing (a slash carries the target along with it;
-    /// an overhead chop, whose blade moves back toward the attacker, doesn't
-    /// pull the target in).
-    pub fn push_dir(&self) -> Vec3 {
-        let away = (self.point - self.from).with_y(0.0).normalize_or_zero();
-        let swing = self.dir.with_y(0.0);
-        let sideways = swing - away * swing.dot(away);
-        (away + sideways).normalize_or(away)
+impl Hittable {
+    /// Torso center (what sword and arrow checks aim at).
+    fn center(&self, feet: Vec3) -> Vec3 {
+        feet + Vec3::Y * (self.height * 0.43)
     }
 }
 
-/// The first-person sword (child of the camera).
+/// A flying (or stuck) player arrow.
 #[derive(Component)]
-struct SwordView;
+pub struct Arrow {
+    vel: Vec3,
+    damage: f32,
+    life: f32,
+    hit: Vec<Entity>,
+    stuck: bool,
+}
+
+/// First-person viewmodel parts (children of the camera).
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum ViewPart {
+    Sword,
+    Spear,
+    Bow,
+    /// Weapon arm, elbow → hand.
+    Forearm,
+    /// Bow string arm (draw hand).
+    DrawArm,
+    StringUpper,
+    StringLower,
+    /// Arrow resting on the string while drawing.
+    NockedArrow,
+}
+
+#[derive(Resource)]
+struct ViewAssets {
+    arrow: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+}
 
 pub struct CombatPlugin;
 
@@ -182,261 +407,602 @@ impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Combat>()
             .add_message::<CombatHit>()
-            .add_systems(Update, (attach_sword, move_indicator, start_attack, swing).chain().after(TerrainSet));
+            .add_systems(Update, (attach_viewmodel, update_combat, pose_viewmodel, fly_arrows).chain().after(TerrainSet));
     }
 }
 
-fn locked(cursors: &Query<&CursorOptions>) -> bool {
-    cursors.iter().any(|c| c.grab_mode != CursorGrabMode::None)
+// ── Meshes ─────────────────────────────────────────────────────────────────
+
+fn sword_mesh() -> Mesh {
+    // Along +Y from the hand.
+    let mut b = MeshBuilder::new();
+    let leather = Color::srgb(0.32, 0.20, 0.12);
+    let iron = Color::srgb(0.42, 0.42, 0.45);
+    let steel = Color::srgb(0.80, 0.82, 0.86);
+    b.prism(Vec3::Y * -0.07, Vec3::Y * 0.06, 0.016, 0.016, 6, 1.0, leather);
+    b.blob(Vec3::Y * -0.085, Vec3::splat(0.022), 0.05, 5, iron, |_| true);
+    b.cuboid(Vec3::Y * 0.07, Vec3::new(0.07, 0.011, 0.018), iron);
+    b.prism(Vec3::Y * 0.08, Vec3::Y * SWORD_LENGTH, 0.022, 0.003, 4, 0.22, steel);
+    b.build()
 }
 
-fn attach_sword(
+fn spear_mesh() -> Mesh {
+    let mut b = MeshBuilder::new();
+    let wood = Color::srgb(0.55, 0.40, 0.24);
+    let iron = Color::srgb(0.62, 0.63, 0.66);
+    b.prism(Vec3::Y * -0.12, Vec3::Y * (SPEAR_LENGTH - 0.18), 0.017, 0.015, 6, 1.0, wood);
+    b.prism(Vec3::Y * (SPEAR_LENGTH - 0.2), Vec3::Y * SPEAR_LENGTH, 0.03, 0.002, 4, 0.35, iron);
+    b.build()
+}
+
+fn bow_mesh() -> Mesh {
+    // Grip at the origin, limbs curving up (+Y) and down, bellying forward (-Z).
+    let mut b = MeshBuilder::new();
+    let wood = Color::srgb(0.48, 0.30, 0.16);
+    let grip = Color::srgb(0.25, 0.16, 0.10);
+    let limb = |t: f32| Vec3::new(0.0, t * 0.40, -0.08 * (1.0 - t * t));
+    for sign in [-1.0f32, 1.0] {
+        for k in 0..4 {
+            let (t0, t1) = (k as f32 / 4.0, (k + 1) as f32 / 4.0);
+            let (a, c) = (limb(t0), limb(t1));
+            b.prism(a * Vec3::new(1.0, sign, 1.0), c * Vec3::new(1.0, sign, 1.0), 0.02 - 0.003 * k as f32, 0.017 - 0.003 * k as f32, 5, 0.6, wood);
+        }
+    }
+    b.prism(Vec3::Y * -0.07, Vec3::Y * 0.07, 0.024, 0.024, 6, 1.0, grip);
+    b.build()
+}
+
+/// Bow limb tips (bow-local).
+const BOW_TIP: Vec3 = Vec3::new(0.0, 0.40, 0.0);
+
+fn arrow_mesh() -> Mesh {
+    let mut b = MeshBuilder::new();
+    b.prism(Vec3::ZERO, Vec3::Y * 0.7, 0.008, 0.008, 4, 1.0, Color::srgb(0.65, 0.52, 0.34));
+    b.prism(Vec3::Y * 0.68, Vec3::Y * 0.78, 0.018, 0.001, 4, 0.4, Color::srgb(0.5, 0.5, 0.52));
+    b.cuboid(Vec3::Y * 0.05, Vec3::new(0.025, 0.05, 0.002), Color::srgb(0.85, 0.85, 0.80));
+    b.build()
+}
+
+/// A unit segment along +Y (scaled to span two points).
+fn segment_mesh(radius: f32, color: Color) -> Mesh {
+    let mut b = MeshBuilder::new();
+    b.prism(Vec3::ZERO, Vec3::Y, radius, radius * 0.85, 6, 1.0, color);
+    b.build()
+}
+
+fn attach_viewmodel(
     mut commands: Commands,
     cams: Query<Entity, Added<FirstPersonCamera>>,
     assets: Res<HumanAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for cam in &cams {
-        // Built along +Y from the hand: grip, crossguard, blade, pommel.
-        let mut b = MeshBuilder::new();
-        let leather = Color::srgb(0.32, 0.20, 0.12);
-        let iron = Color::srgb(0.42, 0.42, 0.45);
-        let steel = Color::srgb(0.80, 0.82, 0.86);
-        b.prism(Vec3::Y * -0.06, Vec3::Y * 0.1, 0.017, 0.017, 6, 1.0, leather);
-        b.blob(Vec3::Y * -0.08, Vec3::splat(0.025), 0.05, 5, iron, |_| true);
-        b.cuboid(Vec3::Y * 0.11, Vec3::new(0.085, 0.013, 0.02), iron);
-        b.prism(Vec3::Y * 0.12, Vec3::Y * (0.12 + BLADE * 0.86), 0.026, 0.004, 4, 0.22, steel);
-        let sword = commands
-            .spawn((SwordView, Mesh3d(meshes.add(b.build())), MeshMaterial3d(assets.material.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster))
-            .id();
-        commands.entity(cam).add_child(sword);
+        let sleeve = Color::srgb(0.34, 0.30, 0.42);
+        let parts = [
+            (ViewPart::Sword, sword_mesh()),
+            (ViewPart::Spear, spear_mesh()),
+            (ViewPart::Bow, bow_mesh()),
+            (ViewPart::Forearm, segment_mesh(0.028, sleeve)),
+            (ViewPart::DrawArm, segment_mesh(0.028, sleeve)),
+            (ViewPart::StringUpper, segment_mesh(0.003, Color::srgb(0.9, 0.88, 0.8))),
+            (ViewPart::StringLower, segment_mesh(0.003, Color::srgb(0.9, 0.88, 0.8))),
+            (ViewPart::NockedArrow, arrow_mesh()),
+        ];
+        for (part, mesh) in parts {
+            let e = commands
+                .spawn((part, Mesh3d(meshes.add(mesh)), MeshMaterial3d(assets.material.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster))
+                .id();
+            commands.entity(cam).add_child(e);
+        }
+        commands.insert_resource(ViewAssets { arrow: meshes.add(arrow_mesh()), material: assets.material.clone() });
     }
 }
 
-/// Mouse motion pushes the indicator around its circle; it drifts back to
-/// the center over time.
-fn move_indicator(time: Res<Time>, motion: Res<AccumulatedMouseMotion>, cursors: Query<&CursorOptions>, mut combat: ResMut<Combat>) {
-    let mut p = combat.indicator * (-time.delta_secs() / CENTER_TIME).exp();
-    if locked(&cursors) {
-        // Screen y grows downward; the indicator's y is up.
-        p += Vec2::new(motion.delta.x, -motion.delta.y) * INDICATOR_GAIN;
-    }
-    combat.indicator = p.clamp_length_max(1.0);
+fn cursor_locked(cursors: &Query<&CursorOptions>) -> bool {
+    cursors.iter().any(|c| c.grab_mode != CursorGrabMode::None)
 }
 
-fn start_attack(mouse: Res<ButtonInput<MouseButton>>, cursors: Query<&CursorOptions>, mut combat: ResMut<Combat>) {
-    if locked(&cursors) && mouse.just_pressed(MouseButton::Left) {
-        let at = combat.indicator;
-        combat.attack(at);
-    }
-}
-
-/// Hand position and blade direction (camera space) at arc angle `a` for a
-/// slash along screen direction `d`: the blade sweeps in the plane spanned
-/// by "straight ahead" and `d`.
-fn arc_pose(d: Vec2, a: f32) -> (Vec3, Vec3) {
-    let d3 = Vec3::new(d.x, d.y, 0.0);
-    let fwd = Vec3::NEG_Z;
-    let blade = (fwd * a.cos() + d3 * a.sin()).normalize();
-    let hand = Vec3::new(0.05, -0.2, -0.45) + d3 * 0.18 * a.sin() + fwd * 0.08 * a.cos();
-    (hand, blade)
-}
-
-/// Stab pose at thrust progress `p` (0 = drawn back, 1 = fully extended):
-/// the blade points at the crosshair, the hand drives forward and in.
-fn stab_pose(p: f32) -> (Vec3, Vec3) {
-    let hand = Vec3::new(0.12 * (1.0 - p) + 0.03, -0.17 + 0.05 * p, STAB_BACK + (STAB_OUT - STAB_BACK) * p);
-    let aim = Vec3::new(0.0, -0.02, -3.0);
-    (hand, (aim - hand).normalize())
-}
-
-/// How far the guard cocks the blade to the side opposite the indicator
-/// (arc angle; the windup goes all the way to `ARC_START`). Kept short of
-/// that so the cocked blade stays in view.
-const GUARD_ANGLE: f32 = -0.95;
-
-/// Guard pose: wound up opposite the indicator, ready to slash toward it
-/// (indicator up → blade down; top-right → bottom-left). Near the center it
-/// eases into the stab-ready pose, so passing through the middle never flips.
-fn guard_pose(indicator: Vec2) -> (Vec3, Vec3) {
-    let reach = indicator.length();
-    let dir = indicator.normalize_or(Vec2::NEG_Y);
-    let d = if SWING_FOLLOWS_MOUSE { dir } else { -dir };
-    let w = ((reach - STAB_RADIUS * 0.5) / (1.0 - STAB_RADIUS * 0.5)).clamp(0.0, 1.0);
-    // Hilt raised toward the indicator's side, blade cocked the other way
-    // (a hanging guard when the blade points down), so it stays in view.
-    let (_, blade) = arc_pose(d, GUARD_ANGLE);
-    let hand = Vec3::new(0.06, -0.15, -0.5) + Vec3::new(d.x, d.y, 0.0) * 0.14;
-    blend(stab_pose(0.0), (hand, blade), ease(w))
-}
-
-fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn blend(a: (Vec3, Vec3), b: (Vec3, Vec3), t: f32) -> (Vec3, Vec3) {
-    (a.0.lerp(b.0, t), a.1.lerp(b.1, t).normalize())
-}
+// ── The weapon state machines ──────────────────────────────────────────────
 
 #[allow(clippy::too_many_arguments)]
-fn swing(
+fn update_combat(
+    mut commands: Commands,
     time: Res<Time>,
+    motion: Res<AccumulatedMouseMotion>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    cursors: Query<&CursorOptions>,
     mut combat: ResMut<Combat>,
     mut terrain: ResMut<Terrain>,
-    mut swords: Query<(&mut Transform, &mut Visibility), With<SwordView>>,
+    mut players: Query<&mut FirstPerson>,
     cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
     targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    view: Option<Res<ViewAssets>>,
     mut hits: MessageWriter<CombatHit>,
 ) {
-    let Ok((mut sword_tf, mut vis)) = swords.single_mut() else { return };
-    *vis = if combat.enabled { Visibility::Inherited } else { Visibility::Hidden };
     let Ok(cam) = cams.single() else { return };
-    if !combat.enabled {
-        combat.state = SwingState::Idle;
+    let dt = time.delta_secs().min(0.05);
+    let c = &mut *combat;
+    if let Ok(mut fp) = players.single_mut() {
+        fp.look_scale = if c.enabled && c.engaged() { ENGAGED_LOOK_SCALE } else { 1.0 };
+    }
+    if !c.enabled {
+        c.lmb_prev = false;
         return;
     }
-
-    let dt = time.delta_secs().min(0.05);
-    let kind = combat.kind;
-    let t_prev = combat.t;
-    combat.t += dt / combat.state.duration(kind);
-    let d = combat.swing;
-    let guard = guard_pose(combat.indicator);
-    let angle = |t: f32| ARC_START + (ARC_END - ARC_START) * ease(t);
-    // The pose at release progress `r` (slash: arc angle; stab: thrust 0..1).
-    let release_pose = |r: f32| match kind {
-        AttackKind::Slash => arc_pose(d, r),
-        AttackKind::Stab => stab_pose(r),
+    c.time += dt;
+    let live = cursor_locked(&cursors);
+    let (mouse_px, lmb_held) = match c.script {
+        Some(s) => (s.mouse, s.lmb),
+        None if live => (motion.delta, mouse.pressed(MouseButton::Left)),
+        None => (Vec2::ZERO, false),
     };
+    let lmb_pressed = lmb_held && !c.lmb_prev;
+    c.lmb_prev = lmb_held;
 
-    let pose = match combat.state {
-        SwingState::Idle => guard,
-        SwingState::Windup => blend(guard, release_pose(if kind == AttackKind::Slash { ARC_START } else { 0.0 }), ease(combat.t)),
-        SwingState::Release => {
-            let progress = |t: f32| match kind {
-                AttackKind::Slash => angle(t),
-                // A thrust accelerates out (ease-in), it doesn't drift.
-                AttackKind::Stab => t.clamp(0.0, 1.0).powf(1.6),
-            };
-            let (r0, r1) = (progress(t_prev), progress(combat.t.min(1.0)));
-            combat.reached = r1;
-            // Sweep the blade from last frame's pose to this one in sub-steps.
-            for k in 1..=4 {
-                let r = r0 + (r1 - r0) * k as f32 / 4.0;
-                let (hand, blade) = release_pose(r);
-                let hand_w = cam.transform_point(hand);
-                let blade_w = cam.rotation() * blade;
-                let tip_w = hand_w + blade_w * BLADE;
-                // Which way the blade is moving.
-                let motion_w = match kind {
-                    AttackKind::Slash => (cam.rotation() * (Vec3::NEG_Z * -r.sin() + Vec3::new(d.x, d.y, 0.0) * r.cos())).normalize_or_zero(),
-                    AttackKind::Stab => blade_w,
-                };
+    // Elbow drifts with strafing.
+    if keys.pressed(KeyCode::KeyA) {
+        c.elbow_angle -= ELBOW_DRIFT_SPEED * dt;
+    }
+    if keys.pressed(KeyCode::KeyD) {
+        c.elbow_angle += ELBOW_DRIFT_SPEED * dt;
+    }
+    c.elbow_angle = c.elbow_angle.clamp(-ELBOW_MAX_ANGLE, ELBOW_MAX_ANGLE);
 
-                for (e, tf, h) in &targets {
-                    if combat.hit.contains(&e) {
-                        continue;
-                    }
-                    let feet = tf.translation();
-                    let (lo, hi) = (feet + Vec3::Y * h.radius, feet + Vec3::Y * (h.height - h.radius).max(h.radius));
-                    let (dist, point) = segment_distance(hand_w, tip_w, lo, hi);
-                    if dist < h.radius + EDGE {
-                        combat.hit.push(e);
-                        hits.write(CombatHit { target: e, dir: motion_w, point, from: cam.translation() });
+    // Hand follows the mouse in sub-steps, sprung back past its radius.
+    let thrusting = c.weapon == WeaponKind::Spear && c.stab == StabPhase::Thrusting;
+    if c.swing != SwingPhase::ParryRecovery && !thrusting {
+        let step = Vec2::new(mouse_px.x, -mouse_px.y) * HAND_SENSITIVITY / PRECISION_SUBS as f32;
+        let max_r = c.max_radius();
+        let decay = (1.0 - HAND_SPRING * dt / PRECISION_SUBS as f32).max(0.0);
+        for _ in 0..PRECISION_SUBS {
+            c.hand_offset += step;
+            let len = c.hand_offset.length();
+            if len > max_r {
+                c.hand_offset *= (max_r + (len - max_r) * decay) / len;
+            }
+        }
+    }
+
+    // Knocked-back blade: animate the bounce, ignore input.
+    if c.swing == SwingPhase::ParryRecovery {
+        c.parry_timer -= dt;
+        let t = (1.0 - c.parry_timer / PARRY_BOUNCE_DURATION).clamp(0.0, 1.0);
+        let t = 1.0 - (1.0 - t) * (1.0 - t);
+        c.hand_offset = c.bounce_start.lerp(c.bounce_end, t);
+        if c.parry_timer <= 0.0 {
+            c.hand_offset = c.bounce_end;
+            c.swing = SwingPhase::Idle;
+            // Keep the radius wide enough that the hand doesn't spring.
+            let needed = ((c.bounce_end.length() - HAND_MAX_RADIUS) / (HAND_MAX_RADIUS_GRIPPED - HAND_MAX_RADIUS)).clamp(0.0, 1.0);
+            c.return_blend = c.return_blend.max(needed);
+        }
+    }
+
+    let now = c.time;
+    let offset = c.hand_offset;
+    c.history.push_back((now, offset));
+    while c.history.front().is_some_and(|(t, _)| now - t > TECHNIQUE_WINDOW) {
+        c.history.pop_front();
+    }
+
+    let cam_pos = cam.translation();
+    let to_world = |p: Vec3| cam.transform_point(p);
+    let dir_world = |d: Vec3| cam.rotation() * d;
+
+    match c.weapon {
+        WeaponKind::Sword => {
+            if lmb_pressed && c.swing == SwingPhase::Idle {
+                let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+                c.locked_sword = Some(idle_sword_dir(c.hand_offset));
+                c.forearm_prev = (hand - elbow).normalize_or(Vec3::NEG_Z);
+                c.swing = SwingPhase::Active;
+                c.history.clear();
+                c.hit.clear();
+                c.struck_terrain = false;
+                c.prev_tip = None;
+            }
+            if !lmb_held && c.swing == SwingPhase::Active {
+                if let Some(blade) = c.locked_sword {
+                    c.return_rot = Quat::from_rotation_arc(Vec3::Y, blade);
+                    c.return_blend = 1.0;
+                }
+                c.locked_sword = None;
+                c.swing = SwingPhase::Idle;
+            }
+            // Parallel transport: the blade stays rigid in the hand as the forearm turns.
+            if c.swing == SwingPhase::Active {
+                let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+                let forearm = (hand - elbow).normalize_or(Vec3::NEG_Z);
+                if let Some(blade) = c.locked_sword.as_mut() {
+                    *blade = (Quat::from_rotation_arc(c.forearm_prev, forearm) * *blade).normalize_or(forearm);
+                }
+                c.forearm_prev = forearm;
+                sword_strike(c, &mut terrain, &targets, &mut hits, cam_pos, to_world, dir_world);
+            }
+            c.return_blend = (c.return_blend - dt / SWORD_RETURN_TIME).max(0.0);
+        }
+        WeaponKind::Spear => {
+            match c.stab {
+                StabPhase::Idle => {
+                    if lmb_pressed {
+                        c.stab = StabPhase::Charging;
                     }
                 }
-                if !combat.hit_terrain {
-                    if let Some(hit) = terrain.raycast(hand_w, blade_w, BLADE) {
-                        // Bite into the terrain, then bounce off.
-                        let mark = match kind {
-                            AttackKind::Slash => Shape::Slash(Slash::new(SlashKind::Sword, hit.point, hit.normal, motion_w, 0.55)),
-                            AttackKind::Stab => Shape::Sphere { center: hit.point - hit.normal * 0.05, radius: 0.2 },
-                        };
-                        terrain.sculpt(mark, Brush::Remove);
-                        combat.hit_terrain = true;
-                        combat.reached = r;
-                        combat.state = SwingState::Recover;
-                        combat.t = 0.0;
-                        break;
+                StabPhase::Charging => {
+                    // Pull back as far as the dot is dragged outside the center dot.
+                    let excess = (c.hand_offset.length() - SPEAR_IDLE_RADIUS).max(0.0);
+                    c.spear_z = -(excess / (SPEAR_CHARGE_RADIUS - SPEAR_IDLE_RADIUS)).min(1.0) * SPEAR_MAX_PULLBACK;
+                    if !lmb_held {
+                        if c.hand_offset.length() > SPEAR_IDLE_RADIUS {
+                            c.thrust_start_offset = c.hand_offset;
+                            c.thrust_start_z = c.spear_z;
+                            c.thrust_timer = 0.0;
+                            c.stab = StabPhase::Thrusting;
+                            c.hit.clear();
+                            c.struck_terrain = false;
+                        } else {
+                            c.recovery_start_z = c.spear_z;
+                            c.thrust_timer = 0.0;
+                            c.stab = StabPhase::Recovery;
+                        }
+                    }
+                }
+                StabPhase::Thrusting | StabPhase::Linger | StabPhase::Recovery => {}
+            }
+            if c.stab == StabPhase::Thrusting {
+                c.thrust_timer += dt / SPEAR_THRUST_TIME;
+                let raw = c.thrust_timer.min(1.0);
+                let t = 1.0 - (1.0 - raw) * (1.0 - raw);
+                // The dot sweeps back to center as the spear drives forward.
+                c.hand_offset = c.thrust_start_offset * (1.0 - t);
+                c.spear_z = c.thrust_start_z + (SPEAR_THRUST_DIST - c.thrust_start_z) * t;
+                if c.spear_z > 0.0 {
+                    spear_strike(c, &mut terrain, &targets, &mut hits, cam_pos, to_world, dir_world);
+                }
+                if raw >= 1.0 && c.stab == StabPhase::Thrusting {
+                    c.hand_offset = Vec2::ZERO;
+                    c.spear_z = SPEAR_THRUST_DIST;
+                    c.thrust_timer = SPEAR_LINGER_TIME;
+                    c.stab = StabPhase::Linger;
+                }
+            }
+            if c.stab == StabPhase::Linger {
+                c.thrust_timer -= dt;
+                if c.thrust_timer <= 0.0 {
+                    c.recovery_start_z = c.spear_z;
+                    c.thrust_timer = 0.0;
+                    c.stab = StabPhase::Recovery;
+                }
+            }
+            if c.stab == StabPhase::Recovery {
+                // A deeper thrust takes longer to retract.
+                let dur = SPEAR_RECOVER_TIME * (c.recovery_start_z.abs() / SPEAR_THRUST_DIST).max(0.05);
+                c.thrust_timer += dt / dur;
+                let raw = c.thrust_timer.min(1.0);
+                let t = 1.0 - (1.0 - raw) * (1.0 - raw);
+                c.spear_z = c.recovery_start_z * (1.0 - t);
+                if raw >= 1.0 {
+                    c.spear_z = 0.0;
+                    // Still holding LMB: charge the next thrust right away.
+                    c.stab = if lmb_held { StabPhase::Charging } else { StabPhase::Idle };
+                }
+            }
+        }
+        WeaponKind::Bow => match c.bow {
+            BowPhase::Idle => {
+                if lmb_pressed {
+                    c.bow = BowPhase::Drawing;
+                    c.charge = 0.0;
+                }
+            }
+            BowPhase::Drawing => {
+                c.charge = (c.charge + dt / BOW_DRAW_TIME).min(1.0);
+                if !lmb_held {
+                    if c.charge >= BOW_MIN_CHARGE {
+                        if let Some(view) = &view {
+                            let speed = ARROW_SPEED_MIN + (ARROW_SPEED_MAX - ARROW_SPEED_MIN) * c.charge;
+                            let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+                            let fwd = dir_world(Vec3::NEG_Z);
+                            let at = to_world(hand) + fwd * 0.30;
+                            commands.spawn((
+                                Arrow { vel: fwd * speed, damage: BASE_ATTACK * c.charge, life: ARROW_LIFETIME, hit: Vec::new(), stuck: false },
+                                Mesh3d(view.arrow.clone()),
+                                MeshMaterial3d(view.material.clone()),
+                                Transform::from_translation(at).with_rotation(Quat::from_rotation_arc(Vec3::Y, fwd)),
+                            ));
+                        }
+                    }
+                    c.bow = BowPhase::Cooldown;
+                    c.bow_cooldown = BOW_COOLDOWN;
+                    c.charge = 0.0;
+                }
+            }
+            BowPhase::Cooldown => {
+                c.bow_cooldown -= dt;
+                if c.bow_cooldown <= 0.0 {
+                    // Still holding LMB: draw again right away.
+                    if lmb_held {
+                        c.bow = BowPhase::Drawing;
+                        c.charge = 0.0;
+                    } else {
+                        c.bow = BowPhase::Idle;
                     }
                 }
             }
-            release_pose(combat.reached)
-        }
-        SwingState::Recover => blend(release_pose(combat.reached), guard, ease(combat.t)),
-    };
+        },
+    }
+}
 
-    if combat.t >= 1.0 {
-        combat.t = 0.0;
-        combat.state = match combat.state {
-            SwingState::Windup => SwingState::Release,
-            SwingState::Release => SwingState::Recover,
-            _ => SwingState::Idle,
-        };
+/// Sword hits while gripped: anything the hand or blade passes close to,
+/// once per grip, plus the terrain (carve a mark, bounce the blade back).
+fn sword_strike(
+    c: &mut Combat,
+    terrain: &mut Terrain,
+    targets: &Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    hits: &mut MessageWriter<CombatHit>,
+    cam_pos: Vec3,
+    to_world: impl Fn(Vec3) -> Vec3,
+    dir_world: impl Fn(Vec3) -> Vec3,
+) {
+    let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+    let blade = dir_world(c.locked_sword.unwrap_or(Vec3::NEG_Z));
+    let hand_w = to_world(hand);
+    let tip = hand_w + blade * SWORD_LENGTH;
+    let tip_motion = c.prev_tip.map_or(Vec3::ZERO, |p| tip - p);
+    c.prev_tip = Some(tip);
+    let technique_crit = technique(&c.history, c.time);
+
+    for (e, tf, h) in targets.iter() {
+        if c.hit.contains(&e) {
+            continue;
+        }
+        let center = h.center(tf.translation());
+        if center.distance(hand_w) < SWING_HIT_RADIUS || center.distance(tip) < SWING_HIT_RADIUS * 0.85 {
+            c.hit.push(e);
+            let crit = c.roll_crit();
+            let damage = BASE_ATTACK * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
+            hits.write(CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit });
+        }
     }
 
-    let (hand, blade) = pose;
-    sword_tf.translation = hand;
-    // Blade along the pose direction, its flat facing the swing plane.
-    let flat = if combat.state == SwingState::Idle { combat.indicator.normalize_or(Vec2::NEG_Y) } else { d };
-    let side = match (combat.state, kind) {
-        (SwingState::Idle, _) | (_, AttackKind::Slash) => Vec3::new(flat.x, flat.y, 0.0).cross(Vec3::NEG_Z),
-        (_, AttackKind::Stab) => Vec3::X,
-    };
-    let x = side.reject_from(blade).normalize_or(blade.any_orthonormal_vector());
-    sword_tf.rotation = Quat::from_mat3(&Mat3::from_cols(x, blade, x.cross(blade)));
+    // The blade meets the ground or a wall: carve a mark along its motion and bounce back.
+    if !c.struck_terrain && tip_motion.length_squared() > 1e-6 {
+        if let Some(hit) = terrain.raycast(hand_w, blade, SWORD_LENGTH) {
+            let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, 0.4);
+            terrain.sculpt(Shape::Slash(mark), Brush::Remove);
+            c.struck_terrain = true;
+            bounce(c);
+        }
+    }
+}
+
+/// Knock the gripped blade back: the hand is pushed against its recent motion.
+fn bounce(c: &mut Combat) {
+    let vel = hand_velocity(&c.history, c.time);
+    let dir = if vel.length() > 0.01 { -vel.normalize() } else { (-c.hand_offset).normalize_or(Vec2::NEG_Y) };
+    let end = (c.hand_offset + dir * PARRY_BOUNCE_DIST).clamp_length_max(HAND_MAX_RADIUS_GRIPPED);
+    c.bounce_start = c.hand_offset;
+    c.bounce_end = end;
+    c.parry_timer = PARRY_BOUNCE_DURATION;
+    c.swing = SwingPhase::ParryRecovery;
+    c.locked_sword = None;
+}
+
+/// Spear hits during the thrust: the shaft passing (in plan view) within
+/// `SPEAR_HIT_RADIUS` of a target, plus terrain punctures.
+fn spear_strike(
+    c: &mut Combat,
+    terrain: &mut Terrain,
+    targets: &Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    hits: &mut MessageWriter<CombatHit>,
+    cam_pos: Vec3,
+    to_world: impl Fn(Vec3) -> Vec3,
+    dir_world: impl Fn(Vec3) -> Vec3,
+) {
+    let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+    let hand_w = to_world(hand + Vec3::NEG_Z * c.spear_z);
+    let dir = dir_world(spear_tip_dir(c.hand_offset));
+    let tip = hand_w + dir * SPEAR_LENGTH;
+    // Deep pull = technique; near full extension = crit.
+    let technique = -c.thrust_start_z / SPEAR_MAX_PULLBACK >= 0.80;
+    let crit = c.spear_z >= SPEAR_THRUST_DIST * 0.80;
+    let mult = if technique { 3.0 } else if crit { 2.0 } else { 1.0 };
+
+    let (a, b) = (hand_w.xz(), tip.xz());
+    for (e, tf, h) in targets.iter() {
+        if c.hit.contains(&e) {
+            continue;
+        }
+        let p = tf.translation().xz();
+        let ab = b - a;
+        let u = if ab.length_squared() > 1e-4 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+        if (a + ab * u).distance(p) < SPEAR_HIT_RADIUS {
+            c.hit.push(e);
+            hits.write(CombatHit { target: e, dir, point: h.center(tf.translation()), from: cam_pos, damage: BASE_ATTACK * mult, crit: crit || technique, technique });
+        }
+    }
+    if !c.struck_terrain {
+        if let Some(hit) = terrain.raycast(hand_w, dir, SPEAR_LENGTH) {
+            terrain.sculpt(Shape::Sphere { center: hit.point - hit.normal * 0.04, radius: 0.15 }, Brush::Remove);
+            c.struck_terrain = true;
+        }
+    }
+}
+
+// ── Viewmodel ──────────────────────────────────────────────────────────────
+
+/// Place a unit +Y segment mesh to span `a` → `b`.
+fn span(tf: &mut Transform, a: Vec3, b: Vec3) {
+    let d = b - a;
+    tf.translation = a;
+    tf.rotation = Quat::from_rotation_arc(Vec3::Y, d.normalize_or(Vec3::Y));
+    tf.scale = Vec3::new(1.0, d.length().max(1e-4), 1.0);
+}
+
+fn pose_viewmodel(combat: Res<Combat>, mut parts: Query<(&ViewPart, &mut Transform, &mut Visibility)>) {
+    let c = &*combat;
+    let (_, elbow, hand_base) = arm_positions(c.elbow_angle, c.hand_offset);
+    let hand = if c.weapon == WeaponKind::Spear { hand_base + Vec3::NEG_Z * c.spear_z } else { hand_base };
+    let pull = if c.bow == BowPhase::Drawing { c.charge } else { 0.0 } * BOW_PULL;
+    // Bow held upright facing forward; the string's nock pulls back toward the camera.
+    let bow_rot = Quat::IDENTITY;
+    let tip_up = hand + bow_rot * BOW_TIP;
+    let tip_down = hand + bow_rot * (BOW_TIP * Vec3::new(1.0, -1.0, 1.0));
+    let nock = hand + Vec3::new(-0.01, 0.0, 0.02 + pull);
+
+    for (part, mut tf, mut vis) in &mut parts {
+        let shown = c.enabled
+            && match part {
+                ViewPart::Sword => c.weapon == WeaponKind::Sword,
+                ViewPart::Spear => c.weapon == WeaponKind::Spear,
+                ViewPart::Bow | ViewPart::DrawArm | ViewPart::StringUpper | ViewPart::StringLower => c.weapon == WeaponKind::Bow,
+                ViewPart::NockedArrow => c.weapon == WeaponKind::Bow && c.bow == BowPhase::Drawing,
+                ViewPart::Forearm => true,
+            };
+        *vis = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        if !shown {
+            continue;
+        }
+        match part {
+            ViewPart::Forearm => span(&mut tf, elbow, hand),
+            ViewPart::Sword => {
+                let idle = Quat::from_rotation_arc(Vec3::Y, idle_sword_dir(c.hand_offset));
+                tf.translation = hand;
+                tf.scale = Vec3::ONE;
+                tf.rotation = match c.locked_sword {
+                    Some(blade) => Quat::from_rotation_arc(Vec3::Y, blade),
+                    None if c.return_blend > 0.0 => c.return_rot.slerp(idle, 1.0 - c.return_blend),
+                    None => idle,
+                };
+            }
+            ViewPart::Spear => {
+                tf.translation = hand;
+                tf.scale = Vec3::ONE;
+                tf.rotation = Quat::from_rotation_arc(Vec3::Y, spear_tip_dir(c.hand_offset));
+            }
+            ViewPart::Bow => {
+                tf.translation = hand;
+                tf.rotation = bow_rot;
+                tf.scale = Vec3::ONE;
+            }
+            ViewPart::DrawArm => {
+                // The draw hand holds the nock; its elbow trails back and out.
+                let draw_elbow = nock + Vec3::new(0.16, -0.12, 0.2);
+                span(&mut tf, draw_elbow, nock);
+            }
+            ViewPart::StringUpper => span(&mut tf, nock, tip_up),
+            ViewPart::StringLower => span(&mut tf, nock, tip_down),
+            ViewPart::NockedArrow => {
+                tf.translation = nock;
+                tf.rotation = Quat::from_rotation_arc(Vec3::Y, Vec3::NEG_Z);
+                tf.scale = Vec3::ONE;
+            }
+        }
+    }
+}
+
+// ── Arrows ─────────────────────────────────────────────────────────────────
+
+fn fly_arrows(
+    mut commands: Commands,
+    time: Res<Time>,
+    terrain: Res<Terrain>,
+    mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
+    targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    players: Query<&GlobalTransform, With<FirstPerson>>,
+    mut hits: MessageWriter<CombatHit>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let shooter = players.single().map(|t| t.translation()).unwrap_or_default();
+    for (e, mut a, mut tf) in &mut arrows {
+        a.life -= dt;
+        if a.life <= 0.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        if a.stuck {
+            continue;
+        }
+        a.vel.y -= ARROW_GRAVITY * dt;
+        let step = a.vel * dt;
+        let from = tf.translation;
+        // Into the ground or a wall: stick there.
+        if let Some(hit) = terrain.raycast(from, step.normalize_or(Vec3::NEG_Y), step.length()) {
+            tf.translation = hit.point - step.normalize_or_zero() * 0.25;
+            a.stuck = true;
+            a.life = ARROW_STUCK_TIME;
+            continue;
+        }
+        tf.translation += step;
+        tf.rotation = Quat::from_rotation_arc(Vec3::Y, a.vel.normalize_or(Vec3::Y));
+        for (t, gt, h) in targets.iter() {
+            if a.hit.contains(&t) {
+                continue;
+            }
+            let center = h.center(gt.translation());
+            if tf.translation.distance(center) < ARROW_HIT_RADIUS + h.radius * 0.5 {
+                a.hit.push(t);
+                let charge = a.damage / BASE_ATTACK;
+                hits.write(CombatHit { target: t, dir: a.vel.normalize_or_zero(), point: center, from: shooter, damage: a.damage, crit: false, technique: charge >= 0.8 });
+                commands.entity(e).despawn();
+                break;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn hit(dir: Vec3) -> CombatHit {
-        CombatHit { target: Entity::PLACEHOLDER, dir, point: Vec3::new(0.0, 0.5, -2.0), from: Vec3::new(0.0, 1.6, 0.0) }
+    #[test]
+    fn idle_sword_points_toward_the_dot() {
+        assert_eq!(idle_sword_dir(Vec2::ZERO), Vec3::NEG_Z);
+        // Dot at the idle rim, up: blade straight up (90° off forward).
+        let up = idle_sword_dir(Vec2::new(0.0, HAND_MAX_RADIUS));
+        assert!(up.y > 0.99, "{up}");
+        // Halfway out to the right: 45° right of forward.
+        let right = idle_sword_dir(Vec2::new(HAND_MAX_RADIUS * 0.5, 0.0));
+        assert!((right.x - right.z.abs()).abs() < 1e-3 && right.x > 0.0, "{right}");
+    }
+
+    #[test]
+    fn spear_tip_lands_on_the_crosshair_line() {
+        for off in [Vec2::ZERO, Vec2::new(0.03, -0.02)] {
+            let (_, _, hand) = arm_positions(0.0, off);
+            let tip = hand + spear_tip_dir(off) * SPEAR_LENGTH;
+            assert!(tip.x.abs() < 1e-4 && tip.y.abs() < 1e-4, "tip {tip} off the view axis");
+        }
+    }
+
+    #[test]
+    fn technique_needs_a_full_swing_through_the_circle() {
+        let mut h = VecDeque::new();
+        // Swing from far left, through the center, to the right in 0.2 s.
+        for i in 0..=20 {
+            let t = i as f32 * 0.01;
+            h.push_back((t, Vec2::new(-0.4 + 0.04 * i as f32, 0.0)));
+        }
+        assert!(technique(&h, 0.2), "a full swing crossing the center qualifies");
+        // A small wiggle near the center doesn't.
+        let small: VecDeque<_> = (0..=20).map(|i| (i as f32 * 0.01, Vec2::new(0.05 * ((i % 2) as f32), 0.0))).collect();
+        assert!(!technique(&small, 0.2));
     }
 
     #[test]
     fn knockback_never_pulls_the_target_toward_the_attacker() {
-        // Overhead chop: the blade moves down and back toward the attacker.
-        let chop = hit(Vec3::new(0.0, -0.7, 0.7).normalize());
-        assert!(chop.push_dir().z < -0.9, "chop should push away (-z), got {}", chop.push_dir());
-        // Left-to-right slash: away, and carried to the right.
-        let slash = hit(Vec3::X);
-        let p = slash.push_dir();
-        assert!(p.z < 0.0 && p.x > 0.5, "slash should push away and right, got {p}");
-    }
-
-    #[test]
-    fn indicator_picks_stab_or_slash() {
-        let mut c = Combat { enabled: true, ..default() };
-        assert!(c.attack(Vec2::new(0.1, 0.05)));
-        assert_eq!(c.kind, AttackKind::Stab);
-        let mut c = Combat { enabled: true, ..default() };
-        assert!(c.attack(Vec2::new(0.0, -0.8)));
-        assert_eq!(c.kind, AttackKind::Slash);
-        assert!(c.swing.y < -0.99);
-    }
-
-    #[test]
-    fn indicator_settles_into_the_stab_zone_when_still() {
-        // From the rim, holding still for 1.5 s lands inside the stab zone.
-        let at = (-1.5 / CENTER_TIME).exp();
-        assert!(at < STAB_RADIUS, "after 1.5 s the indicator is at {at:.2}");
-    }
-
-    #[test]
-    fn guard_is_wound_up_opposite_the_indicator() {
-        // Indicator up: the blade points down (the slash will go up). Top-right: blade bottom-left.
-        for ind in [Vec2::Y, Vec2::new(0.7, 0.7)] {
-            let (_, blade) = guard_pose(ind);
-            let screen = Vec2::new(blade.x, blade.y).normalize();
-            let want = if SWING_FOLLOWS_MOUSE { -ind.normalize() } else { ind.normalize() };
-            assert!(screen.dot(want) > 0.95, "indicator {ind}: blade points {screen} on screen");
-            assert!(blade.z < -0.2, "blade should still point into the view, got {blade}");
-        }
-        // Centered: stab-ready, pointing at the crosshair.
-        let (_, blade) = guard_pose(Vec2::ZERO);
-        assert!(blade.z < -0.95);
+        let hit = |dir: Vec3| CombatHit {
+            target: Entity::PLACEHOLDER,
+            dir,
+            point: Vec3::new(0.0, 0.5, -2.0),
+            from: Vec3::new(0.0, 1.6, 0.0),
+            damage: 0.0,
+            crit: false,
+            technique: false,
+        };
+        assert!(hit(Vec3::new(0.0, -0.7, 0.7).normalize()).push_dir().z < -0.9);
+        let p = hit(Vec3::X).push_dir();
+        assert!(p.z < 0.0 && p.x > 0.5);
     }
 }

@@ -10,11 +10,11 @@ cargo test -p facet            # engine tests
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
 to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
-1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw the sword: the mouse pushes the indicator around the crosshair, **LMB** slashes toward it (or stabs when it has drifted back to the center).
+1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw a weapon, **1/2/3** sword / spear / bow: the dot in the crosshair ring is your hand. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or draw the bow.
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` (scripted sword strikes), `--guard` (walk the indicator around the circle).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot).
 
 ## Layout
 
@@ -129,33 +129,42 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
 
 ## Combat
 
-Directional melee in the style of Mordhau and Chivalry (`combat.rs`), steered by
-the **indicator**.
-- **Indicator:** a marker inside a circle around the crosshair. Mouse motion
-  pushes it around (`INDICATOR_GAIN`): sideways motion slides it around the
-  circle and pushing outward holds it at the rim. To get from one side to the
-  other it has to go around or through the middle; it never jumps. It drifts
-  back to the center over time (`CENTER_TIME`, 1.2 s), so holding still
-  settles it there in about 1.5 s.
-- **Slash:** with the sword drawn (Tab), LMB with the indicator outside
-  `STAB_RADIUS` (shown yellow) slashes toward it: windup to the opposite side,
-  then a release that sweeps across the view, then recovery. Set
-  `SWING_FOLLOWS_MOUSE = false` for Mordhau's "attack comes from that side"
-  convention.
-- **Guard:** while idle the sword is wound up opposite the indicator, ready to
-  slash toward it. Indicator up gives a hanging guard with the blade down;
-  top-right puts the blade bottom-left. Near the center the sword eases into a
-  stab-ready pose, so moving through the middle never flips it. Attacks wind
-  up from the current guard and recover back into it.
-- **Stab:** with the indicator inside the stab zone (shown red-orange), LMB
-  stabs instead: the sword pulls back and thrusts straight out at the
-  crosshair.
-- **AI:** can call `Combat::attack(indicator)` to attack the same way.
-- **Hits:** during the release the blade is swept in sub-steps.
-  - `Hittable` creatures it passes through get a `CombatHit`, once per attack.
-    Knockback pushes away from the attacker plus the sideways part of a slash.
-  - The first terrain it meets is carved (a sword mark along a slash, a
-    puncture for a stab), and the blade bounces off.
+Ported from ABYSS, an earlier first-person prototype (`combat.rs`). You hold
+the weapon in a hand you steer with the mouse.
+- **Hand:** the dot inside the crosshair ring is the hand's offset in camera
+  space (`Combat::hand_offset`). Mouse motion moves it (`HAND_SENSITIVITY`,
+  in 6 sub-steps per frame), and a spring pulls it back past the weapon's
+  radius. While a weapon is engaged (gripped, charging or drawing) the camera
+  turns at only `ENGAGED_LOOK_SCALE` (35%), so mouse travel goes into the
+  hand. A and D also drift the elbow.
+- **Weapons:** Tab draws or sheathes; 1, 2 and 3 pick the sword, spear or bow.
+- **Sword:** idle, the blade points toward the dot, tilting 0→90° off
+  straight ahead as the dot moves out to `HAND_MAX_RADIUS` (0.22 m). Hold LMB
+  to grip:
+  - The blade's angle locks in the hand and the hand's range grows to 0.55 m.
+  - You swing it by moving the mouse. The blade stays rigid in the hand as the
+    forearm turns (parallel transport).
+  - Anything the hand or blade passes close to is hit, once per grip.
+  - Release eases it back to idle (0.18 s).
+  - **Technique crit (×1.5):** a full-length swing (the hand reached ≥ 0.16 m
+    within 0.4 s) that connects as the hand crosses the inner circle. The
+    ring turns green when it's set up. Any hit also has a 10% crit (×2).
+- **Spear:** hold LMB and drag the dot out to pull the spear back.
+  - Release outside the center dot: a 0.14 s thrust (the dot snaps back to
+    center), a short hold at full extension, then recovery.
+  - Release inside the center dot: cancelled.
+  - Holding through recovery charges again.
+  - Hits need the shaft within 0.22 m of the target. A pull of 80% or more is
+    a technique (×3); a hit near full extension is a crit (×2).
+- **Bow:** hold LMB to draw (0.8 s to full, minimum 20%), release to shoot.
+  Arrows fly 8–24 m/s by draw, fall under gravity, and stick in terrain.
+  Holding through the 0.4 s cooldown draws again.
+- **Terrain:** a gripped blade that meets terrain carves a sword mark along
+  its motion and bounces back (the hand is knocked against its motion for
+  0.3 s and input is ignored). A spear punctures terrain.
+- **Hits:** each `Hittable` struck gets a `CombatHit` with damage, crit and
+  technique flags. Knockback (`push_dir`) pushes away from the attacker plus
+  the sideways part of the weapon's motion.
 - **Reactions:** slimes squash, get knocked back and lose HP (3 × size). At
   zero they burst, splitting into two smaller slimes if they're big enough.
   Villagers get knocked back and flee for 4 s.

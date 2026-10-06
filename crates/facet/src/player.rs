@@ -22,6 +22,9 @@ pub struct FirstPerson {
     pub placed: bool,
     /// Legs tucked (in the air) / crouching (on the ground): shorter capsule.
     pub crouched: bool,
+    /// Multiplier on mouse-look sensitivity (combat drops it while a weapon
+    /// is engaged, so mouse travel goes into the hand instead of the view).
+    pub look_scale: f32,
     pub tuning: Tuning,
 }
 
@@ -78,6 +81,7 @@ impl Default for FirstPerson {
             flying: false,
             placed: false,
             crouched: false,
+            look_scale: 1.0,
             tuning: Tuning::default(),
         }
     }
@@ -140,7 +144,7 @@ fn look(
     let locked = cursor_locked(&cursors);
     for (mut fp, mut tf, children) in &mut players {
         if locked {
-            let k = fp.tuning.mouse_sensitivity;
+            let k = fp.tuning.mouse_sensitivity * fp.look_scale;
             fp.yaw -= motion.delta.x * k;
             fp.pitch = (fp.pitch - motion.delta.y * k).clamp(-1.54, 1.54);
         }

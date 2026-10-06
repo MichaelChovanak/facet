@@ -22,7 +22,7 @@
 //! - `human`      procedural low-poly humans + walk cycle
 //! - `slime`      slime enemy, re-meshed live with marching cubes
 //! - `lowpoly`    faceted mesh-building toolkit
-//! - `combat`     directional melee (mouse-direction swings, hits, marks)
+//! - `combat`     sword / spear / bow steered by a mouse-driven hand (from ABYSS)
 
 pub mod atmosphere;
 pub mod combat;

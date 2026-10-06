@@ -4,9 +4,11 @@
 //! F: fly   LMB: dig   RMB: build a cube   Wheel: brush size   1-6: material
 //! G: paint mode (RMB recolors instead of building)
 //! Q: sword slash (alternating swings)   E: claw rake
-//! Tab: draw / sheathe the sword. Sword out (build tools off): mouse motion
-//! pushes the indicator around a circle at the crosshair; LMB slashes toward
-//! it, or stabs when it has drifted back to the center (red).
+//! Tab: draw / sheathe a weapon (build tools off while it's out); 1 / 2 / 3:
+//! sword / spear / bow. The dot in the crosshair ring is your hand.
+//! Sword: hold LMB to grip and swing it with the mouse (ring turns green when
+//! a technique crit is set up). Spear: hold LMB, drag out to pull back,
+//! release to thrust. Bow: hold LMB to draw, release to shoot.
 //!
 //! Dev flags: --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
@@ -46,7 +48,7 @@ fn main() {
         .init_resource::<Tool>()
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
         .add_systems(PostStartup, spawn_creatures)
-        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud, place_indicator).chain().after(TerrainSet))
+        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet))
         .run();
 }
 
@@ -186,23 +188,26 @@ fn auto_shot(
         }
         *stamped = true;
     }
-    // --swing: draw the sword and strike in a few directions, for screenshots.
-    if std::env::args().any(|a| a == "--swing") {
-        combat.enabled = true;
-        let dirs = [Vec2::new(0.4, -1.0), Vec2::new(1.0, -0.2), Vec2::ZERO, Vec2::new(-0.8, -0.6)];
-        let k = ((shot.timer - 5.9) / 0.8).floor();
-        if k >= 0.0 && (k as usize) < dirs.len() {
-            let at = dirs[k as usize].clamp_length_max(1.0);
-            combat.indicator = at;
-            combat.attack(at);
+    // --swing / --thrust / --draw: scripted sword / spear / bow use, for screenshots.
+    let scripted = |flag: &str| std::env::args().any(|a| a == flag);
+    if scripted("--swing") || scripted("--thrust") || scripted("--draw") {
+        use facet::combat::{ScriptedInput, WeaponKind};
+        let weapon = if scripted("--thrust") { WeaponKind::Spear } else if scripted("--draw") { WeaponKind::Bow } else { WeaponKind::Sword };
+        if !combat.enabled || combat.weapon != weapon {
+            combat.enabled = true;
+            combat.equip(weapon);
         }
-    }
-    // --guard: walk the indicator around its circle (no attacks), for screenshots.
-    if std::env::args().any(|a| a == "--guard") {
-        combat.enabled = true;
-        let step = ((shot.timer - 5.95) / 0.2).floor().max(0.0);
-        let positions = [Vec2::Y, Vec2::new(0.7, 0.7), Vec2::X, Vec2::new(0.7, -0.7), Vec2::NEG_Y, Vec2::new(-0.7, -0.7), Vec2::NEG_X, Vec2::new(-0.7, 0.7), Vec2::ZERO];
-        combat.indicator = positions[(step as usize).min(positions.len() - 1)];
+        let t = shot.timer - 5.5;
+        // Pixels per frame that move the hand ~0.55 m per second.
+        let speed = 0.55 / facet::combat::HAND_SENSITIVITY * time.delta_secs();
+        combat.script = Some(match weapon {
+            // Move the hand up-right, grip, then sweep down-left.
+            WeaponKind::Sword if t < 0.0 => ScriptedInput { mouse: Vec2::new(1.0, -1.0) * speed, lmb: false },
+            WeaponKind::Sword => ScriptedInput { mouse: Vec2::new(-1.0, 1.0) * speed * 0.8, lmb: t < 1.2 },
+            // Pull the spear back down-right, then let go.
+            WeaponKind::Spear => ScriptedInput { mouse: if t > 0.0 && t < 0.4 { Vec2::new(0.6, 1.0) * speed } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.5 },
+            WeaponKind::Bow => ScriptedInput { mouse: Vec2::ZERO, lmb: t > 0.0 && t < 1.2 },
+        });
     }
     let burst: u32 = arg("--burst").unwrap_or(1);
     if !shot.taken && shot.timer > 6.0 + shot.count as f32 * 0.2 {
@@ -316,9 +321,28 @@ fn follow_water(players: Query<&Transform, With<FirstPerson>>, mut water: Query<
 
 fn spawn_hud(mut commands: Commands) {
     commands.spawn((
-        Indicator,
-        Node { position_type: PositionType::Absolute, width: px(8), height: px(8), ..default() },
-        BackgroundColor(Color::srgba(1.0, 0.9, 0.5, 0.9)),
+        Ring,
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(RING_R * 2.0),
+            height: px(RING_R * 2.0),
+            border: UiRect::all(px(1.5)),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.5)),
+        Visibility::Hidden,
+    ));
+    commands.spawn((
+        HandDot,
+        Node { position_type: PositionType::Absolute, width: px(DOT_R * 2.0), height: px(DOT_R * 2.0), border_radius: BorderRadius::MAX, ..default() },
+        BackgroundColor(Color::WHITE),
+        Visibility::Hidden,
+    ));
+    commands.spawn((
+        ChargeBar,
+        Node { position_type: PositionType::Absolute, width: px(0), height: px(4), ..default() },
+        BackgroundColor(Color::srgba(1.0, 0.85, 0.4, 0.9)),
         Visibility::Hidden,
     ));
     commands.spawn((
@@ -345,30 +369,63 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
-/// The indicator: a marker inside a circle around the crosshair showing what
-/// LMB will do: slash toward it, or stab when it's near the center.
+/// Crosshair ring; the hand dot moves inside it.
 #[derive(Component)]
-struct Indicator;
+struct Ring;
+#[derive(Component)]
+struct HandDot;
+/// Bow draw meter under the crosshair.
+#[derive(Component)]
+struct ChargeBar;
 
-/// Radius (px) of the indicator's circle on screen.
-const INDICATOR_RADIUS: f32 = 34.0;
+const RING_R: f32 = 16.0;
+const DOT_R: f32 = 4.0;
 
-fn place_indicator(
+fn place_crosshair(
     combat: Res<facet::combat::Combat>,
     windows: Query<&Window>,
-    mut q: Query<(&mut Node, &mut Visibility, &mut BackgroundColor), With<Indicator>>,
+    mut ring: Query<(&mut Node, &mut Visibility, &mut BorderColor), (With<Ring>, Without<HandDot>, Without<ChargeBar>)>,
+    mut dot: Query<(&mut Node, &mut Visibility, &mut BackgroundColor), (With<HandDot>, Without<ChargeBar>)>,
+    mut bar: Query<(&mut Node, &mut Visibility), With<ChargeBar>>,
 ) {
-    let (Ok(window), Ok((mut node, mut vis, mut color))) = (windows.single(), q.single_mut()) else { return };
-    *vis = if combat.enabled { Visibility::Inherited } else { Visibility::Hidden };
+    use facet::combat::{BowPhase, StabPhase, SwingPhase, WeaponKind};
+    let Ok(window) = windows.single() else { return };
     let center = Vec2::new(window.width(), window.height()) * 0.5;
-    let p = center + Vec2::new(combat.indicator.x, -combat.indicator.y) * INDICATOR_RADIUS - Vec2::splat(4.0);
-    node.left = px(p.x);
-    node.top = px(p.y);
-    // Yellow = slash toward it; red-orange = stab.
-    color.0 = match combat.next_attack() {
-        facet::combat::AttackKind::Slash => Color::srgba(1.0, 0.9, 0.5, 0.9),
-        facet::combat::AttackKind::Stab => Color::srgba(1.0, 0.45, 0.3, 0.95),
-    };
+    let shown = if combat.enabled { Visibility::Inherited } else { Visibility::Hidden };
+    // Meters → pixels, so the idle dot stays inside the ring.
+    let scale = (RING_R - DOT_R) / facet::combat::HAND_MAX_RADIUS;
+    if let Ok((mut node, mut vis, mut color)) = ring.single_mut() {
+        *vis = shown;
+        node.left = px(center.x - RING_R);
+        node.top = px(center.y - RING_R);
+        *color = BorderColor::all(if combat.technique_ready() { Color::srgb(0.3, 1.0, 0.4) } else { Color::srgba(1.0, 1.0, 1.0, 0.5) });
+    }
+    if let Ok((mut node, mut vis, mut color)) = dot.single_mut() {
+        *vis = shown;
+        let p = center + Vec2::new(combat.hand_offset.x, -combat.hand_offset.y) * scale - Vec2::splat(DOT_R);
+        node.left = px(p.x);
+        node.top = px(p.y);
+        color.0 = match combat.weapon {
+            WeaponKind::Sword => match combat.swing {
+                SwingPhase::Idle => Color::srgba(1.0, 1.0, 1.0, 0.9),
+                SwingPhase::Active => Color::srgb(1.0, 0.3, 0.2),
+                SwingPhase::ParryRecovery => Color::srgb(1.0, 0.8, 0.2),
+            },
+            WeaponKind::Spear => match combat.stab {
+                StabPhase::Idle => Color::srgba(1.0, 1.0, 1.0, 0.9),
+                StabPhase::Charging => Color::srgb(1.0, 0.6, 0.2),
+                _ => Color::srgb(1.0, 0.3, 0.2),
+            },
+            WeaponKind::Bow => Color::srgba(1.0, 1.0, 1.0, 0.9),
+        };
+    }
+    if let Ok((mut node, mut vis)) = bar.single_mut() {
+        let drawing = combat.enabled && combat.weapon == WeaponKind::Bow && combat.bow == BowPhase::Drawing;
+        *vis = if drawing { Visibility::Inherited } else { Visibility::Hidden };
+        node.width = px(40.0 * combat.charge);
+        node.left = px(center.x - 20.0);
+        node.top = px(center.y + RING_R + 8.0);
+    }
 }
 
 fn tool_input(
@@ -380,6 +437,15 @@ fn tool_input(
 ) {
     if keys.just_pressed(KeyCode::Tab) {
         combat.enabled = !combat.enabled;
+    }
+    if combat.enabled {
+        use facet::combat::WeaponKind;
+        for (key, weapon) in [(KeyCode::Digit1, WeaponKind::Sword), (KeyCode::Digit2, WeaponKind::Spear), (KeyCode::Digit3, WeaponKind::Bow)] {
+            if keys.just_pressed(key) && combat.weapon != weapon {
+                combat.equip(weapon);
+            }
+        }
+        return;
     }
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
     for ((m, _), key) in palette.buildable().zip(digits) {
@@ -547,8 +613,16 @@ fn update_hud(
         terrain.chunks.len(),
         terrain.colliders.len(),
         if fp.flying { "   FLY" } else { "" },
-        if combat.enabled { "sword (Tab: tools)" } else if tool.paint { "paint" } else { "build" },
+        if combat.enabled { weapon_name(combat.weapon) } else if tool.paint { "paint" } else { "build" },
         tool.size,
         names.join("  "),
     );
+}
+
+fn weapon_name(w: facet::combat::WeaponKind) -> &'static str {
+    match w {
+        facet::combat::WeaponKind::Sword => "[sword] spear bow (Tab: tools)",
+        facet::combat::WeaponKind::Spear => "sword [spear] bow (Tab: tools)",
+        facet::combat::WeaponKind::Bow => "sword spear [bow] (Tab: tools)",
+    }
 }
