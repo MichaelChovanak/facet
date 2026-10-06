@@ -119,21 +119,14 @@ impl MeshBuilder {
     /// color by its t (for sleeves, wristbands, boots).
     #[allow(clippy::too_many_arguments)]
     pub fn limb(&mut self, a: Vec3, b: Vec3, rings: u32, sides: u32, squash: f32, radius: &[(f32, f32)], bulges: &[Bulge], color: impl Fn(f32) -> Color) {
-        let axis = (b - a).normalize_or(Vec3::Y);
-        // Cross-section frame: u horizontal (x) when possible; the squashed
-        // axis is the other one (front/back for an upright limb).
-        let u = if axis.dot(Vec3::X).abs() < 0.9 { (Vec3::X - axis * axis.dot(Vec3::X)).normalize() } else { axis.any_orthonormal_vector() };
-        let v = axis.cross(u);
         let rings = rings.max(1);
+        let tube = Tube { a, b, squash, radius, bulges };
+        let (u, v) = tube.frame();
         let ring_at = |t: f32| -> Vec<Vec3> {
-            let c = a.lerp(b, t);
-            let r = profile(radius, t);
             (0..sides)
                 .map(|i| {
                     let th = i as f32 / sides as f32 * std::f32::consts::TAU;
-                    let dir = u * th.cos() + v * th.sin();
-                    let swell: f32 = bulges.iter().map(|m| m.at(t, dir, axis)).sum();
-                    c + u * th.cos() * (r + swell) + v * th.sin() * (r * squash + swell)
+                    tube.point(t, u * th.cos() + v * th.sin())
                 })
                 .collect()
         };
@@ -165,6 +158,42 @@ impl MeshBuilder {
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
         mesh
+    }
+}
+
+/// The shape of a [`MeshBuilder::limb`], for finding points on its surface
+/// (e.g. to place eyes on a sculpted face).
+#[derive(Clone, Copy)]
+pub struct Tube<'a> {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub squash: f32,
+    pub radius: &'a [(f32, f32)],
+    pub bulges: &'a [Bulge],
+}
+
+impl Tube<'_> {
+    fn axis(&self) -> Vec3 {
+        (self.b - self.a).normalize_or(Vec3::Y)
+    }
+
+    /// Cross-section frame: u horizontal (x) when possible; v (the squashed
+    /// axis) is the other one, front/back for an upright limb.
+    fn frame(&self) -> (Vec3, Vec3) {
+        let axis = self.axis();
+        let u = if axis.dot(Vec3::X).abs() < 0.9 { (Vec3::X - axis * axis.dot(Vec3::X)).normalize() } else { axis.any_orthonormal_vector() };
+        (u, axis.cross(u))
+    }
+
+    /// The surface point at `t` along the tube, in direction `dir` across it.
+    pub fn point(&self, t: f32, dir: Vec3) -> Vec3 {
+        let axis = self.axis();
+        let (u, v) = self.frame();
+        let th = dir.dot(v).atan2(dir.dot(u));
+        let (cos, sin) = (th.cos(), th.sin());
+        let r = profile(self.radius, t);
+        let swell: f32 = self.bulges.iter().map(|m| m.at(t, u * cos + v * sin, axis)).sum();
+        self.a.lerp(self.b, t) + u * cos * (r + swell) + v * sin * (r * self.squash + swell)
     }
 }
 

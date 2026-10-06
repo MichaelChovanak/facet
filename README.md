@@ -119,8 +119,11 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
     a beanie.
   - `Heroic`: athletic V-taper with modeled muscles: quads (with the
     teardrop above the knee on the inside), hamstrings, calves and shins;
-    biceps, triceps and forearms; pecs, traps, lats and glutes. Square jaw,
-    heavy brow, wristbands and boots. Torso and limbs are muscled tubes (see
+    biceps, triceps and forearms; pecs, traps, lats and glutes. A rounded
+    pelvis with a wrap-around belt. The head is one sculpted tube (jaw, chin,
+    cheekbones, nose, brow ridge, back of the skull) with almond eyes
+    (colored irises, `HumanLook::eyes`), lids, tapered brows, ears, lips and
+    a hair cap with a smooth hairline. Wristbands and boots. Torso and limbs are muscled tubes (see
     below), built per side so inner and outer muscles sit correctly.
   - `Toy`: a figurine with a cylinder head, block torso, peg limbs, dot eyes
     and a smile.
@@ -131,11 +134,13 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   it over part of the length (start, peak, end), facing one direction, spread
   some angle around. Muscles blend into each other without the creases that
   overlapping blobs leave. Color can change by position along the length
-  (sleeves, wristbands).
+  (sleeves, wristbands). `Tube::point` finds a point on the surface, for
+  placing features such as eyes on a sculpted face.
 
   Demo: the five villagers get one style each; `--style NAME` makes them all
   one style; `--styles` lines one of each up facing the camera (five of one style with
-  `--style NAME`; `--face R` turns them R radians to show the side).
+  `--style NAME`; `--face R` turns them R radians to show the side; `--dist D` stands
+  them D m away, e.g. 1.1 for faces).
 - **Slime** (`slime.rs`): the first enemy. Its body is a chain of metaballs
   re-meshed every frame with the same marching cubes as the world, at 10 cm
   cells. It moves one reach at a time:

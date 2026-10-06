@@ -271,7 +271,7 @@ fn spawn_creatures(
         for (i, style) in styles.into_iter().enumerate() {
             let x = (i as f32 - (styles.len() - 1) as f32 * 0.5) * 1.15;
             let look = facet::human::HumanLook::random(&mut rng).with_style(style);
-            let at = Vec3::new(x0 + x, 60.0, z0 - 4.5);
+            let at = Vec3::new(x0 + x, 60.0, z0 - arg("--dist").unwrap_or(4.5));
             let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, at, look, 0.0, i as u32 + 1);
             let mut c = facet::creature::Creature::new(at.with_y(0.0), 0.0, 0.0, i as u32 + 1);
             // --face R turns them (radians) to show the side.

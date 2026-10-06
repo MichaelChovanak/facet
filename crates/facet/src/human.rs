@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use crate::combat::{CombatHit, Hittable};
 use crate::creature::Creature;
-use crate::lowpoly::{Bulge, MeshBuilder, Rng};
+use crate::lowpoly::{Bulge, MeshBuilder, Rng, Tube};
 
 /// Body style: proportions, part shapes and face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -61,6 +61,7 @@ pub struct HumanLook {
     pub shirt: Color,
     pub pants: Color,
     pub boots: Color,
+    pub eyes: Color,
     /// Overall scale (1.0 = the style's normal size).
     pub height: f32,
 }
@@ -72,8 +73,9 @@ impl HumanLook {
         let shirt = rng.pick(&[(0.25, 0.40, 0.70), (0.68, 0.22, 0.20), (0.30, 0.52, 0.30), (0.78, 0.70, 0.52), (0.88, 0.86, 0.80), (0.50, 0.32, 0.58)]);
         let pants = rng.pick(&[(0.36, 0.26, 0.18), (0.20, 0.24, 0.36), (0.32, 0.32, 0.34), (0.38, 0.40, 0.26)]);
         let boots = rng.pick(&[(0.20, 0.14, 0.10), (0.12, 0.10, 0.09)]);
+        let eyes = rng.pick(&[(0.30, 0.20, 0.12), (0.22, 0.42, 0.62), (0.30, 0.48, 0.30), (0.45, 0.32, 0.18)]);
         let c = |(r, g, b): (f32, f32, f32)| Color::srgb(r, g, b);
-        Self { style: HumanStyle::Plain, skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), height: rng.range(0.92, 1.08) }
+        Self { style: HumanStyle::Plain, skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), eyes: c(eyes), height: rng.range(0.92, 1.08) }
     }
 
     pub fn with_style(self, style: HumanStyle) -> Self {
@@ -228,7 +230,7 @@ fn rig(style: HumanStyle) -> Rig {
         HumanStyle::Heroic => Rig {
             hip_height: 0.98,
             torso_at: 0.06,
-            head_at: 0.58,
+            head_at: 0.57,
             shoulder: Vec2::new(0.27, 0.46),
             upper_arm: 0.3,
             hip_x: 0.1,
@@ -378,12 +380,27 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             let belt = Color::srgb(0.22, 0.14, 0.09);
             let out = Vec3::X * side;
             let (front_dir, back) = (Vec3::NEG_Z, Vec3::Z);
-            p.hips.cuboid(Vec3::ZERO, Vec3::new(0.15, 0.08, 0.1), l.pants);
-            for x in [-0.075f32, 0.075] {
-                p.hips.blob(Vec3::new(x, -0.03, 0.055), Vec3::new(0.08, 0.085, 0.065), 0.04, 8, l.pants, |_| true);
-            }
-            p.hips.cuboid(Vec3::Y * 0.06, Vec3::new(0.155, 0.03, 0.105), belt);
-            p.hips.cuboid(Vec3::new(0.0, 0.06, -0.105), Vec3::new(0.035, 0.025, 0.006), Color::srgb(0.85, 0.68, 0.25));
+            // Pelvis: a tube flaring from the waist over the hips, with
+            // glutes, narrowing into the crotch. The belt wraps it.
+            p.hips.limb(
+                Vec3::Y * -0.13,
+                Vec3::Y * 0.09,
+                7,
+                12,
+                0.68,
+                &[(0.0, 0.07), (0.3, 0.14), (0.6, 0.15), (1.0, 0.136)],
+                &[
+                    Bulge::new((0.05, 0.35, 0.72), Vec3::new(0.6, 0.0, 1.0), 0.75, 0.03),
+                    Bulge::new((0.05, 0.35, 0.72), Vec3::new(-0.6, 0.0, 1.0), 0.75, 0.03),
+                ],
+                |_| l.pants,
+            );
+            let band = Tube { a: Vec3::Y * 0.035, b: Vec3::Y * 0.095, squash: 0.7, radius: &[(0.0, 0.146), (1.0, 0.143)], bulges: &[] };
+            p.hips.limb(band.a, band.b, 1, 14, band.squash, band.radius, band.bulges, |_| belt);
+            // The buckle sits on the band's curved front, facing out.
+            let buckle = band.point(0.5, Vec3::NEG_Z) + Vec3::NEG_Z * 0.004;
+            p.hips.cuboid(buckle, Vec3::new(0.03, 0.024, 0.005), Color::srgb(0.85, 0.68, 0.25));
+            p.hips.cuboid(buckle + Vec3::NEG_Z * 0.003, Vec3::new(0.018, 0.012, 0.004), belt);
 
             // Torso: waist → ribcage → chest → shoulder line, then pecs,
             // lats, traps, shoulder blades and a hint of abs.
@@ -415,17 +432,58 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
                 &torso_muscles,
                 |_| l.shirt,
             );
-            p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.07, 0.062, 6, 1.0, l.skin);
+            p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.078, 0.068, 7, 1.0, l.skin);
 
-            // Head: square jaw, heavy brow, spiky hair.
-            let (c, r) = (Vec3::Y * 0.12, Vec3::new(0.092, 0.115, 0.103));
-            p.head.blob(c, r, 0.05, 7, l.skin, |_| true);
-            p.head.cuboid(c + Vec3::new(0.0, -0.065, -0.03), Vec3::new(0.068, 0.04, 0.065), l.skin);
-            p.head.blob(c + Vec3::new(0.0, 0.03, 0.012), Vec3::new(0.104, 0.122, 0.113), 0.3, 21, l.hair, |u| u.y > 0.25 || (u.z > 0.4 && u.y > -0.3));
-            p.head.cuboid(front(c, r, 0.0, 0.025, -0.012), Vec3::new(0.07, 0.012, 0.014), l.hair);
-            for x in [-0.034, 0.034] {
-                p.head.cuboid(front(c, r, x, 0.0, -0.004), Vec3::new(0.016, 0.008, 0.006), INK);
+            // Head: one sculpted tube from chin to crown: jaw, chin,
+            // cheekbones, brow ridge, nose and the back of the skull are
+            // bulges. Features are placed on its surface (`Tube::point`).
+            let side_dir = |x: f32, z: f32| Vec3::new(x, 0.0, z).normalize();
+            let head_shape = [
+                Bulge::new((0.0, 0.07, 0.2), front_dir, 0.7, 0.016),                     // chin
+                Bulge::new((0.05, 0.2, 0.38), side_dir(1.0, 0.25), 0.7, 0.014),          // jaw angle
+                Bulge::new((0.05, 0.2, 0.38), side_dir(-1.0, 0.25), 0.7, 0.014),
+                Bulge::new((0.38, 0.5, 0.62), side_dir(0.75, -1.0), 0.45, 0.01),         // cheekbones
+                Bulge::new((0.38, 0.5, 0.62), side_dir(-0.75, -1.0), 0.45, 0.01),
+                Bulge::new((0.33, 0.43, 0.6), front_dir, 0.2, 0.042),                    // nose
+                Bulge::new((0.56, 0.63, 0.72), front_dir, 0.95, 0.011),                  // brow ridge
+                Bulge::new((0.45, 0.72, 0.97), back, 1.0, 0.02),                         // back of the skull
+            ];
+            let skull = Tube {
+                a: Vec3::new(0.0, 0.0, 0.0),
+                b: Vec3::new(0.0, 0.24, 0.012),
+                squash: 1.12,
+                radius: &[(0.0, 0.028), (0.1, 0.058), (0.3, 0.074), (0.55, 0.084), (0.8, 0.082), (0.94, 0.058), (1.0, 0.02)],
+                bulges: &head_shape,
+            };
+            p.head.limb(skull.a, skull.b, 12, 14, skull.squash, skull.radius, skull.bulges, |_| l.skin);
+            let lips = l.skin.mix(&Color::srgb(0.7, 0.32, 0.3), 0.55);
+            for x in [-1.0f32, 1.0] {
+                // Almond eye: white, colored iris, pupil, glint.
+                let eye = skull.point(0.55, side_dir(0.42 * x, -1.0)) + Vec3::Z * 0.004;
+                p.head.blob(eye, Vec3::new(0.017, 0.009, 0.008), 0.0, 1, WHITE, |_| true);
+                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.005), Vec3::new(0.0085, 0.0085, 0.006), 0.0, 2, l.eyes, |_| true);
+                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.0085), Vec3::splat(0.0042), 0.0, 3, INK, |_| true);
+                p.head.blob(eye + Vec3::new(0.002 - 0.004 * x, 0.004, -0.011), Vec3::splat(0.0018), 0.0, 4, WHITE, |_| true);
+                // Upper lid line.
+                let lid = eye + Vec3::new(0.0, 0.008, -0.004);
+                p.head.prism(lid + Vec3::X * (-0.017 * x), lid + Vec3::new(0.017 * x, -0.002, 0.0), 0.0025, 0.0018, 4, 1.0, INK);
+                // Eyebrow: thick at the inner end, tapering up and out.
+                let inner = skull.point(0.645, side_dir(0.16 * x, -1.0)) + Vec3::NEG_Z * 0.003;
+                let outer = skull.point(0.665, side_dir(0.62 * x, -1.0)) + Vec3::NEG_Z * 0.002;
+                p.head.prism(inner, outer, 0.0065, 0.0035, 4, 0.7, l.hair);
+                // Ears.
+                let ear = skull.point(0.5, side_dir(x, 0.15));
+                p.head.blob(ear + Vec3::new(0.004 * x, 0.0, 0.006), Vec3::new(0.012, 0.028, 0.019), 0.05, 5, l.skin, |_| true);
             }
+            // Lips: a slight smile.
+            let mouth = |x: f32| skull.point(0.27, side_dir(x, -1.0)) + Vec3::new(0.0, 0.0025 * (x * 4.0).powi(2), 0.0);
+            p.head.prism(mouth(-0.24), mouth(0.0), 0.0025, 0.0042, 5, 0.55, lips);
+            p.head.prism(mouth(0.0), mouth(0.24), 0.0042, 0.0025, 5, 0.55, lips);
+            // Hair: a close cap over the top and back.
+            let cap_c = Vec3::new(0.0, 0.148, 0.014);
+            // One smooth hairline: high on the forehead, just above the
+            // ears, low at the nape.
+            p.head.blob(cap_c, Vec3::new(0.102, 0.124, 0.13), 0.04, 21, l.hair, |u| u.y > -0.1 - 0.5 * u.z);
 
             // Upper arm: deltoid capping the shoulder (under the sleeve),
             // biceps in front, triceps behind.
