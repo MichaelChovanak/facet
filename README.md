@@ -10,7 +10,7 @@ cargo test -p facet            # engine tests
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
 to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
-1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw a weapon, **1/2/3** sword / spear / bow: the dot in the crosshair ring is your hand. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or draw the bow.
+1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw a weapon, **1/2/3** sword / spear / bow: the dot in the crosshair ring is your hand. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or flick to draw the bow.
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
@@ -156,8 +156,13 @@ the weapon in a hand you steer with the mouse.
   - Holding through recovery charges again.
   - Hits need the shaft within 0.22 m of the target. A pull of 80% or more is
     a technique (×3); a hit near full extension is a crit (×2).
-- **Bow:** hold LMB to draw (0.8 s to full, minimum 20%), release to shoot.
-  Arrows fly 8–24 m/s by draw, fall under gravity, and stick in terrain.
+- **Bow:** hold LMB and drag the dot out to pull the string back (full draw at
+  0.40 m). The string's tension (`BOW_TENSION`) keeps tugging the dot back
+  toward center, so a full draw takes a quick flick and a release near its
+  peak. Moving the hand when you release throws the arrow off along that
+  motion (`BOW_WOBBLE`). Since the camera also slows to 35% while drawing, a
+  powerful shot means flicking and settling the aim at once. Arrows fly
+  8–24 m/s by draw (minimum 20%), fall under gravity, and stick in terrain.
   Holding through the 0.4 s cooldown draws again.
 - **Terrain:** a gripped blade that meets terrain carves a sword mark along
   its motion and bounces back (the hand is knocked against its motion for

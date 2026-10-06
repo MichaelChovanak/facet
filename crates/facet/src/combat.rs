@@ -85,7 +85,14 @@ const SPEAR_LINGER_TIME: f32 = 0.08;
 const SPEAR_RECOVER_TIME: f32 = 0.25;
 
 // ── Bow ────────────────────────────────────────────────────────────────────
-const BOW_DRAW_TIME: f32 = 0.80;
+/// While drawing, dragging the dot out to this radius pulls the string fully back.
+const BOW_CHARGE_RADIUS: f32 = 0.40;
+/// String tension: the dot is pulled back toward center at this rate (1/s)
+/// while drawing, so only a quick flick reaches a full draw.
+const BOW_TENSION: f32 = 4.0;
+/// Aim error per m/s of hand motion at the moment of release (rad).
+const BOW_WOBBLE: f32 = 0.06;
+const BOW_MAX_WOBBLE: f32 = 0.2;
 const BOW_MIN_CHARGE: f32 = 0.20;
 const BOW_COOLDOWN: f32 = 0.40;
 const BOW_IDLE_RADIUS: f32 = 0.04;
@@ -257,13 +264,20 @@ impl Combat {
             WeaponKind::Spear => {
                 if self.stab == StabPhase::Charging { SPEAR_CHARGE_RADIUS } else { SPEAR_IDLE_RADIUS }
             }
-            WeaponKind::Bow => BOW_IDLE_RADIUS,
+            WeaponKind::Bow => {
+                if self.bow == BowPhase::Drawing { BOW_CHARGE_RADIUS } else { BOW_IDLE_RADIUS }
+            }
         }
     }
 
     fn roll_crit(&mut self) -> bool {
         self.rng.f() < CRIT_CHANCE
     }
+}
+
+/// Bow draw (0..1) for a hand dragged out to `hand_offset`.
+fn bow_charge(hand_offset: Vec2) -> f32 {
+    ((hand_offset.length() - BOW_IDLE_RADIUS) / (BOW_CHARGE_RADIUS - BOW_IDLE_RADIUS)).clamp(0.0, 1.0)
 }
 
 /// Technique crit test over the hand history (see `Combat::technique_ready`).
@@ -699,13 +713,17 @@ fn update_combat(
                 }
             }
             BowPhase::Drawing => {
-                c.charge = (c.charge + dt / BOW_DRAW_TIME).min(1.0);
+                // The string tugs the hand back; the draw is how far out it is.
+                c.hand_offset *= (-BOW_TENSION * dt).exp();
+                c.charge = bow_charge(c.hand_offset);
                 if !lmb_held {
                     if c.charge >= BOW_MIN_CHARGE {
                         if let Some(view) = &view {
                             let speed = ARROW_SPEED_MIN + (ARROW_SPEED_MAX - ARROW_SPEED_MIN) * c.charge;
                             let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
-                            let fwd = dir_world(Vec3::NEG_Z);
+                            // A hand still moving at release throws the shot off along that motion.
+                            let wobble = (hand_velocity(&c.history, c.time) * BOW_WOBBLE).clamp_length_max(BOW_MAX_WOBBLE);
+                            let fwd = dir_world(Vec3::new(wobble.x, wobble.y, -1.0).normalize());
                             let at = to_world(hand) + fwd * 0.30;
                             commands.spawn((
                                 Arrow { vel: fwd * speed, damage: BASE_ATTACK * c.charge, life: ARROW_LIFETIME, hit: Vec::new(), stuck: false },
@@ -718,6 +736,8 @@ fn update_combat(
                     c.bow = BowPhase::Cooldown;
                     c.bow_cooldown = BOW_COOLDOWN;
                     c.charge = 0.0;
+                    // The string snaps the hand back to rest.
+                    c.hand_offset = Vec2::ZERO;
                 }
             }
             BowPhase::Cooldown => {
@@ -993,6 +1013,14 @@ mod tests {
         // A small wiggle near the center doesn't.
         let small: VecDeque<_> = (0..=20).map(|i| (i as f32 * 0.01, Vec2::new(0.05 * ((i % 2) as f32), 0.0))).collect();
         assert!(!technique(&small, 0.2));
+    }
+
+    #[test]
+    fn bow_draw_follows_the_dragged_hand() {
+        assert_eq!(bow_charge(Vec2::ZERO), 0.0);
+        assert_eq!(bow_charge(Vec2::new(0.0, BOW_CHARGE_RADIUS)), 1.0);
+        let half = bow_charge(Vec2::new((BOW_IDLE_RADIUS + BOW_CHARGE_RADIUS) * 0.5, 0.0));
+        assert!((half - 0.5).abs() < 1e-4);
     }
 
     #[test]

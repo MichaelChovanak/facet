@@ -8,7 +8,8 @@
 //! sword / spear / bow. The dot in the crosshair ring is your hand.
 //! Sword: hold LMB to grip and swing it with the mouse (ring turns green when
 //! a technique crit is set up). Spear: hold LMB, drag out to pull back,
-//! release to thrust. Bow: hold LMB to draw, release to shoot.
+//! release to thrust. Bow: hold LMB and flick the mouse to pull the string
+//! (it tugs back toward center), release at the peak to shoot.
 //!
 //! Dev flags: --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
@@ -206,7 +207,8 @@ fn auto_shot(
             WeaponKind::Sword => ScriptedInput { mouse: Vec2::new(-1.0, 1.0) * speed * 0.8, lmb: t < 1.2 },
             // Pull the spear back down-right, then let go.
             WeaponKind::Spear => ScriptedInput { mouse: if t > 0.0 && t < 0.4 { Vec2::new(0.6, 1.0) * speed } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.5 },
-            WeaponKind::Bow => ScriptedInput { mouse: Vec2::ZERO, lmb: t > 0.0 && t < 1.2 },
+            // Flick the hand down-right while drawing, release at the peak.
+            WeaponKind::Bow => ScriptedInput { mouse: if t > 0.0 && t < 0.25 { Vec2::new(0.5, 1.0) * speed * 3.0 } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.3 },
         });
     }
     let burst: u32 = arg("--burst").unwrap_or(1);
