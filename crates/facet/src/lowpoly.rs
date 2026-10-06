@@ -111,12 +111,126 @@ impl MeshBuilder {
         }
     }
 
+    /// A muscled tube: one continuous surface from `a` to `b` whose
+    /// cross-section follows the `radius` profile (pairs of (t, r), t = 0 at
+    /// `a` .. 1 at `b`, linearly interpolated), squashed front-to-back by
+    /// `squash`, and swollen by each [`Bulge`]. Muscles blend into each other
+    /// with no creases, unlike overlapping blobs. `color` picks each band's
+    /// color by its t (for sleeves, wristbands, boots).
+    #[allow(clippy::too_many_arguments)]
+    pub fn limb(&mut self, a: Vec3, b: Vec3, rings: u32, sides: u32, squash: f32, radius: &[(f32, f32)], bulges: &[Bulge], color: impl Fn(f32) -> Color) {
+        let axis = (b - a).normalize_or(Vec3::Y);
+        // Cross-section frame: u horizontal (x) when possible; the squashed
+        // axis is the other one (front/back for an upright limb).
+        let u = if axis.dot(Vec3::X).abs() < 0.9 { (Vec3::X - axis * axis.dot(Vec3::X)).normalize() } else { axis.any_orthonormal_vector() };
+        let v = axis.cross(u);
+        let rings = rings.max(1);
+        let ring_at = |t: f32| -> Vec<Vec3> {
+            let c = a.lerp(b, t);
+            let r = profile(radius, t);
+            (0..sides)
+                .map(|i| {
+                    let th = i as f32 / sides as f32 * std::f32::consts::TAU;
+                    let dir = u * th.cos() + v * th.sin();
+                    let swell: f32 = bulges.iter().map(|m| m.at(t, dir, axis)).sum();
+                    c + u * th.cos() * (r + swell) + v * th.sin() * (r * squash + swell)
+                })
+                .collect()
+        };
+        let ts: Vec<f32> = (0..=rings).map(|i| i as f32 / rings as f32).collect();
+        let all: Vec<Vec<Vec3>> = ts.iter().map(|&t| ring_at(t)).collect();
+        let n = sides as usize;
+        for k in 0..rings as usize {
+            let (r0, r1) = (&all[k], &all[k + 1]);
+            let mid = a.lerp(b, (ts[k] + ts[k + 1]) * 0.5);
+            let col = color((ts[k] + ts[k + 1]) * 0.5);
+            for i in 0..n {
+                let j = (i + 1) % n;
+                self.tri(r0[i], r0[j], r1[j], mid, col);
+                self.tri(r0[i], r1[j], r1[i], mid, col);
+            }
+        }
+        // Caps.
+        let (first, last) = (&all[0], &all[rings as usize]);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            self.tri(a, first[i], first[j], a.lerp(b, 0.5), color(0.0));
+            self.tri(b, last[j], last[i], a.lerp(b, 0.5), color(1.0));
+        }
+    }
+
     pub fn build(self) -> Mesh {
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
         mesh
+    }
+}
+
+/// One muscle on a [`MeshBuilder::limb`]: a swell over part of its length,
+/// facing one way around it.
+#[derive(Clone, Copy, Debug)]
+pub struct Bulge {
+    /// Span along the limb (t, 0..1) where it rises, peaks and falls.
+    pub start: f32,
+    pub peak: f32,
+    pub end: f32,
+    /// Which way it faces (model space; only the part across the limb counts).
+    pub dir: Vec3,
+    /// Half-width around the limb (radians).
+    pub spread: f32,
+    /// How far it swells out at its peak (m).
+    pub height: f32,
+}
+
+impl Bulge {
+    pub fn new(span: (f32, f32, f32), dir: Vec3, spread: f32, height: f32) -> Self {
+        Self { start: span.0, peak: span.1, end: span.2, dir, spread, height }
+    }
+
+    /// Swell at `t` along the limb, in cross-section direction `dir`.
+    fn at(&self, t: f32, dir: Vec3, axis: Vec3) -> f32 {
+        if t <= self.start || t >= self.end {
+            return 0.0;
+        }
+        let s = if t < self.peak {
+            smooth((t - self.start) / (self.peak - self.start).max(1e-4))
+        } else {
+            smooth((self.end - t) / (self.end - self.peak).max(1e-4))
+        };
+        let face = (self.dir - axis * self.dir.dot(axis)).normalize_or_zero();
+        let angle = dir.dot(face).clamp(-1.0, 1.0).acos();
+        if angle >= self.spread {
+            return 0.0;
+        }
+        let around = (angle / self.spread * std::f32::consts::FRAC_PI_2).cos();
+        self.height * s * around * around
+    }
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Piecewise-linear radius profile.
+fn profile(points: &[(f32, f32)], t: f32) -> f32 {
+    match points {
+        [] => 0.0,
+        [(_, r)] => *r,
+        _ => {
+            if t <= points[0].0 {
+                return points[0].1;
+            }
+            for w in points.windows(2) {
+                let ((t0, r0), (t1, r1)) = (w[0], w[1]);
+                if t <= t1 {
+                    return r0 + (r1 - r0) * ((t - t0) / (t1 - t0).max(1e-6));
+                }
+            }
+            points[points.len() - 1].1
+        }
     }
 }
 

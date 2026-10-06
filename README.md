@@ -120,14 +120,22 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   - `Heroic`: athletic V-taper with modeled muscles: quads (with the
     teardrop above the knee on the inside), hamstrings, calves and shins;
     biceps, triceps and forearms; pecs, traps, lats and glutes. Square jaw,
-    heavy brow, wristbands and boots. Limb meshes are built per side so inner
-    and outer muscles sit correctly.
+    heavy brow, wristbands and boots. Torso and limbs are muscled tubes (see
+    below), built per side so inner and outer muscles sit correctly.
   - `Toy`: a figurine with a cylinder head, block torso, peg limbs, dot eyes
     and a smile.
 
+  **Muscled tubes** (`MeshBuilder::limb` + `Bulge`, `lowpoly.rs`): one
+  continuous surface of rings along a spine. Its cross-section follows a
+  radius profile (squashed front-to-back for a torso), and each `Bulge` swells
+  it over part of the length (start, peak, end), facing one direction, spread
+  some angle around. Muscles blend into each other without the creases that
+  overlapping blobs leave. Color can change by position along the length
+  (sleeves, wristbands).
+
   Demo: the five villagers get one style each; `--style NAME` makes them all
   one style; `--styles` lines one of each up facing the camera (five of one style with
-  `--style NAME`).
+  `--style NAME`; `--face R` turns them R radians to show the side).
 - **Slime** (`slime.rs`): the first enemy. Its body is a chain of metaballs
   re-meshed every frame with the same marching cubes as the world, at 10 cm
   cells. It moves one reach at a time:

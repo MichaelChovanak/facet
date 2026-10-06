@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use crate::combat::{CombatHit, Hittable};
 use crate::creature::Creature;
-use crate::lowpoly::{MeshBuilder, Rng};
+use crate::lowpoly::{Bulge, MeshBuilder, Rng};
 
 /// Body style: proportions, part shapes and face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -370,29 +370,53 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             p.shin.blob(Vec3::new(0.0, -0.13, -0.035), Vec3::new(0.085, 0.055, 0.12), 0.04, 5, l.boots, |_| true);
         }
         HumanStyle::Heroic => {
-            // Muscles are overlapping faceted masses over a tapered core, so
-            // the silhouette reads as anatomy: quads and hamstrings, calves,
-            // biceps and triceps, pecs, traps and lats. `side` puts the inner
-            // muscles (e.g. the teardrop above the knee) on the inside.
+            // Torso and limbs are muscled tubes (`MeshBuilder::limb`): one
+            // continuous surface per part, swollen by each muscle group, so
+            // muscles blend instead of sitting on top as lumps. `side` puts
+            // inner muscles (the teardrop above the knee, the inner calf) on
+            // the inside.
             let belt = Color::srgb(0.22, 0.14, 0.09);
-            let out = side;
+            let out = Vec3::X * side;
+            let (front_dir, back) = (Vec3::NEG_Z, Vec3::Z);
             p.hips.cuboid(Vec3::ZERO, Vec3::new(0.15, 0.08, 0.1), l.pants);
             for x in [-0.075f32, 0.075] {
                 p.hips.blob(Vec3::new(x, -0.03, 0.055), Vec3::new(0.08, 0.085, 0.065), 0.04, 8, l.pants, |_| true);
             }
             p.hips.cuboid(Vec3::Y * 0.06, Vec3::new(0.155, 0.03, 0.105), belt);
             p.hips.cuboid(Vec3::new(0.0, 0.06, -0.105), Vec3::new(0.035, 0.025, 0.006), Color::srgb(0.85, 0.68, 0.25));
-            // Waist → ribcage → shoulders, then the muscle masses on top.
-            p.torso.prism(Vec3::ZERO, Vec3::Y * 0.18, 0.125, 0.155, 7, 0.68, l.shirt);
-            p.torso.prism(Vec3::Y * 0.18, Vec3::Y * 0.47, 0.155, 0.25, 7, 0.6, l.shirt);
-            p.torso.prism(Vec3::Y * 0.47, Vec3::Y * 0.53, 0.25, 0.13, 7, 0.6, l.shirt);
-            for x in [-1.0f32, 1.0] {
-                // Pecs, lats, traps.
-                p.torso.blob(Vec3::new(0.068 * x, 0.405, -0.088), Vec3::new(0.105, 0.062, 0.045), 0.02, 9, l.shirt, |_| true);
-                p.torso.blob(Vec3::new(0.15 * x, 0.3, 0.015), Vec3::new(0.06, 0.14, 0.085), 0.04, 10, l.shirt, |_| true);
-                p.torso.blob(Vec3::new(0.085 * x, 0.52, 0.015), Vec3::new(0.085, 0.045, 0.06), 0.04, 11, l.shirt, |_| true);
-            }
+
+            // Torso: waist → ribcage → chest → shoulder line, then pecs,
+            // lats, traps, shoulder blades and a hint of abs.
+            let torso_muscles = [
+                // Pecs: two broad plates meeting at the sternum.
+                Bulge::new((0.55, 0.76, 0.9), Vec3::new(0.55, 0.0, -1.0), 0.75, 0.051),
+                Bulge::new((0.55, 0.76, 0.9), Vec3::new(-0.55, 0.0, -1.0), 0.75, 0.051),
+                // Lats: flaring the back out toward the armpits.
+                Bulge::new((0.25, 0.68, 0.86), Vec3::new(1.0, 0.0, 0.45), 0.7, 0.06),
+                Bulge::new((0.25, 0.68, 0.86), Vec3::new(-1.0, 0.0, 0.45), 0.7, 0.06),
+                // Traps: sloping up from the shoulders to the neck.
+                Bulge::new((0.82, 0.97, 1.0), Vec3::new(0.7, 0.0, 0.5), 0.8, 0.06),
+                Bulge::new((0.82, 0.97, 1.0), Vec3::new(-0.7, 0.0, 0.5), 0.8, 0.06),
+                // Shoulder blades.
+                Bulge::new((0.5, 0.75, 0.92), Vec3::new(0.5, 0.0, 1.0), 0.5, 0.025),
+                Bulge::new((0.5, 0.75, 0.92), Vec3::new(-0.5, 0.0, 1.0), 0.5, 0.025),
+                // Abs and obliques.
+                Bulge::new((0.05, 0.3, 0.52), front_dir, 0.6, 0.02),
+                Bulge::new((0.0, 0.25, 0.5), Vec3::new(1.0, 0.0, -0.3), 0.5, 0.017),
+                Bulge::new((0.0, 0.25, 0.5), Vec3::new(-1.0, 0.0, -0.3), 0.5, 0.017),
+            ];
+            p.torso.limb(
+                Vec3::ZERO,
+                Vec3::Y * 0.54,
+                9,
+                12,
+                0.62,
+                &[(0.0, 0.135), (0.3, 0.15), (0.65, 0.2), (0.85, 0.215), (1.0, 0.13)],
+                &torso_muscles,
+                |_| l.shirt,
+            );
             p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.07, 0.062, 6, 1.0, l.skin);
+
             // Head: square jaw, heavy brow, spiky hair.
             let (c, r) = (Vec3::Y * 0.12, Vec3::new(0.092, 0.115, 0.103));
             p.head.blob(c, r, 0.05, 7, l.skin, |_| true);
@@ -402,29 +426,76 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             for x in [-0.034, 0.034] {
                 p.head.cuboid(front(c, r, x, 0.0, -0.004), Vec3::new(0.016, 0.008, 0.006), INK);
             }
-            // Upper arm: sleeve over the deltoid, biceps in front, triceps behind.
-            p.upper_arm.prism(Vec3::ZERO, Vec3::Y * -0.29, 0.055, 0.042, 6, 1.0, l.skin);
-            p.upper_arm.blob(Vec3::new(-0.01 * out, -0.04, 0.0), Vec3::new(0.07, 0.09, 0.07), 0.04, 6, l.shirt, |_| true);
-            p.upper_arm.blob(Vec3::new(0.0, -0.16, -0.022), Vec3::new(0.048, 0.085, 0.048), 0.04, 12, l.skin, |_| true);
-            p.upper_arm.blob(Vec3::new(0.008 * out, -0.13, 0.026), Vec3::new(0.05, 0.1, 0.048), 0.04, 13, l.skin, |_| true);
+
+            // Upper arm: deltoid capping the shoulder (under the sleeve),
+            // biceps in front, triceps behind.
+            p.upper_arm.limb(
+                Vec3::Y * 0.03,
+                Vec3::Y * -0.3,
+                8,
+                10,
+                1.0,
+                &[(0.0, 0.055), (0.2, 0.052), (0.6, 0.046), (1.0, 0.04)],
+                &[
+                    Bulge::new((0.0, 0.15, 0.45), out, 1.7, 0.048),
+                    Bulge::new((0.3, 0.6, 0.92), front_dir, 0.85, 0.037),
+                    Bulge::new((0.12, 0.45, 0.88), back + out * 0.3, 0.95, 0.034),
+                ],
+                |t| if t < 0.34 { l.shirt } else { l.skin },
+            );
+            p.upper_arm.blob(Vec3::Y * 0.0, Vec3::splat(0.056), 0.03, 6, l.shirt, |_| true);
             // Forearm: thick near the elbow, narrow at the wrist; wristband; fist.
-            p.forearm.blob(Vec3::new(0.008 * out, -0.07, -0.004), Vec3::new(0.058, 0.09, 0.052), 0.04, 14, l.skin, |_| true);
-            p.forearm.prism(Vec3::ZERO, Vec3::Y * -0.25, 0.048, 0.034, 6, 1.0, l.skin);
-            p.forearm.prism(Vec3::Y * -0.17, Vec3::Y * -0.23, 0.045, 0.043, 6, 1.0, belt);
+            p.forearm.blob(Vec3::ZERO, Vec3::splat(0.043), 0.03, 14, l.skin, |_| true);
+            p.forearm.limb(
+                Vec3::ZERO,
+                Vec3::Y * -0.25,
+                7,
+                10,
+                0.9,
+                &[(0.0, 0.042), (0.3, 0.044), (0.7, 0.032), (1.0, 0.03)],
+                &[
+                    Bulge::new((0.0, 0.25, 0.65), out + front_dir * 0.5, 0.9, 0.025),
+                    Bulge::new((0.0, 0.25, 0.6), -out, 0.8, 0.02),
+                ],
+                |t| if (0.66..0.92).contains(&t) { belt } else { l.skin },
+            );
             p.forearm.blob(Vec3::Y * -0.29, Vec3::new(0.052, 0.062, 0.048), 0.06, 3, l.skin, |_| true);
-            // Thigh: quads in front (with the teardrop on the inside above the
-            // knee), hamstrings behind, kneecap.
-            p.thigh.prism(Vec3::ZERO, Vec3::Y * -0.47, 0.08, 0.05, 7, 1.0, l.pants);
-            p.thigh.blob(Vec3::new(0.012 * out, -0.2, -0.022), Vec3::new(0.085, 0.2, 0.075), 0.04, 15, l.pants, |_| true);
-            p.thigh.blob(Vec3::new(-0.028 * out, -0.33, -0.024), Vec3::new(0.044, 0.07, 0.044), 0.03, 16, l.pants, |_| true);
-            p.thigh.blob(Vec3::new(0.0, -0.21, 0.03), Vec3::new(0.072, 0.17, 0.062), 0.04, 17, l.pants, |_| true);
-            p.thigh.blob(Vec3::new(0.0, -0.465, -0.03), Vec3::new(0.033, 0.036, 0.025), 0.03, 18, l.pants, |_| true);
-            // Shin: calf bulging behind (inner head lower), shin muscle in front,
-            // then the boot.
-            p.shin.prism(Vec3::ZERO, Vec3::Y * -0.3, 0.052, 0.038, 7, 1.0, l.pants);
-            p.shin.blob(Vec3::new(0.008 * out, -0.12, 0.028), Vec3::new(0.058, 0.1, 0.055), 0.04, 19, l.pants, |_| true);
-            p.shin.blob(Vec3::new(-0.014 * out, -0.15, 0.024), Vec3::new(0.05, 0.095, 0.05), 0.04, 20, l.pants, |_| true);
-            p.shin.blob(Vec3::new(0.012 * out, -0.15, -0.024), Vec3::new(0.032, 0.11, 0.032), 0.04, 22, l.pants, |_| true);
+
+            // Thigh: quads (outer sweep, the teardrop on the inside above the
+            // knee), hamstrings behind, kneecap. The knee stays thick.
+            p.thigh.limb(
+                Vec3::Y * 0.02,
+                Vec3::Y * -0.48,
+                10,
+                10,
+                1.0,
+                &[(0.0, 0.085), (0.2, 0.085), (0.6, 0.07), (0.85, 0.06), (1.0, 0.06)],
+                &[
+                    Bulge::new((0.05, 0.45, 0.85), front_dir, 1.1, 0.044),
+                    Bulge::new((0.15, 0.5, 0.78), out + front_dir * 0.2, 0.7, 0.031),
+                    Bulge::new((0.55, 0.78, 0.94), -out + front_dir * 0.7, 0.6, 0.037),
+                    Bulge::new((0.05, 0.42, 0.85), back, 1.0, 0.037),
+                    Bulge::new((0.88, 0.96, 1.0), front_dir, 0.55, 0.024),
+                ],
+                |_| l.pants,
+            );
+            // Shin: calf bulging behind (inner head lower), shin muscle in
+            // front, then the boot.
+            p.shin.blob(Vec3::ZERO, Vec3::splat(0.06), 0.03, 19, l.pants, |_| true);
+            p.shin.limb(
+                Vec3::ZERO,
+                Vec3::Y * -0.3,
+                8,
+                10,
+                1.0,
+                &[(0.0, 0.058), (0.15, 0.052), (0.5, 0.045), (1.0, 0.038)],
+                &[
+                    Bulge::new((0.05, 0.35, 0.75), back + out * 0.3, 1.0, 0.044),
+                    Bulge::new((0.08, 0.42, 0.8), back - out * 0.6, 0.6, 0.024),
+                    Bulge::new((0.1, 0.35, 0.75), front_dir + out * 0.4, 0.5, 0.017),
+                ],
+                |_| l.pants,
+            );
             p.shin.prism(Vec3::Y * -0.27, Vec3::Y * -0.42, 0.064, 0.06, 7, 1.0, l.boots);
             p.shin.cuboid(Vec3::new(0.0, -0.45, -0.05), Vec3::new(0.065, 0.045, 0.125), l.boots);
         }

@@ -274,7 +274,8 @@ fn spawn_creatures(
             let at = Vec3::new(x0 + x, 60.0, z0 - 4.5);
             let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, at, look, 0.0, i as u32 + 1);
             let mut c = facet::creature::Creature::new(at.with_y(0.0), 0.0, 0.0, i as u32 + 1);
-            c.yaw = std::f32::consts::PI;
+            // --face R turns them (radians) to show the side.
+            c.yaw = std::f32::consts::PI + arg("--face").unwrap_or(0.0);
             c.pause = 1e9;
             commands.entity(e).insert(c);
         }
