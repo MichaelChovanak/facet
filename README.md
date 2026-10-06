@@ -120,8 +120,9 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   - `Heroic`: athletic V-taper with modeled muscles: quads (with the
     teardrop above the knee on the inside), hamstrings, calves and shins;
     biceps, triceps and forearms; pecs, traps, lats and glutes. A rounded
-    pelvis with a wrap-around belt. The head is one sculpted tube (jaw, chin,
-    cheekbones, nose, brow ridge, back of the skull) with almond eyes
+    pelvis with a wrap-around belt. The head is one sculpted tube (cheekbones,
+    brow ridge, back of the skull) plus flat-planed solids (`MeshBuilder::band`)
+    for the hard forms: a jaw traced from its outline and a wedge nose with almond eyes
     (colored irises, `HumanLook::eyes`), lids, tapered brows, ears, lips and
     a hair cap with a smooth hairline. Wristbands and boots. Torso and limbs are muscled tubes (see
     below), built per side so inner and outer muscles sit correctly.

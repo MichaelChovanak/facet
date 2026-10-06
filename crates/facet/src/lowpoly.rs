@@ -152,6 +152,25 @@ impl MeshBuilder {
         }
     }
 
+    /// A faceted solid between two outlines (same point count, going around
+    /// the same way), capped at both ends: crisp planes for hard-edged forms
+    /// like a jaw. Best for roughly convex outlines.
+    pub fn band(&mut self, bottom: &[Vec3], top: &[Vec3], color: Color) {
+        let n = bottom.len().min(top.len());
+        if n < 3 {
+            return;
+        }
+        let center = (bottom.iter().chain(top.iter()).copied().sum::<Vec3>()) / (2 * n) as f32;
+        let (cb, ct) = (bottom[..n].iter().copied().sum::<Vec3>() / n as f32, top[..n].iter().copied().sum::<Vec3>() / n as f32);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            self.tri(bottom[i], bottom[j], top[j], center, color);
+            self.tri(bottom[i], top[j], top[i], center, color);
+            self.tri(cb, bottom[i], bottom[j], center, color);
+            self.tri(ct, top[i], top[j], center, color);
+        }
+    }
+
     pub fn build(self) -> Mesh {
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);

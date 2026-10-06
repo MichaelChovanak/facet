@@ -442,14 +442,8 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             // bulges. Features are placed on its surface (`Tube::point`).
             let side_dir = |x: f32, z: f32| Vec3::new(x, 0.0, z).normalize();
             let head_shape = [
-                Bulge::new((0.0, 0.09, 0.26), front_dir, 0.62, 0.034),                    // chin
-                Bulge::new((0.04, 0.16, 0.34), side_dir(1.0, 0.2), 0.6, 0.022),           // jaw angle
-                Bulge::new((0.04, 0.16, 0.34), side_dir(-1.0, 0.2), 0.6, 0.022),
-                Bulge::new((0.03, 0.13, 0.28), side_dir(0.65, -0.75), 0.45, 0.014),       // jawline
-                Bulge::new((0.03, 0.13, 0.28), side_dir(-0.65, -0.75), 0.45, 0.014),
                 Bulge::new((0.38, 0.5, 0.62), side_dir(0.75, -1.0), 0.45, 0.01),         // cheekbones
                 Bulge::new((0.38, 0.5, 0.62), side_dir(-0.75, -1.0), 0.45, 0.01),
-                Bulge::new((0.33, 0.43, 0.6), front_dir, 0.2, 0.042),                    // nose
                 Bulge::new((0.56, 0.63, 0.72), front_dir, 0.95, 0.011),                  // brow ridge
                 Bulge::new((0.45, 0.72, 0.97), back, 1.0, 0.02),                         // back of the skull
             ];
@@ -457,10 +451,30 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
                 a: Vec3::new(0.0, -0.01, -0.012),
                 b: Vec3::new(0.0, 0.24, 0.012),
                 squash: 1.12,
-                radius: &[(0.0, 0.034), (0.1, 0.064), (0.3, 0.075), (0.55, 0.084), (0.8, 0.082), (0.94, 0.058), (1.0, 0.02)],
+                radius: &[(0.0, 0.03), (0.1, 0.052), (0.3, 0.072), (0.55, 0.084), (0.8, 0.082), (0.94, 0.058), (1.0, 0.02)],
                 bulges: &head_shape,
             };
             p.head.limb(skull.a, skull.b, 12, 14, skull.squash, skull.radius, skull.bulges, |_| l.skin);
+            // Jaw: a flat-planed solid traced from the jaw outline (chin →
+            // jawline rising to the angle under the ear → back), so the chin
+            // and jawline have crisp edges.
+            let jaw_bottom = [(0.02, -0.002, -0.096), (0.05, 0.016, -0.067), (0.067, 0.047, -0.006), (0.04, 0.062, 0.03)];
+            let jaw_top = [(0.022, 0.047, -0.079), (0.05, 0.072, -0.055), (0.066, 0.102, -0.008), (0.042, 0.112, 0.03)];
+            let around = |pts: &[(f32, f32, f32); 4]| -> Vec<Vec3> {
+                let right = pts.iter().map(|&(x, y, z)| Vec3::new(x, y, z));
+                let left = pts.iter().rev().map(|&(x, y, z)| Vec3::new(-x, y, z));
+                right.chain(left).collect()
+            };
+            p.head.band(&around(&jaw_bottom), &around(&jaw_top), l.skin);
+            // Nose: a faceted wedge from the bridge down to the tip, with
+            // wings at its base.
+            let face_at = |t: f32| skull.point(t, Vec3::NEG_Z);
+            let (base, bridge) = (face_at(0.355), face_at(0.6));
+            p.head.band(
+                &[base + Vec3::new(0.019, 0.0, 0.006), base + Vec3::new(0.0, -0.004, -0.036), base + Vec3::new(-0.019, 0.0, 0.006)],
+                &[bridge + Vec3::new(0.008, 0.0, 0.004), bridge + Vec3::new(0.0, 0.0, -0.007), bridge + Vec3::new(-0.008, 0.0, 0.004)],
+                l.skin,
+            );
             let lips = l.skin.mix(&Color::srgb(0.7, 0.32, 0.3), 0.55);
             for x in [-1.0f32, 1.0] {
                 // Almond eye: white, colored iris, pupil, glint.
@@ -481,9 +495,12 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
                 p.head.blob(ear + Vec3::new(0.004 * x, 0.0, 0.006), Vec3::new(0.012, 0.028, 0.019), 0.05, 5, l.skin, |_| true);
             }
             // Lips: a slight smile.
-            let mouth = |x: f32| skull.point(0.27, side_dir(x, -1.0)) + Vec3::new(0.0, 0.0025 * (x * 4.0).powi(2), 0.0);
-            p.head.prism(mouth(-0.24), mouth(0.0), 0.0025, 0.0042, 5, 0.55, lips);
-            p.head.prism(mouth(0.0), mouth(0.24), 0.0042, 0.0025, 5, 0.55, lips);
+            let mouth = |x: f32| skull.point(0.27, side_dir(x, -1.0)) + Vec3::new(0.0, 0.003 * (x * 3.0).powi(2), 0.0);
+            p.head.prism(mouth(-0.34), mouth(0.0), 0.003, 0.0058, 5, 0.55, lips);
+            p.head.prism(mouth(0.0), mouth(0.34), 0.0058, 0.003, 5, 0.55, lips);
+            let lower = |x: f32| mouth(x) + Vec3::new(0.0, -0.007, 0.001);
+            p.head.prism(lower(-0.2), lower(0.0), 0.003, 0.006, 5, 0.6, lips);
+            p.head.prism(lower(0.0), lower(0.2), 0.006, 0.003, 5, 0.6, lips);
             // Hair: a close cap over the top and back.
             let cap_c = Vec3::new(0.0, 0.148, 0.014);
             // One smooth hairline: high on the forehead, just above the
