@@ -61,9 +61,11 @@ const CRIT_CHANCE: f32 = 0.10;
 pub const HAND_MAX_RADIUS: f32 = 0.22;
 /// Hand radius while gripping (the full swing arc).
 pub const HAND_MAX_RADIUS_GRIPPED: f32 = 0.55;
-const SWORD_LENGTH: f32 = 0.65;
+const SWORD_LENGTH: f32 = 1.0;
 const SWORD_RETURN_TIME: f32 = 0.18;
 const SWING_HIT_RADIUS: f32 = 0.90;
+/// Reach around the blade itself (beyond the target's own radius).
+const BLADE_HIT_MARGIN: f32 = 0.25;
 /// Seconds of hand history kept for the technique crit.
 pub const TECHNIQUE_WINDOW: f32 = 0.40;
 const TECHNIQUE_SWING_THRESHOLD: f32 = 0.16;
@@ -758,7 +760,10 @@ fn sword_strike(
             continue;
         }
         let center = h.center(tf.translation());
-        if center.distance(hand_w) < SWING_HIT_RADIUS || center.distance(tip) < SWING_HIT_RADIUS * 0.85 {
+        // Anywhere along the blade counts, so a long sword reaches small
+        // things at your feet.
+        let (blade_dist, _) = crate::query::segment_distance(hand_w, tip, center, center);
+        if center.distance(hand_w) < SWING_HIT_RADIUS || blade_dist < h.radius + BLADE_HIT_MARGIN {
             c.hit.push(e);
             let crit = c.roll_crit();
             let damage = BASE_ATTACK * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };

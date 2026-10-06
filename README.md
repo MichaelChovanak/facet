@@ -144,7 +144,7 @@ the weapon in a hand you steer with the mouse.
   - The blade's angle locks in the hand and the hand's range grows to 0.55 m.
   - You swing it by moving the mouse. The blade stays rigid in the hand as the
     forearm turns (parallel transport).
-  - Anything the hand or blade passes close to is hit, once per grip.
+  - Anything the hand or blade (1.0 m) passes close to is hit, once per grip.
   - Release eases it back to idle (0.18 s).
   - **Technique crit (×1.5):** a full-length swing (the hand reached ≥ 0.16 m
     within 0.4 s) that connects as the hand crosses the inner circle. The

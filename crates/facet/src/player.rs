@@ -25,6 +25,9 @@ pub struct FirstPerson {
     /// Multiplier on mouse-look sensitivity (combat drops it while a weapon
     /// is engaged, so mouse travel goes into the hand instead of the view).
     pub look_scale: f32,
+    /// Camera height above the feet as shown: eases toward `eye_height()` so
+    /// crouching and standing glide instead of snapping.
+    pub view_eye: f32,
     pub tuning: Tuning,
 }
 
@@ -82,6 +85,7 @@ impl Default for FirstPerson {
             placed: false,
             crouched: false,
             look_scale: 1.0,
+            view_eye: f32::NAN,
             tuning: Tuning::default(),
         }
     }
@@ -135,7 +139,11 @@ fn grab_cursor(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCo
     }
 }
 
+/// How fast the camera glides to a new crouch height (1/s).
+const CROUCH_EASE: f32 = 12.0;
+
 fn look(
+    time: Res<Time>,
     motion: Res<AccumulatedMouseMotion>,
     cursors: Query<&CursorOptions>,
     mut players: Query<(&mut FirstPerson, &mut Transform, &Children)>,
@@ -149,10 +157,16 @@ fn look(
             fp.pitch = (fp.pitch - motion.delta.y * k).clamp(-1.54, 1.54);
         }
         tf.rotation = Quat::from_rotation_y(fp.yaw);
+        let target = fp.eye_height();
+        fp.view_eye = if fp.view_eye.is_finite() {
+            fp.view_eye + (target - fp.view_eye) * (1.0 - (-CROUCH_EASE * time.delta_secs()).exp())
+        } else {
+            target
+        };
         for child in children.iter() {
             if let Ok(mut cam) = cams.get_mut(child) {
                 cam.rotation = Quat::from_rotation_x(fp.pitch);
-                cam.translation = Vec3::Y * fp.eye_height();
+                cam.translation = Vec3::Y * fp.view_eye;
             }
         }
     }
@@ -257,12 +271,17 @@ pub fn step_walking(fp: &mut FirstPerson, feet: &mut Vec3, moves: Moves, dt: f32
         fp.crouched = true;
         if !fp.grounded {
             feet.y += tuck;
+            // The head stays put while the legs pull up.
+            fp.view_eye -= tuck;
         }
     } else if !crouch && fp.crouched {
         // Stand back up only if there's room: grow upward on the ground,
         // extend the legs downward in the air.
         let target = if fp.grounded { *feet } else { *feet - Vec3::Y * tuck };
         if capsule_fits(terrain, target, t.radius, t.height, contacts) {
+            if !fp.grounded {
+                fp.view_eye += tuck;
+            }
             *feet = target;
             fp.crouched = false;
         }
