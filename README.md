@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` (scripted sword strikes).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` (scripted sword strikes), `--guard` (walk the indicator around the circle).
 
 ## Layout
 
@@ -142,6 +142,11 @@ the **indicator**.
   then a release that sweeps across the view, then recovery. Set
   `SWING_FOLLOWS_MOUSE = false` for Mordhau's "attack comes from that side"
   convention.
+- **Guard:** while idle the sword is wound up opposite the indicator, ready to
+  slash toward it. Indicator up gives a hanging guard with the blade down;
+  top-right puts the blade bottom-left. Near the center the sword eases into a
+  stab-ready pose, so moving through the middle never flips it. Attacks wind
+  up from the current guard and recover back into it.
 - **Stab:** with the indicator inside the stab zone (shown red-orange), LMB
   stabs instead: the sword pulls back and thrusts straight out at the
   crosshair.

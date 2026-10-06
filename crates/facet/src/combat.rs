@@ -250,9 +250,24 @@ fn stab_pose(p: f32) -> (Vec3, Vec3) {
     (hand, (aim - hand).normalize())
 }
 
-/// Guard pose: sword held low right, tip up and in.
-fn rest_pose() -> (Vec3, Vec3) {
-    (Vec3::new(0.32, -0.32, -0.55), Vec3::new(-0.25, 0.85, -0.45).normalize())
+/// How far the guard cocks the blade to the side opposite the indicator
+/// (arc angle; the windup goes all the way to `ARC_START`). Kept short of
+/// that so the cocked blade stays in view.
+const GUARD_ANGLE: f32 = -0.95;
+
+/// Guard pose: wound up opposite the indicator, ready to slash toward it
+/// (indicator up → blade down; top-right → bottom-left). Near the center it
+/// eases into the stab-ready pose, so passing through the middle never flips.
+fn guard_pose(indicator: Vec2) -> (Vec3, Vec3) {
+    let reach = indicator.length();
+    let dir = indicator.normalize_or(Vec2::NEG_Y);
+    let d = if SWING_FOLLOWS_MOUSE { dir } else { -dir };
+    let w = ((reach - STAB_RADIUS * 0.5) / (1.0 - STAB_RADIUS * 0.5)).clamp(0.0, 1.0);
+    // Hilt raised toward the indicator's side, blade cocked the other way
+    // (a hanging guard when the blade points down), so it stays in view.
+    let (_, blade) = arc_pose(d, GUARD_ANGLE);
+    let hand = Vec3::new(0.06, -0.15, -0.5) + Vec3::new(d.x, d.y, 0.0) * 0.14;
+    blend(stab_pose(0.0), (hand, blade), ease(w))
 }
 
 fn ease(t: f32) -> f32 {
@@ -287,6 +302,7 @@ fn swing(
     let t_prev = combat.t;
     combat.t += dt / combat.state.duration(kind);
     let d = combat.swing;
+    let guard = guard_pose(combat.indicator);
     let angle = |t: f32| ARC_START + (ARC_END - ARC_START) * ease(t);
     // The pose at release progress `r` (slash: arc angle; stab: thrust 0..1).
     let release_pose = |r: f32| match kind {
@@ -295,8 +311,8 @@ fn swing(
     };
 
     let pose = match combat.state {
-        SwingState::Idle => rest_pose(),
-        SwingState::Windup => blend(rest_pose(), release_pose(if kind == AttackKind::Slash { ARC_START } else { 0.0 }), ease(combat.t)),
+        SwingState::Idle => guard,
+        SwingState::Windup => blend(guard, release_pose(if kind == AttackKind::Slash { ARC_START } else { 0.0 }), ease(combat.t)),
         SwingState::Release => {
             let progress = |t: f32| match kind {
                 AttackKind::Slash => angle(t),
@@ -348,7 +364,7 @@ fn swing(
             }
             release_pose(combat.reached)
         }
-        SwingState::Recover => blend(release_pose(combat.reached), rest_pose(), ease(combat.t)),
+        SwingState::Recover => blend(release_pose(combat.reached), guard, ease(combat.t)),
     };
 
     if combat.t >= 1.0 {
@@ -363,9 +379,10 @@ fn swing(
     let (hand, blade) = pose;
     sword_tf.translation = hand;
     // Blade along the pose direction, its flat facing the swing plane.
-    let side = match kind {
-        AttackKind::Slash => Vec3::new(d.x, d.y, 0.0).cross(Vec3::NEG_Z),
-        AttackKind::Stab => Vec3::X,
+    let flat = if combat.state == SwingState::Idle { combat.indicator.normalize_or(Vec2::NEG_Y) } else { d };
+    let side = match (combat.state, kind) {
+        (SwingState::Idle, _) | (_, AttackKind::Slash) => Vec3::new(flat.x, flat.y, 0.0).cross(Vec3::NEG_Z),
+        (_, AttackKind::Stab) => Vec3::X,
     };
     let x = side.reject_from(blade).normalize_or(blade.any_orthonormal_vector());
     sword_tf.rotation = Quat::from_mat3(&Mat3::from_cols(x, blade, x.cross(blade)));
@@ -406,5 +423,20 @@ mod tests {
         // From the rim, holding still for 1.5 s lands inside the stab zone.
         let at = (-1.5 / CENTER_TIME).exp();
         assert!(at < STAB_RADIUS, "after 1.5 s the indicator is at {at:.2}");
+    }
+
+    #[test]
+    fn guard_is_wound_up_opposite_the_indicator() {
+        // Indicator up: the blade points down (the slash will go up). Top-right: blade bottom-left.
+        for ind in [Vec2::Y, Vec2::new(0.7, 0.7)] {
+            let (_, blade) = guard_pose(ind);
+            let screen = Vec2::new(blade.x, blade.y).normalize();
+            let want = if SWING_FOLLOWS_MOUSE { -ind.normalize() } else { ind.normalize() };
+            assert!(screen.dot(want) > 0.95, "indicator {ind}: blade points {screen} on screen");
+            assert!(blade.z < -0.2, "blade should still point into the view, got {blade}");
+        }
+        // Centered: stab-ready, pointing at the crosshair.
+        let (_, blade) = guard_pose(Vec2::ZERO);
+        assert!(blade.z < -0.95);
     }
 }

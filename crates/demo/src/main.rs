@@ -197,6 +197,13 @@ fn auto_shot(
             combat.attack(at);
         }
     }
+    // --guard: walk the indicator around its circle (no attacks), for screenshots.
+    if std::env::args().any(|a| a == "--guard") {
+        combat.enabled = true;
+        let step = ((shot.timer - 5.95) / 0.2).floor().max(0.0);
+        let positions = [Vec2::Y, Vec2::new(0.7, 0.7), Vec2::X, Vec2::new(0.7, -0.7), Vec2::NEG_Y, Vec2::new(-0.7, -0.7), Vec2::NEG_X, Vec2::new(-0.7, 0.7), Vec2::ZERO];
+        combat.indicator = positions[(step as usize).min(positions.len() - 1)];
+    }
     let burst: u32 = arg("--burst").unwrap_or(1);
     if !shot.taken && shot.timer > 6.0 + shot.count as f32 * 0.2 {
         use bevy::render::view::screenshot::{Screenshot, save_to_disk};
