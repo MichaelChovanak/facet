@@ -231,7 +231,7 @@ fn rig(style: HumanStyle) -> Rig {
             hip_height: 0.98,
             torso_at: 0.06,
             head_at: 0.57,
-            shoulder: Vec2::new(0.27, 0.46),
+            shoulder: Vec2::new(0.255, 0.46),
             upper_arm: 0.3,
             hip_x: 0.1,
             thigh: 0.48,
@@ -411,6 +411,9 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
                 // Lats: flaring the back out toward the armpits.
                 Bulge::new((0.25, 0.68, 0.86), Vec3::new(1.0, 0.0, 0.45), 0.7, 0.06),
                 Bulge::new((0.25, 0.68, 0.86), Vec3::new(-1.0, 0.0, 0.45), 0.7, 0.06),
+                // Shoulder line: carries the torso out to meet the arms.
+                Bulge::new((0.68, 0.88, 1.0), Vec3::X, 0.75, 0.05),
+                Bulge::new((0.68, 0.88, 1.0), Vec3::NEG_X, 0.75, 0.05),
                 // Traps: sloping up from the shoulders to the neck.
                 Bulge::new((0.82, 0.97, 1.0), Vec3::new(0.7, 0.0, 0.5), 0.8, 0.06),
                 Bulge::new((0.82, 0.97, 1.0), Vec3::new(-0.7, 0.0, 0.5), 0.8, 0.06),
@@ -439,9 +442,11 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             // bulges. Features are placed on its surface (`Tube::point`).
             let side_dir = |x: f32, z: f32| Vec3::new(x, 0.0, z).normalize();
             let head_shape = [
-                Bulge::new((0.0, 0.07, 0.2), front_dir, 0.7, 0.016),                     // chin
-                Bulge::new((0.05, 0.2, 0.38), side_dir(1.0, 0.25), 0.7, 0.014),          // jaw angle
-                Bulge::new((0.05, 0.2, 0.38), side_dir(-1.0, 0.25), 0.7, 0.014),
+                Bulge::new((0.0, 0.09, 0.26), front_dir, 0.62, 0.034),                    // chin
+                Bulge::new((0.04, 0.16, 0.34), side_dir(1.0, 0.2), 0.6, 0.022),           // jaw angle
+                Bulge::new((0.04, 0.16, 0.34), side_dir(-1.0, 0.2), 0.6, 0.022),
+                Bulge::new((0.03, 0.13, 0.28), side_dir(0.65, -0.75), 0.45, 0.014),       // jawline
+                Bulge::new((0.03, 0.13, 0.28), side_dir(-0.65, -0.75), 0.45, 0.014),
                 Bulge::new((0.38, 0.5, 0.62), side_dir(0.75, -1.0), 0.45, 0.01),         // cheekbones
                 Bulge::new((0.38, 0.5, 0.62), side_dir(-0.75, -1.0), 0.45, 0.01),
                 Bulge::new((0.33, 0.43, 0.6), front_dir, 0.2, 0.042),                    // nose
@@ -449,10 +454,10 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
                 Bulge::new((0.45, 0.72, 0.97), back, 1.0, 0.02),                         // back of the skull
             ];
             let skull = Tube {
-                a: Vec3::new(0.0, 0.0, 0.0),
+                a: Vec3::new(0.0, -0.01, -0.012),
                 b: Vec3::new(0.0, 0.24, 0.012),
                 squash: 1.12,
-                radius: &[(0.0, 0.028), (0.1, 0.058), (0.3, 0.074), (0.55, 0.084), (0.8, 0.082), (0.94, 0.058), (1.0, 0.02)],
+                radius: &[(0.0, 0.034), (0.1, 0.064), (0.3, 0.075), (0.55, 0.084), (0.8, 0.082), (0.94, 0.058), (1.0, 0.02)],
                 bulges: &head_shape,
             };
             p.head.limb(skull.a, skull.b, 12, 14, skull.squash, skull.radius, skull.bulges, |_| l.skin);
@@ -460,13 +465,13 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             for x in [-1.0f32, 1.0] {
                 // Almond eye: white, colored iris, pupil, glint.
                 let eye = skull.point(0.55, side_dir(0.42 * x, -1.0)) + Vec3::Z * 0.004;
-                p.head.blob(eye, Vec3::new(0.017, 0.009, 0.008), 0.0, 1, WHITE, |_| true);
-                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.005), Vec3::new(0.0085, 0.0085, 0.006), 0.0, 2, l.eyes, |_| true);
-                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.0085), Vec3::splat(0.0042), 0.0, 3, INK, |_| true);
-                p.head.blob(eye + Vec3::new(0.002 - 0.004 * x, 0.004, -0.011), Vec3::splat(0.0018), 0.0, 4, WHITE, |_| true);
+                p.head.blob(eye, Vec3::new(0.0195, 0.0115, 0.009), 0.0, 1, WHITE, |_| true);
+                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.005), Vec3::new(0.0102, 0.0102, 0.0068), 0.0, 2, l.eyes, |_| true);
+                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.0095), Vec3::splat(0.005), 0.0, 3, INK, |_| true);
+                p.head.blob(eye + Vec3::new(0.002 - 0.004 * x, 0.0045, -0.0125), Vec3::splat(0.002), 0.0, 4, WHITE, |_| true);
                 // Upper lid line.
-                let lid = eye + Vec3::new(0.0, 0.008, -0.004);
-                p.head.prism(lid + Vec3::X * (-0.017 * x), lid + Vec3::new(0.017 * x, -0.002, 0.0), 0.0025, 0.0018, 4, 1.0, INK);
+                let lid = eye + Vec3::new(0.0, 0.0102, -0.0045);
+                p.head.prism(lid + Vec3::X * (-0.0195 * x), lid + Vec3::new(0.0195 * x, -0.0025, 0.0), 0.0026, 0.0019, 4, 1.0, INK);
                 // Eyebrow: thick at the inner end, tapering up and out.
                 let inner = skull.point(0.645, side_dir(0.16 * x, -1.0)) + Vec3::NEG_Z * 0.003;
                 let outer = skull.point(0.665, side_dir(0.62 * x, -1.0)) + Vec3::NEG_Z * 0.002;
@@ -501,7 +506,8 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
                 ],
                 |t| if t < 0.34 { l.shirt } else { l.skin },
             );
-            p.upper_arm.blob(Vec3::Y * 0.0, Vec3::splat(0.056), 0.03, 6, l.shirt, |_| true);
+            p.upper_arm.blob(Vec3::ZERO, Vec3::splat(0.058), 0.03, 6, l.shirt, |_| true);
+            p.upper_arm.blob(Vec3::new(-0.035 * side, 0.01, 0.0), Vec3::new(0.055, 0.05, 0.065), 0.03, 7, l.shirt, |_| true);
             // Forearm: thick near the elbow, narrow at the wrist; wristband; fist.
             p.forearm.blob(Vec3::ZERO, Vec3::splat(0.043), 0.03, 14, l.skin, |_| true);
             p.forearm.limb(
@@ -522,12 +528,12 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             // Thigh: quads (outer sweep, the teardrop on the inside above the
             // knee), hamstrings behind, kneecap. The knee stays thick.
             p.thigh.limb(
-                Vec3::Y * 0.02,
+                Vec3::Y * 0.07,
                 Vec3::Y * -0.48,
                 10,
                 10,
                 1.0,
-                &[(0.0, 0.085), (0.2, 0.085), (0.6, 0.07), (0.85, 0.06), (1.0, 0.06)],
+                &[(0.0, 0.045), (0.12, 0.075), (0.26, 0.086), (0.62, 0.07), (0.86, 0.06), (1.0, 0.06)],
                 &[
                     Bulge::new((0.05, 0.45, 0.85), front_dir, 1.1, 0.044),
                     Bulge::new((0.15, 0.5, 0.78), out + front_dir * 0.2, 0.7, 0.031),
