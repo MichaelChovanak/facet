@@ -745,14 +745,19 @@ fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut
 const STANCE_SPLAY: f32 = 0.12;
 const STANCE_HIP_FLEX: f32 = 0.12;
 const STANCE_KNEE: f32 = 0.26;
+/// Fighting stance (armed humans engaging a foe): about twice as wide and
+/// low.
+const FIGHT_SPLAY: f32 = 0.24;
+const FIGHT_HIP_FLEX: f32 = 0.24;
+const FIGHT_KNEE: f32 = 0.5;
 /// Knee joint to the bottom of the boot (model units).
 const SHIN_TO_SOLE: f32 = 0.495;
 
 /// Walk cycle driven by the creature's speed, blending to a breathing idle.
-fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Transform)>, mut joints: Query<&mut Transform, Without<Human>>) {
+fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Transform, Option<&Armed>)>, mut joints: Query<&mut Transform, Without<Human>>) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
-    for (mut h, c, root) in &mut humans {
+    for (mut h, c, root, armed) in &mut humans {
         let r = h.rig;
         // Speed in the model's own units, so short legs patter faster.
         let speed = c.velocity.length() / root.scale.y.max(0.1);
@@ -766,8 +771,11 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
         // apart (thighs angled out, shins kept vertical so the soles stay
         // flat), knees softly bent over the toes, pelvis lowered by exactly
         // what the bent legs lose so the feet stay on the ground.
+        // Fighting: wider and lower.
         let st = 1.0 - walk;
-        let (splay, flex, knee) = (STANCE_SPLAY * st, STANCE_HIP_FLEX * st, STANCE_KNEE * st);
+        let f = armed.map_or(0.0, |a| a.fight);
+        let lerp = |stand: f32, fight: f32| (stand + (fight - stand) * f) * st;
+        let (splay, flex, knee) = (lerp(STANCE_SPLAY, FIGHT_SPLAY), lerp(STANCE_HIP_FLEX, FIGHT_HIP_FLEX), lerp(STANCE_KNEE, FIGHT_KNEE));
         let sink = r.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
 
         let set = |joints: &mut Query<&mut Transform, Without<Human>>, e: Entity, rot: Quat| {

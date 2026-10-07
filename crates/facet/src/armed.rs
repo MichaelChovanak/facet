@@ -27,6 +27,8 @@ pub struct Armed {
     /// Practice mode: ignore foes' distance and loop through every strike in
     /// the library at a forward, upward and downward aim (the spar demo).
     pub drill: bool,
+    /// How far into a fighting stance (0 standing .. 1 fighting), eased.
+    pub fight: f32,
     brain: Brain,
 }
 
@@ -35,7 +37,7 @@ impl Armed {
         let mut combat = Combat::default();
         combat.equip(weapon);
         combat.enabled = true;
-        Self { combat, pitch: 0.0, visual, drill: false, brain: Brain { plan: Plan::Rest, reps: 0, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
+        Self { combat, pitch: 0.0, visual, drill: false, fight: 0.0, brain: Brain { plan: Plan::Rest, reps: 0, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
     }
 
     /// Start the drill at the library strike named `name` (if any).
@@ -240,6 +242,9 @@ pub fn think_and_strike(
             want_pitch = DRILL_PITCHES[(a.brain.reps / SWORD_STRIKES.len().max(1)) % DRILL_PITCHES.len()];
         }
         a.pitch += (want_pitch - a.pitch) * (6.0 * dt).min(1.0);
+        // Drop into a fighting stance while a foe is in reach (or drilling).
+        let fighting = if engaged || matches!(a.brain.plan, Plan::Play { .. } | Plan::Recover { .. }) { 1.0 } else { 0.0 };
+        a.fight += (fighting - a.fight) * (1.0 - (-8.0 * dt).exp());
 
         let weapon = a.combat.weapon;
         let input = {

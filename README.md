@@ -116,7 +116,9 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   wrap-around belt, wristbands and boots. Standing, they take a natural
   stance (`STANCE_*`): feet about 6 cm wider each, knees softly bent over
   the toes, pelvis lowered to keep the feet planted; it blends out into the
-  walk cycle. Torso and limbs are muscled tubes
+  walk cycle. Armed humans fighting (`Armed::fight`, eased in while a foe is
+  in reach) drop into a fighting stance (`FIGHT_*`): about twice as wide
+  and low. Torso and limbs are muscled tubes
   (below), built per side so inner and outer muscles sit correctly.
 - **Headgear** (`Headgear`) instead of faces. Villagers wear one of:
   - `KnightHelm`: a faceted steel great helm with an eye slit, a ridge down
