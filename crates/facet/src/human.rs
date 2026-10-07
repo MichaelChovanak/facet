@@ -273,12 +273,12 @@ fn parts(l: HumanLook, side: f32) -> Parts {
         &[
             // Glutes: two round masses with a soft groove between,
             // low enough to flow over the back of the thighs.
-            Bulge::new((0.0, 0.27, 0.66), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.055),
-            Bulge::new((0.0, 0.27, 0.66), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.055),
+            Bulge::new((0.0, 0.27, 0.66), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.045),
+            Bulge::new((0.0, 0.27, 0.66), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.045),
             // Upper mass, so each glute is round rather than a teardrop.
             // Ends just under the belt.
-            Bulge::new((0.22, 0.5, 0.75), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.038),
-            Bulge::new((0.22, 0.5, 0.75), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.038),
+            Bulge::new((0.22, 0.5, 0.75), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.031),
+            Bulge::new((0.22, 0.5, 0.75), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.031),
         ],
         |_| l.pants,
     );
