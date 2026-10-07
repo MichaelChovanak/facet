@@ -642,14 +642,16 @@ fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut
         let hand = EYE + eye_rot * (hand_v / scale);
         let weapon_rot = eye_rot * rot_v;
 
-        // Twist the torso toward the hand (cutting across turns the chest),
-        // keeping the head on the aim.
+        // Twist the torso toward the hand (cutting across turns the chest)
+        // and lean it a little with the aim; the head turns back onto the
+        // aim and tilts the rest of the way up or down.
         let twist = (-a.combat.hand_offset.x * 0.9).clamp(-0.6, 0.6);
+        let lean = a.pitch * 0.25;
         if let Ok(mut t) = joints.get_mut(h.torso) {
-            t.rotation = Quat::from_rotation_y(twist) * t.rotation;
+            t.rotation = Quat::from_rotation_y(twist) * Quat::from_rotation_x(lean) * t.rotation;
         }
         if let Ok(mut t) = joints.get_mut(h.head) {
-            t.rotation = Quat::from_rotation_y(-twist);
+            t.rotation = Quat::from_rotation_y(-twist) * Quat::from_rotation_x(a.pitch - lean);
         }
         let (Ok(pelvis), Ok(torso)) = (joints.get(h.pelvis).copied(), joints.get(h.torso).copied()) else { continue };
         let torso_m = pelvis.mul_transform(torso);

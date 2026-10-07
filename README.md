@@ -212,7 +212,9 @@ the weapon in a hand you steer with the mouse.
   face it and attack.
   - The body is posed from the shared `weapon_pose()`. The held weapon sits
     exactly where first person puts it (view space → the eye frame), the torso
-    twists toward the hand, and the right arm reaches it with two-bone IK
+    twists toward the hand and leans a quarter of the aim pitch, the head
+    tilts the rest of the way up or down, and the right arm reaches it with
+    two-bone IK
     (elbow down and out). The hand rests at chest height (`HAND_BASE`), so the
     arm is bent and relaxed from outside while first person shows the hand at
     the screen's lower right.
