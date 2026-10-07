@@ -53,8 +53,9 @@ impl Armed {
 }
 
 /// One step of a pre-designed strike: move the dot (the hand offset, as a
-/// player's mouse would) to `dot` over `moving` seconds with LMB `lmb`, then
-/// hold it there for `hold` seconds.
+/// player's mouse would) to `dot` over `moving` seconds (negative: at
+/// `TRAVEL_SPEED`, timed by distance) with LMB `lmb`, then hold it there for
+/// `hold` seconds.
 #[derive(Clone, Copy, Debug)]
 pub struct Key {
     pub dot: Vec2,
@@ -65,6 +66,25 @@ pub struct Key {
 
 const fn key(x: f32, y: f32, lmb: bool, moving: f32, hold: f32) -> Key {
     Key { dot: Vec2::new(x, y), lmb, moving, hold }
+}
+
+/// A travel key: move (LMB up) to a strike's start at `TRAVEL_SPEED`, so the
+/// time depends on how far the hand has to go (`moving` < 0 means "by
+/// distance").
+const fn travel(x: f32, y: f32, hold: f32) -> Key {
+    Key { dot: Vec2::new(x, y), lmb: false, moving: -1.0, hold }
+}
+
+/// How fast a slash sweeps the dot (about 0.71 across in 0.26 s).
+const SWEEP_SPEED: f32 = 0.71 / 0.26;
+/// Moving between strikes: a little slower than the cuts themselves.
+pub const TRAVEL_SPEED: f32 = SWEEP_SPEED * 0.8;
+
+impl Key {
+    /// Seconds to move to this key's dot starting from `from`.
+    fn moving_time(&self, from: Vec2) -> f32 {
+        if self.moving >= 0.0 { self.moving } else { (from.distance(self.dot) / TRAVEL_SPEED).max(0.06) }
+    }
 }
 
 /// A pre-designed strike: input keyframes played through the shared weapon
@@ -86,8 +106,8 @@ macro_rules! slash {
         StrikeDef {
             name: $name,
             keys: &[
-                // Ready: hand out on the starting side.
-                key($rx, $ry, false, 0.32, 0.12),
+                // Ready: travel to the starting side.
+                travel($rx, $ry, 0.12),
                 // Slash: grip and sweep across.
                 key($ex, $ey, true, 0.26, 0.06),
                 // Release where it ends.
@@ -115,8 +135,8 @@ pub const DIAGONAL_BL_TR: StrikeDef = slash!("rising diagonal, bottom left to to
 pub const SWORD_STAB: StrikeDef = StrikeDef {
     name: "stab",
     keys: &[
-        // Ready: blade on the crosshair.
-        key(0.0, 0.0, false, 0.28, 0.1),
+        // Ready: travel onto the crosshair.
+        travel(0.0, 0.0, 0.1),
         // Grip and draw back.
         key(0.02, -0.19, true, 0.24, 0.08),
         // Release where it is: the thrust fires (and lingers, recovers).
@@ -240,7 +260,7 @@ impl Brain {
             Plan::Rest => Plan::Rest,
             Plan::Play { strike, key, t, from } => {
                 let k = strike.keys[key];
-                if t + dt < k.moving + k.hold {
+                if t + dt < k.moving_time(from) + k.hold {
                     Plan::Play { strike, key, t: t + dt, from }
                 } else if key + 1 < strike.keys.len() {
                     Plan::Play { strike, key: key + 1, t: 0.0, from: k.dot }
@@ -264,7 +284,8 @@ impl Brain {
             Plan::Recover { .. } => (hand, false, 0.0),
             Plan::Play { strike, key, t, from } => {
                 let k = strike.keys[key];
-                let u = if k.moving > 0.0 { (t / k.moving).min(1.0) } else { 1.0 };
+                let moving = k.moving_time(from);
+                let u = if moving > 0.0 { (t / moving).min(1.0) } else { 1.0 };
                 // Ease in and out, like a wrist accelerating through a cut.
                 let u = u * u * (3.0 - 2.0 * u);
                 (from.lerp(k.dot, u), k.lmb, 60.0)
@@ -436,5 +457,18 @@ mod tests {
         // Disengaged: finishes up and settles at guard.
         run(&mut armed, 300, false, Box::new(|_| {}));
         assert!(armed.combat.hand_offset.distance(REST_HAND) < 0.03, "rests at guard: {}", armed.combat.hand_offset);
+    }
+
+    /// Travel into a strike takes time in proportion to the distance, at a
+    /// little under the slash's own sweep speed.
+    #[test]
+    fn travel_time_scales_with_distance() {
+        let k = travel(-0.21, 0.0, 0.0);
+        let near = k.moving_time(Vec2::new(-0.01, 0.0));
+        let far = k.moving_time(Vec2::new(0.39, 0.0));
+        assert!((far / near - 3.0).abs() < 0.01, "3x the distance, 3x the time ({near} vs {far})");
+        let sweep = HORIZONTAL_SLASH.keys[1];
+        let sweep_speed = HORIZONTAL_SLASH.keys[0].dot.distance(sweep.dot) / sweep.moving;
+        assert!(TRAVEL_SPEED < sweep_speed && TRAVEL_SPEED > 0.6 * sweep_speed);
     }
 }

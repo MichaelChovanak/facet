@@ -240,8 +240,11 @@ the weapon in a hand you steer with the mouse.
       their rising reversals `DIAGONAL_BR_TL` and `DIAGONAL_BL_TR`.
     - **Flow:** strikes end where they release. With a follow-up planned
       (a foe in reach, or the drill), the hand holds there for a beat and
-      then carries straight on into the next strike's ready position. It
-      only returns to guard when nothing follows. A test checks the hand
+      then carries straight on into the next strike's ready position. That
+      travel is timed by distance (`travel` keys, `TRAVEL_SPEED`: 80% of a
+      slash's sweep speed), so the sword moves between cuts at a steady pace
+      a little slower than the cuts. It only returns to guard when nothing
+      follows. A test checks the hand
       never passes back through guard between chained strikes.
     - Every slash is the same shape (`slash!` macro: ready side → grip →
       sweep to the far side → release). A test checks each blade starts
