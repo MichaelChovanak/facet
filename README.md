@@ -243,7 +243,9 @@ the weapon in a hand you steer with the mouse.
       then carries straight on into the next strike's ready position. That
       travel is timed by distance (`travel` keys, `TRAVEL_SPEED`: 80% of a
       slash's sweep speed), so the sword moves between cuts at a steady pace
-      a little slower than the cuts. It only returns to guard when nothing
+      a little slower than the cuts. It then holds at the starting point
+      (`WIND_PAUSE`, 0.1 s on top of the settle, about 0.18 s visibly still)
+      before firing, so each swing is easy to read. It only returns to guard when nothing
       follows. A test checks the hand
       never passes back through guard between chained strikes.
     - Every slash is the same shape (`slash!` macro: ready side → grip →

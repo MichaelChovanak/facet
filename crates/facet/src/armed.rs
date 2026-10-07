@@ -75,6 +75,10 @@ const fn travel(x: f32, y: f32, hold: f32) -> Key {
     Key { dot: Vec2::new(x, y), lmb: false, moving: -1.0, hold }
 }
 
+/// Extra pause at a strike's starting point before it fires, so each swing
+/// is easy to read (on top of the travel's own settle).
+pub const WIND_PAUSE: f32 = 0.1;
+
 /// How fast a slash sweeps the dot (about 0.71 across in 0.26 s).
 const SWEEP_SPEED: f32 = 0.71 / 0.26;
 /// Moving between strikes: a little slower than the cuts themselves.
@@ -107,7 +111,7 @@ macro_rules! slash {
             name: $name,
             keys: &[
                 // Ready: travel to the starting side.
-                travel($rx, $ry, 0.12),
+                travel($rx, $ry, 0.12 + WIND_PAUSE),
                 // Slash: grip and sweep across.
                 key($ex, $ey, true, 0.26, 0.06),
                 // Release where it ends.
@@ -136,7 +140,7 @@ pub const SWORD_STAB: StrikeDef = StrikeDef {
     name: "stab",
     keys: &[
         // Ready: travel onto the crosshair.
-        travel(0.0, 0.0, 0.1),
+        travel(0.0, 0.0, 0.1 + WIND_PAUSE),
         // Grip and draw back.
         key(0.02, -0.19, true, 0.24, 0.08),
         // Release where it is: the thrust fires (and lingers, recovers).
