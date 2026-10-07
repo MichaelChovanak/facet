@@ -861,8 +861,12 @@ impl Leg {
         let dir = to.normalize_or(Vec3::NEG_Y);
         let along = (a * a - b * b + dist * dist) / (2.0 * dist);
         let lift = (a * a - along * along).max(0.0).sqrt();
-        // Bend the knee the way the stance does (forward, a little out).
-        let pole = self.knee - self.hip;
+        // Bend the knee the way the stance does (forward, a little out):
+        // the knee's offset from the hip-to-sole line, never the thigh
+        // itself (with the foot far forward or back, the thigh's leftover
+        // would point behind the leg and bend the knee backward).
+        let rest = (self.sole - self.hip).normalize();
+        let pole = (self.knee - self.hip).reject_from_normalized(rest);
         let bend = (pole - dir * pole.dot(dir)).normalize_or(Vec3::NEG_Z);
         let knee = self.hip + dir * along + bend * lift;
         let sole = self.hip + dir * dist;
@@ -1036,5 +1040,29 @@ mod tests {
         }
         let (hip, _) = leg.reach(Vec3::ZERO);
         assert!(hip.angle_between(leg.hip_rot) < 1e-3);
+    }
+
+    /// Wherever the foot goes (far forward, back, out, in, lifted), the knee
+    /// bends forward, never backward.
+    #[test]
+    fn knee_never_bends_backward() {
+        for side in [-1.0, 1.0] {
+            let leg = Leg::stance(&RIG, side, FIGHT_SPLAY, FIGHT_HIP_FLEX, FIGHT_KNEE);
+            for x in [-0.4f32, -0.2, 0.0, 0.2, 0.4] {
+                for z in [-0.6f32, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6] {
+                    for y in [0.0f32, 0.07, 0.15] {
+                        let (hip, knee) = leg.reach(Vec3::new(x, y, z));
+                        let kn = leg.hip + hip * Vec3::NEG_Y * RIG.thigh;
+                        let sole = kn + hip * knee * Vec3::NEG_Y * SHIN_TO_SOLE;
+                        // Which way the knee sticks out from the hip-sole line.
+                        let line = (sole - leg.hip).normalize();
+                        let out = (kn - leg.hip).reject_from_normalized(line);
+                        // Forward (-z) relative to the leg's own direction.
+                        let ahead = Vec3::NEG_Z.reject_from_normalized(line).normalize_or_zero();
+                        assert!(out.length() < 1e-3 || out.dot(ahead) > 0.0, "knee bends backward: side {side}, foot ({x}, {y}, {z}), knee out {out}");
+                    }
+                }
+            }
+        }
     }
 }
