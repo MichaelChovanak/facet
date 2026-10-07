@@ -124,7 +124,16 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
     brow ridge, back of the skull) plus flat-planed solids (`MeshBuilder::band`)
     for the hard forms: a jaw traced from its outline and a wedge nose with almond eyes
     (colored irises, `HumanLook::eyes`), lids, tapered brows, ears, lips and
-    a hair cap with a smooth hairline. Wristbands and boots. Torso and limbs are muscled tubes (see
+    a hair cap with a smooth hairline. Wristbands and boots.
+  - **Headgear** (`Headgear`, Heroic only): the face is no longer the default
+    look. Villagers wear one of:
+    - `KnightHelm`: a faceted steel great helm with an eye slit, a ridge down
+      the front, breathing holes and brass trim.
+    - `RiceHat`: a woven straw cone (alternating shades read as weaving) over
+      a black head shrouded in fog. 64 translucent black motes
+      (`ShroudMote`) orbit, rise and pulse around it every frame
+      (`drift_shroud`), some trailing below the brim.
+    - `Face`: the sculpted bare face, kept for reference. Torso and limbs are muscled tubes (see
     below), built per side so inner and outer muscles sit correctly.
   - `Toy`: a figurine with a cylinder head, block torso, peg limbs, dot eyes
     and a smile.
@@ -141,7 +150,7 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   Demo: the five villagers get one style each; `--style NAME` makes them all
   one style; `--styles` lines one of each up facing the camera (five of one style with
   `--style NAME`; `--face R` turns them R radians to show the side; `--dist D` stands
-  them D m away, e.g. 1.1 for faces).
+  them D m away, e.g. 1.1 for faces; `--headgear helm|ricehat|face`).
 - **Slime** (`slime.rs`): the first enemy. Its body is a chain of metaballs
   re-meshed every frame with the same marching cubes as the world, at 10 cm
   cells. It moves one reach at a time:

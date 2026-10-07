@@ -268,11 +268,15 @@ fn spawn_creatures(
     // (or five of one style with --style NAME).
     if std::env::args().any(|a| a == "--styles") {
         let styles = facet::human::HumanStyle::ALL.map(|s| forced.unwrap_or(s));
+        let headgear = std::env::args().skip_while(|a| a != "--headgear").nth(1).and_then(|n| facet::human::Headgear::from_name(&n));
         for (i, style) in styles.into_iter().enumerate() {
             let x = (i as f32 - (styles.len() - 1) as f32 * 0.5) * 1.15;
-            let look = facet::human::HumanLook::random(&mut rng).with_style(style);
+            let mut look = facet::human::HumanLook::random(&mut rng).with_style(style);
+            if let Some(h) = headgear {
+                look = look.with_headgear(h);
+            }
             let at = Vec3::new(x0 + x, 60.0, z0 - arg("--dist").unwrap_or(4.5));
-            let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, at, look, 0.0, i as u32 + 1);
+            let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, at, look, 0.0, i as u32 + 1);
             let mut c = facet::creature::Creature::new(at.with_y(0.0), 0.0, 0.0, i as u32 + 1);
             // --face R turns them (radians) to show the side.
             c.yaw = std::f32::consts::PI + arg("--face").unwrap_or(0.0);
@@ -286,7 +290,7 @@ fn spawn_creatures(
     if std::env::args().any(|a| a == "--lineup") {
         for (i, x) in [-1.3f32, 0.0, 1.3].into_iter().enumerate() {
             let look = facet::human::HumanLook::random(&mut rng);
-            let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, Vec3::new(x0 + x, 60.0, z0 - 4.0), look, 0.0, i as u32 + 1);
+            let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 - 4.0), look, 0.0, i as u32 + 1);
             let mut c = facet::creature::Creature::new(Vec3::new(x0 + x, 0.0, z0 - 4.0), 0.0, 0.0, i as u32 + 1);
             c.yaw = std::f32::consts::PI;
             c.pause = 1e9;
@@ -312,7 +316,7 @@ fn spawn_creatures(
     for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {
         let style = forced.unwrap_or(facet::human::HumanStyle::ALL[i % facet::human::HumanStyle::ALL.len()]);
         let look = facet::human::HumanLook::random(&mut rng).with_style(style);
-        facet::human::spawn_human(&mut commands, &mut meshes, &humans.material, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
+        facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
     }
     for (i, (x, z, size)) in [(-4.0, -15.0, 1.0), (5.0, -17.0, 0.8), (11.0, -11.0, 1.25)].into_iter().enumerate() {
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 + x, 60.0, z0 + z), size, i as u32 + 101);

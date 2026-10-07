@@ -52,6 +52,35 @@ impl HumanStyle {
     }
 }
 
+/// What covers a Heroic human's head. The default looks hide the face
+/// entirely; `Face` keeps the sculpted face for reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Headgear {
+    /// Bare head with the sculpted face.
+    Face,
+    /// A faceted steel great helm: eye slit, front ridge, breathing holes.
+    #[default]
+    KnightHelm,
+    /// A woven straw rice hat over a head shrouded in drifting black fog.
+    RiceHat,
+}
+
+impl Headgear {
+    pub const ALL: [Headgear; 3] = [Headgear::Face, Headgear::KnightHelm, Headgear::RiceHat];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Headgear::Face => "face",
+            Headgear::KnightHelm => "helm",
+            Headgear::RiceHat => "ricehat",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|h| h.name() == name)
+    }
+}
+
 /// How a human looks; pick with [`HumanLook::random`] or set by hand.
 #[derive(Clone, Copy, Debug)]
 pub struct HumanLook {
@@ -62,6 +91,8 @@ pub struct HumanLook {
     pub pants: Color,
     pub boots: Color,
     pub eyes: Color,
+    /// Head covering (Heroic style only).
+    pub headgear: Headgear,
     /// Overall scale (1.0 = the style's normal size).
     pub height: f32,
 }
@@ -75,11 +106,15 @@ impl HumanLook {
         let boots = rng.pick(&[(0.20, 0.14, 0.10), (0.12, 0.10, 0.09)]);
         let eyes = rng.pick(&[(0.30, 0.20, 0.12), (0.22, 0.42, 0.62), (0.30, 0.48, 0.30), (0.45, 0.32, 0.18)]);
         let c = |(r, g, b): (f32, f32, f32)| Color::srgb(r, g, b);
-        Self { style: HumanStyle::Plain, skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), eyes: c(eyes), height: rng.range(0.92, 1.08) }
+        Self { style: HumanStyle::Plain, skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), eyes: c(eyes), headgear: rng.pick(&[Headgear::KnightHelm, Headgear::RiceHat]), height: rng.range(0.92, 1.08) }
     }
 
     pub fn with_style(self, style: HumanStyle) -> Self {
         Self { style, ..self }
+    }
+
+    pub fn with_headgear(self, headgear: Headgear) -> Self {
+        Self { headgear, ..self }
     }
 
     /// Cartoon styles get punchier clothes and hair (skin is left alone).
@@ -107,23 +142,51 @@ pub struct Human {
     rig: Rig,
 }
 
-/// The material humans draw with (vertex colors carry the look).
+/// The materials humans draw with (vertex colors carry the look).
 #[derive(Resource)]
 pub struct HumanAssets {
     pub material: Handle<StandardMaterial>,
+    /// Unlit, translucent black for the rice-hat shroud's fog motes.
+    pub fog: Handle<StandardMaterial>,
+    pub mote: Handle<Mesh>,
 }
 
 pub struct HumanPlugin;
 
 impl Plugin for HumanPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, flee, animate_humans));
+        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, flee, animate_humans, drift_shroud));
     }
 }
 
-fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
+fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>, mut meshes: ResMut<Assets<Mesh>>) {
     let material = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, reflectance: 0.1, ..default() });
-    commands.insert_resource(HumanAssets { material });
+    let fog = materials.add(StandardMaterial { base_color: Color::srgba(0.0, 0.0, 0.0, 0.86), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
+    let mut b = MeshBuilder::new();
+    b.blob(Vec3::ZERO, Vec3::ONE, 0.25, 31, Color::WHITE, |_| true);
+    commands.insert_resource(HumanAssets { material, fog, mote: meshes.add(b.build()) });
+}
+
+/// One drifting speck of the rice-hat shroud, orbiting the head.
+#[derive(Component)]
+struct ShroudMote {
+    /// Orbit radius (x, z) and height band, head-local.
+    orbit: Vec2,
+    height: f32,
+    phase: f32,
+    speed: f32,
+    size: f32,
+}
+
+/// Motes circle the head, rising and falling, swelling and shrinking.
+fn drift_shroud(time: Res<Time>, mut motes: Query<(&ShroudMote, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    for (m, mut tf) in &mut motes {
+        let a = m.phase + t * m.speed;
+        let rise = ((t * 0.35 + m.phase * 1.7).fract() - 0.5) * 0.12;
+        tf.translation = Vec3::new(a.cos() * m.orbit.x, m.height + rise + 0.012 * (t * 2.3 + m.phase).sin(), a.sin() * m.orbit.y);
+        tf.scale = Vec3::splat(m.size * (0.75 + 0.25 * (t * 3.1 + m.phase * 2.0).sin()));
+    }
 }
 
 /// Walking and running-away speeds (m/s).
@@ -265,6 +328,8 @@ struct Parts {
     forearm: MeshBuilder,
     thigh: MeshBuilder,
     shin: MeshBuilder,
+    /// Spawn drifting fog motes around the head (rice hat).
+    shroud: bool,
 }
 
 const INK: Color = Color::srgb(0.07, 0.06, 0.07);
@@ -299,6 +364,7 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
         forearm: MeshBuilder::new(),
         thigh: MeshBuilder::new(),
         shin: MeshBuilder::new(),
+        shroud: false,
     };
     let blush = Color::srgb(0.95, 0.52, 0.52);
     match style {
@@ -390,8 +456,9 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
                 0.68,
                 &[(0.0, 0.07), (0.3, 0.14), (0.6, 0.15), (1.0, 0.136)],
                 &[
-                    Bulge::new((0.05, 0.35, 0.72), Vec3::new(0.6, 0.0, 1.0), 0.75, 0.03),
-                    Bulge::new((0.05, 0.35, 0.72), Vec3::new(-0.6, 0.0, 1.0), 0.75, 0.03),
+                    // Glutes: two distinct masses with a groove between.
+                    Bulge::new((0.0, 0.3, 0.6), Vec3::new(0.48, 0.0, 1.0), 0.5, 0.056),
+                    Bulge::new((0.0, 0.3, 0.6), Vec3::new(-0.48, 0.0, 1.0), 0.5, 0.056),
                 ],
                 |_| l.pants,
             );
@@ -437,75 +504,130 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             );
             p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.078, 0.068, 7, 1.0, l.skin);
 
-            // Head: one sculpted tube from chin to crown: jaw, chin,
-            // cheekbones, brow ridge, nose and the back of the skull are
-            // bulges. Features are placed on its surface (`Tube::point`).
-            let side_dir = |x: f32, z: f32| Vec3::new(x, 0.0, z).normalize();
-            let head_shape = [
-                Bulge::new((0.38, 0.5, 0.62), side_dir(0.75, -1.0), 0.45, 0.01),         // cheekbones
-                Bulge::new((0.38, 0.5, 0.62), side_dir(-0.75, -1.0), 0.45, 0.01),
-                Bulge::new((0.56, 0.63, 0.72), front_dir, 0.95, 0.011),                  // brow ridge
-                Bulge::new((0.45, 0.72, 0.97), back, 1.0, 0.02),                         // back of the skull
-            ];
-            let skull = Tube {
-                a: Vec3::new(0.0, -0.01, -0.012),
-                b: Vec3::new(0.0, 0.24, 0.012),
-                squash: 1.12,
-                radius: &[(0.0, 0.03), (0.1, 0.052), (0.3, 0.072), (0.55, 0.084), (0.8, 0.082), (0.94, 0.058), (1.0, 0.02)],
-                bulges: &head_shape,
-            };
-            p.head.limb(skull.a, skull.b, 12, 14, skull.squash, skull.radius, skull.bulges, |_| l.skin);
-            // Jaw: a flat-planed solid traced from the jaw outline (chin →
-            // jawline rising to the angle under the ear → back), so the chin
-            // and jawline have crisp edges.
-            let jaw_bottom = [(0.02, -0.002, -0.096), (0.05, 0.016, -0.067), (0.067, 0.047, -0.006), (0.04, 0.062, 0.03)];
-            let jaw_top = [(0.022, 0.047, -0.079), (0.05, 0.072, -0.055), (0.066, 0.102, -0.008), (0.042, 0.112, 0.03)];
-            let around = |pts: &[(f32, f32, f32); 4]| -> Vec<Vec3> {
-                let right = pts.iter().map(|&(x, y, z)| Vec3::new(x, y, z));
-                let left = pts.iter().rev().map(|&(x, y, z)| Vec3::new(-x, y, z));
-                right.chain(left).collect()
-            };
-            p.head.band(&around(&jaw_bottom), &around(&jaw_top), l.skin);
-            // Nose: a faceted wedge from the bridge down to the tip, with
-            // wings at its base.
-            let face_at = |t: f32| skull.point(t, Vec3::NEG_Z);
-            let (base, bridge) = (face_at(0.355), face_at(0.6));
-            p.head.band(
-                &[base + Vec3::new(0.019, 0.0, 0.006), base + Vec3::new(0.0, -0.004, -0.036), base + Vec3::new(-0.019, 0.0, 0.006)],
-                &[bridge + Vec3::new(0.008, 0.0, 0.004), bridge + Vec3::new(0.0, 0.0, -0.007), bridge + Vec3::new(-0.008, 0.0, 0.004)],
-                l.skin,
-            );
-            let lips = l.skin.mix(&Color::srgb(0.7, 0.32, 0.3), 0.55);
-            for x in [-1.0f32, 1.0] {
-                // Almond eye: white, colored iris, pupil, glint.
-                let eye = skull.point(0.55, side_dir(0.42 * x, -1.0)) + Vec3::Z * 0.004;
-                p.head.blob(eye, Vec3::new(0.0195, 0.0115, 0.009), 0.0, 1, WHITE, |_| true);
-                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.005), Vec3::new(0.0102, 0.0102, 0.0068), 0.0, 2, l.eyes, |_| true);
-                p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.0095), Vec3::splat(0.005), 0.0, 3, INK, |_| true);
-                p.head.blob(eye + Vec3::new(0.002 - 0.004 * x, 0.0045, -0.0125), Vec3::splat(0.002), 0.0, 4, WHITE, |_| true);
-                // Upper lid line.
-                let lid = eye + Vec3::new(0.0, 0.0102, -0.0045);
-                p.head.prism(lid + Vec3::X * (-0.0195 * x), lid + Vec3::new(0.0195 * x, -0.0025, 0.0), 0.0026, 0.0019, 4, 1.0, INK);
-                // Eyebrow: thick at the inner end, tapering up and out.
-                let inner = skull.point(0.645, side_dir(0.16 * x, -1.0)) + Vec3::NEG_Z * 0.003;
-                let outer = skull.point(0.665, side_dir(0.62 * x, -1.0)) + Vec3::NEG_Z * 0.002;
-                p.head.prism(inner, outer, 0.0065, 0.0035, 4, 0.7, l.hair);
-                // Ears.
-                let ear = skull.point(0.5, side_dir(x, 0.15));
-                p.head.blob(ear + Vec3::new(0.004 * x, 0.0, 0.006), Vec3::new(0.012, 0.028, 0.019), 0.05, 5, l.skin, |_| true);
+            let steel = Color::srgb(0.6, 0.62, 0.66);
+            let brass = Color::srgb(0.78, 0.6, 0.26);
+            match l.headgear {
+                Headgear::Face => {
+                // Head: one sculpted tube from chin to crown: jaw, chin,
+                // cheekbones, brow ridge, nose and the back of the skull are
+                // bulges. Features are placed on its surface (`Tube::point`).
+                let side_dir = |x: f32, z: f32| Vec3::new(x, 0.0, z).normalize();
+                let head_shape = [
+                    Bulge::new((0.38, 0.5, 0.62), side_dir(0.75, -1.0), 0.45, 0.01),         // cheekbones
+                    Bulge::new((0.38, 0.5, 0.62), side_dir(-0.75, -1.0), 0.45, 0.01),
+                    Bulge::new((0.56, 0.63, 0.72), front_dir, 0.95, 0.011),                  // brow ridge
+                    Bulge::new((0.45, 0.72, 0.97), back, 1.0, 0.02),                         // back of the skull
+                ];
+                let skull = Tube {
+                    a: Vec3::new(0.0, -0.01, -0.012),
+                    b: Vec3::new(0.0, 0.24, 0.012),
+                    squash: 1.12,
+                    radius: &[(0.0, 0.03), (0.1, 0.052), (0.3, 0.072), (0.55, 0.084), (0.8, 0.082), (0.94, 0.058), (1.0, 0.02)],
+                    bulges: &head_shape,
+                };
+                p.head.limb(skull.a, skull.b, 12, 14, skull.squash, skull.radius, skull.bulges, |_| l.skin);
+                // Jaw: a flat-planed solid traced from the jaw outline (chin →
+                // jawline rising to the angle under the ear → back), so the chin
+                // and jawline have crisp edges.
+                let jaw_bottom = [(0.02, -0.002, -0.096), (0.05, 0.016, -0.067), (0.067, 0.047, -0.006), (0.04, 0.062, 0.03)];
+                let jaw_top = [(0.022, 0.047, -0.079), (0.05, 0.072, -0.055), (0.066, 0.102, -0.008), (0.042, 0.112, 0.03)];
+                let around = |pts: &[(f32, f32, f32); 4]| -> Vec<Vec3> {
+                    let right = pts.iter().map(|&(x, y, z)| Vec3::new(x, y, z));
+                    let left = pts.iter().rev().map(|&(x, y, z)| Vec3::new(-x, y, z));
+                    right.chain(left).collect()
+                };
+                p.head.band(&around(&jaw_bottom), &around(&jaw_top), l.skin);
+                // Nose: a faceted wedge from the bridge down to the tip, with
+                // wings at its base.
+                let face_at = |t: f32| skull.point(t, Vec3::NEG_Z);
+                let (base, bridge) = (face_at(0.355), face_at(0.6));
+                p.head.band(
+                    &[base + Vec3::new(0.019, 0.0, 0.006), base + Vec3::new(0.0, -0.004, -0.036), base + Vec3::new(-0.019, 0.0, 0.006)],
+                    &[bridge + Vec3::new(0.008, 0.0, 0.004), bridge + Vec3::new(0.0, 0.0, -0.007), bridge + Vec3::new(-0.008, 0.0, 0.004)],
+                    l.skin,
+                );
+                let lips = l.skin.mix(&Color::srgb(0.7, 0.32, 0.3), 0.55);
+                for x in [-1.0f32, 1.0] {
+                    // Almond eye: white, colored iris, pupil, glint.
+                    let eye = skull.point(0.55, side_dir(0.42 * x, -1.0)) + Vec3::Z * 0.004;
+                    p.head.blob(eye, Vec3::new(0.0195, 0.0115, 0.009), 0.0, 1, WHITE, |_| true);
+                    p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.005), Vec3::new(0.0102, 0.0102, 0.0068), 0.0, 2, l.eyes, |_| true);
+                    p.head.blob(eye + Vec3::new(-0.002 * x, 0.0, -0.0095), Vec3::splat(0.005), 0.0, 3, INK, |_| true);
+                    p.head.blob(eye + Vec3::new(0.002 - 0.004 * x, 0.0045, -0.0125), Vec3::splat(0.002), 0.0, 4, WHITE, |_| true);
+                    // Upper lid line.
+                    let lid = eye + Vec3::new(0.0, 0.0102, -0.0045);
+                    p.head.prism(lid + Vec3::X * (-0.0195 * x), lid + Vec3::new(0.0195 * x, -0.0025, 0.0), 0.0026, 0.0019, 4, 1.0, INK);
+                    // Eyebrow: thick at the inner end, tapering up and out.
+                    let inner = skull.point(0.645, side_dir(0.16 * x, -1.0)) + Vec3::NEG_Z * 0.003;
+                    let outer = skull.point(0.665, side_dir(0.62 * x, -1.0)) + Vec3::NEG_Z * 0.002;
+                    p.head.prism(inner, outer, 0.0065, 0.0035, 4, 0.7, l.hair);
+                    // Ears.
+                    let ear = skull.point(0.5, side_dir(x, 0.15));
+                    p.head.blob(ear + Vec3::new(0.004 * x, 0.0, 0.006), Vec3::new(0.012, 0.028, 0.019), 0.05, 5, l.skin, |_| true);
+                }
+                // Lips: a slight smile.
+                let mouth = |x: f32| skull.point(0.27, side_dir(x, -1.0)) + Vec3::new(0.0, 0.003 * (x * 3.0).powi(2), 0.0);
+                p.head.prism(mouth(-0.34), mouth(0.0), 0.003, 0.0058, 5, 0.55, lips);
+                p.head.prism(mouth(0.0), mouth(0.34), 0.0058, 0.003, 5, 0.55, lips);
+                let lower = |x: f32| mouth(x) + Vec3::new(0.0, -0.007, 0.001);
+                p.head.prism(lower(-0.2), lower(0.0), 0.003, 0.006, 5, 0.6, lips);
+                p.head.prism(lower(0.0), lower(0.2), 0.006, 0.003, 5, 0.6, lips);
+                // Hair: a close cap over the top and back.
+                let cap_c = Vec3::new(0.0, 0.148, 0.014);
+                // One smooth hairline: high on the forehead, just above the
+                // ears, low at the nape.
+                p.head.blob(cap_c, Vec3::new(0.102, 0.124, 0.13), 0.04, 21, l.hair, |u| u.y > -0.1 - 0.5 * u.z);
+
+                }
+                Headgear::KnightHelm => {
+                    // Great helm: a faceted steel shell over the whole head,
+                    // flaring a little at the neck, flat-topped.
+                    let helm = Tube {
+                        a: Vec3::new(0.0, -0.045, 0.0),
+                        b: Vec3::new(0.0, 0.275, 0.006),
+                        squash: 1.1,
+                        radius: &[(0.0, 0.118), (0.12, 0.108), (0.6, 0.106), (0.86, 0.1), (0.95, 0.08), (1.0, 0.035)],
+                        bulges: &[],
+                    };
+                    p.head.limb(helm.a, helm.b, 8, 10, helm.squash, helm.radius, helm.bulges, |t| if t < 0.06 || (0.86..0.9).contains(&t) { brass } else { steel });
+                    let on = |t: f32, ang: f32, out: f32| {
+                        let d = Vec3::new(ang.sin(), 0.0, -ang.cos());
+                        helm.point(t, d) + d * out
+                    };
+                    // Eye slit across the front.
+                    for k in 0..6 {
+                        let (a0, a1) = (-0.85 + k as f32 * 0.34, -0.85 + (k + 1) as f32 * 0.34);
+                        p.head.prism(on(0.6, a0, 0.0), on(0.6, a1, 0.0), 0.011, 0.011, 4, 0.45, INK);
+                    }
+                    // Reinforcing ridge down the face, above and below the slit.
+                    p.head.prism(on(0.66, 0.0, 0.002), on(0.93, 0.0, 0.0), 0.012, 0.009, 4, 0.6, steel);
+                    p.head.prism(on(0.08, 0.0, 0.004), on(0.54, 0.0, 0.003), 0.013, 0.012, 4, 0.6, steel);
+                    // Breathing holes on the right cheek.
+                    for (i, j) in [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)] {
+                        let at = on(0.26 + 0.075 * j as f32, 0.3 + 0.15 * i as f32, 0.0);
+                        p.head.blob(at, Vec3::splat(0.0065), 0.0, 40 + i * 2 + j, INK, |_| true);
+                    }
+                }
+                Headgear::RiceHat => {
+                    // A black head under a wide woven cone; fog motes (spawned
+                    // separately) drift around it.
+                    p.head.blob(Vec3::new(0.0, 0.12, 0.0), Vec3::new(0.072, 0.098, 0.082), 0.06, 30, Color::srgb(0.015, 0.015, 0.02), |_| true);
+                    let straw = Color::srgb(0.78, 0.66, 0.42);
+                    let weave = Color::srgb(0.66, 0.54, 0.32);
+                    // Stacked cone rings in alternating shades read as weaving.
+                    let (rim, apex, brim) = (0.185, 0.345, 0.33);
+                    let rings = 5;
+                    for k in 0..rings {
+                        let (t0, t1) = (k as f32 / rings as f32, (k + 1) as f32 / rings as f32);
+                        let (y0, y1) = (rim + (apex - rim) * t0, rim + (apex - rim) * t1);
+                        p.head.prism(Vec3::Y * y0, Vec3::Y * y1, brim * (1.0 - t0), brim * (1.0 - t1) + 0.002, 14, 1.0, if k % 2 == 0 { straw } else { weave });
+                    }
+                    p.head.prism(Vec3::Y * (rim - 0.008), Vec3::Y * rim, brim + 0.004, brim, 14, 1.0, weave);
+                    // Knob at the peak.
+                    p.head.blob(Vec3::Y * (apex + 0.004), Vec3::splat(0.014), 0.05, 33, weave, |_| true);
+                    p.shroud = true;
+                }
             }
-            // Lips: a slight smile.
-            let mouth = |x: f32| skull.point(0.27, side_dir(x, -1.0)) + Vec3::new(0.0, 0.003 * (x * 3.0).powi(2), 0.0);
-            p.head.prism(mouth(-0.34), mouth(0.0), 0.003, 0.0058, 5, 0.55, lips);
-            p.head.prism(mouth(0.0), mouth(0.34), 0.0058, 0.003, 5, 0.55, lips);
-            let lower = |x: f32| mouth(x) + Vec3::new(0.0, -0.007, 0.001);
-            p.head.prism(lower(-0.2), lower(0.0), 0.003, 0.006, 5, 0.6, lips);
-            p.head.prism(lower(0.0), lower(0.2), 0.006, 0.003, 5, 0.6, lips);
-            // Hair: a close cap over the top and back.
-            let cap_c = Vec3::new(0.0, 0.148, 0.014);
-            // One smooth hairline: high on the forehead, just above the
-            // ears, low at the nape.
-            p.head.blob(cap_c, Vec3::new(0.102, 0.124, 0.13), 0.04, 21, l.hair, |u| u.y > -0.1 - 0.5 * u.z);
 
             // Upper arm: deltoid capping the shoulder (under the sleeve),
             // biceps in front, triceps behind.
@@ -613,7 +735,7 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
 pub fn spawn_human(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    material: &Handle<StandardMaterial>,
+    assets: &HumanAssets,
     at: Vec3,
     look: HumanLook,
     wander_radius: f32,
@@ -622,8 +744,10 @@ pub fn spawn_human(
     let style = look.style;
     let look = if style == HumanStyle::Plain { look } else { look.vivid() };
     let r = rig(style);
+    let material = &assets.material;
     let mut mesh = |b: MeshBuilder| (Mesh3d(meshes.add(b.build())), MeshMaterial3d(material.clone()));
     let left = parts(style, look, -1.0);
+    let shroud = left.shroud;
     let right = parts(style, look, 1.0);
     let (hips_mesh, torso_mesh, head_mesh) = (mesh(left.hips), mesh(left.torso), mesh(left.head));
     let limbs = [
@@ -649,6 +773,23 @@ pub fn spawn_human(
     let pelvis = joint(commands, root, Vec3::Y * r.hip_height, hips_mesh);
     let torso = joint(commands, pelvis, Vec3::Y * r.torso_at, torso_mesh);
     let head = joint(commands, torso, Vec3::Y * r.head_at, head_mesh);
+    if shroud {
+        // Fog motes swirling around the black head, some trailing below the brim.
+        let mut rng = Rng(seed.wrapping_mul(2_246_822_519) | 1);
+        for _ in 0..64 {
+            let mote = ShroudMote {
+                orbit: Vec2::new(rng.range(0.03, 0.15), rng.range(0.03, 0.15)),
+                height: rng.range(-0.05, 0.21),
+                phase: rng.range(0.0, std::f32::consts::TAU),
+                speed: rng.range(0.5, 1.4) * if rng.f() < 0.5 { -1.0 } else { 1.0 },
+                size: rng.range(0.022, 0.048),
+            };
+            let e = commands
+                .spawn((mote, Mesh3d(assets.mote.clone()), MeshMaterial3d(assets.fog.clone()), Transform::default(), Visibility::default(), bevy::light::NotShadowCaster))
+                .id();
+            commands.entity(head).add_child(e);
+        }
+    }
     let mut shoulders = [root; 2];
     let mut elbows = [root; 2];
     let mut hips = [root; 2];
