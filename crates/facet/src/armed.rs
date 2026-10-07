@@ -29,6 +29,9 @@ pub struct Armed {
     pub drill: bool,
     /// How far into a fighting stance (0 standing .. 1 fighting), eased.
     pub fight: f32,
+    /// The eye the weapon is posed from (model space): `EYE`, or for the
+    /// player's body, wherever the camera really is.
+    pub eye: Vec3,
     brain: Brain,
 }
 
@@ -37,7 +40,7 @@ impl Armed {
         let mut combat = Combat::default();
         combat.equip(weapon);
         combat.enabled = true;
-        Self { combat, pitch: 0.0, visual, drill: false, fight: 0.0, brain: Brain { plan: Plan::Rest, reps: 0, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
+        Self { combat, pitch: 0.0, visual, drill: false, fight: 0.0, eye: EYE, brain: Brain { plan: Plan::Rest, reps: 0, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
     }
 
     /// Start the drill at the library strike named `name` (if any).
@@ -616,7 +619,7 @@ mod tests {
             let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
             armed.combat.step(input, dt, &view, &mut world);
             if frame >= 40 && playing {
-                let deg = solve_arm(&armed.combat, 0.0, 1.0, RIG_SHOULDER, standing_torso(&armed.combat, 0.0)).elbow_degrees();
+                let deg = solve_arm(&armed.combat, 0.0, 1.0, EYE, RIG_SHOULDER, standing_torso(&armed.combat, 0.0)).elbow_degrees();
                 let gripping = armed.combat.swing == SwingPhase::Active || armed.combat.stab != crate::combat::StabPhase::Idle;
                 if gripping && !was {
                     at_grip = deg;

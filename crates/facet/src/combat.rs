@@ -216,7 +216,7 @@ pub struct Foe;
 /// One wielder's weapon state: the player's is the `Combat` resource; armed
 /// humans each carry one (`armed::Armed`). Both advance it with
 /// [`Combat::step`], so a swing is the same motion whoever makes it.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct Combat {
     /// Weapon out (the demo toggles this; build tools are off while it's on).
     pub enabled: bool,
@@ -542,11 +542,15 @@ struct ViewAssets {
 
 pub struct CombatPlugin;
 
+/// The player's weapon systems (input → `Combat` → viewmodel).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CombatSet;
+
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Combat>()
             .add_message::<CombatHit>()
-            .add_systems(Update, (attach_viewmodel, update_combat, pose_viewmodel, fly_arrows).chain().after(TerrainSet));
+            .add_systems(Update, (attach_viewmodel, update_combat, pose_viewmodel, fly_arrows).chain().in_set(CombatSet).after(TerrainSet));
     }
 }
 
@@ -660,16 +664,18 @@ fn update_combat(
     cursors: Query<&CursorOptions>,
     mut combat: ResMut<Combat>,
     mut terrain: ResMut<Terrain>,
-    mut players: Query<&mut FirstPerson>,
-    cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
+    mut players: Query<(&mut FirstPerson, &Transform)>,
     targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
     view: Option<Res<ViewAssets>>,
     mut hits: MessageWriter<CombatHit>,
 ) {
-    let Ok(cam) = cams.single() else { return };
+    let Ok((fp, feet)) = players.single() else { return };
+    // Wield from the eye (the first-person camera; in third person the
+    // camera is elsewhere but the weapon is still held from the eye).
+    let cam = &fp.eye(feet);
     let dt = time.delta_secs().min(0.05);
     let c = &mut *combat;
-    if let Ok(mut fp) = players.single_mut() {
+    if let Ok((mut fp, _)) = players.single_mut() {
         fp.look_scale = if c.enabled && c.engaged() { ENGAGED_LOOK_SCALE } else { 1.0 };
     }
     if !c.enabled {
@@ -1011,8 +1017,11 @@ fn span(tf: &mut Transform, a: Vec3, b: Vec3) {
     tf.scale = Vec3::new(1.0, d.length().max(1e-4), 1.0);
 }
 
-fn pose_viewmodel(combat: Res<Combat>, mut parts: Query<(&ViewPart, &mut Transform, &mut Visibility)>) {
+fn pose_viewmodel(combat: Res<Combat>, bodies: Query<(), With<crate::human::PlayerBody>>, mut parts: Query<(&ViewPart, &mut Transform, &mut Visibility)>) {
     let c = &*combat;
+    // With a body, its own arm and weapon are what you see (the same pose
+    // seen from outside); the viewmodel only draws the bow and its string.
+    let bodied = !bodies.is_empty();
     let (_, elbow, hand_base) = arm_positions(c.elbow_angle, c.hand_offset);
     let hand = if c.weapon == WeaponKind::Spear { hand_base + Vec3::NEG_Z * c.spear_z } else { hand_base };
     let pull = if c.bow == BowPhase::Drawing { c.charge } else { 0.0 } * BOW_PULL;
@@ -1025,11 +1034,11 @@ fn pose_viewmodel(combat: Res<Combat>, mut parts: Query<(&ViewPart, &mut Transfo
     for (part, mut tf, mut vis) in &mut parts {
         let shown = c.enabled
             && match part {
-                ViewPart::Sword => c.weapon == WeaponKind::Sword,
-                ViewPart::Spear => c.weapon == WeaponKind::Spear,
+                ViewPart::Sword => c.weapon == WeaponKind::Sword && !bodied,
+                ViewPart::Spear => c.weapon == WeaponKind::Spear && !bodied,
                 ViewPart::Bow | ViewPart::DrawArm | ViewPart::StringUpper | ViewPart::StringLower => c.weapon == WeaponKind::Bow,
                 ViewPart::NockedArrow => c.weapon == WeaponKind::Bow && c.bow == BowPhase::Drawing,
-                ViewPart::Forearm => true,
+                ViewPart::Forearm => !bodied,
             };
         *vis = if shown { Visibility::Inherited } else { Visibility::Hidden };
         if !shown {

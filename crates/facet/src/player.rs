@@ -28,6 +28,8 @@ pub struct FirstPerson {
     /// Camera height above the feet as shown: eases toward `eye_height()` so
     /// crouching and standing glide instead of snapping.
     pub view_eye: f32,
+    /// Camera pulled back over the shoulder (V toggles) to see the body.
+    pub third_person: bool,
     pub tuning: Tuning,
 }
 
@@ -86,6 +88,7 @@ impl Default for FirstPerson {
             crouched: false,
             look_scale: 1.0,
             view_eye: f32::NAN,
+            third_person: false,
             tuning: Tuning::default(),
         }
     }
@@ -102,6 +105,18 @@ impl FirstPerson {
         self.height() - self.tuning.eye_below_top
     }
 
+    /// Standing eye height (camera height when not crouched).
+    pub fn standing_eye(&self) -> f32 {
+        self.tuning.height - self.tuning.eye_below_top
+    }
+
+    /// The eye frame (world): where the player sees and wields from. The
+    /// first-person camera sits here; `feet` is the player's transform.
+    pub fn eye(&self, feet: &Transform) -> GlobalTransform {
+        let eye = if self.view_eye.is_finite() { self.view_eye } else { self.eye_height() };
+        GlobalTransform::from(Transform { translation: feet.translation + Vec3::Y * eye, rotation: Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0), scale: Vec3::ONE })
+    }
+
     pub fn look_dir(&self) -> Vec3 {
         Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0) * Vec3::NEG_Z
     }
@@ -112,11 +127,18 @@ pub struct FirstPersonCamera;
 
 pub struct FirstPersonPlugin;
 
+/// The player's look / movement systems.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlayerSet;
+
+/// Third-person camera: behind and over the right shoulder (eye frame, m).
+const THIRD_PERSON: Vec3 = Vec3::new(0.55, 0.15, 2.6);
+
 impl Plugin for FirstPersonPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (grab_cursor, look, place_on_ground, toggle_fly, walk).chain().after(TerrainSet),
+            (grab_cursor, look, place_on_ground, toggle_fly, walk).chain().in_set(PlayerSet).after(TerrainSet),
         );
     }
 }
@@ -166,7 +188,7 @@ fn look(
         for child in children.iter() {
             if let Ok(mut cam) = cams.get_mut(child) {
                 cam.rotation = Quat::from_rotation_x(fp.pitch);
-                cam.translation = Vec3::Y * fp.view_eye;
+                cam.translation = Vec3::Y * fp.view_eye + if fp.third_person { cam.rotation * THIRD_PERSON } else { Vec3::ZERO };
             }
         }
     }
@@ -197,6 +219,11 @@ fn place_on_ground(time: Res<Time>, terrain: Res<Terrain>, mut players: Query<(&
 }
 
 fn toggle_fly(keys: Res<ButtonInput<KeyCode>>, mut players: Query<&mut FirstPerson>) {
+    if keys.just_pressed(KeyCode::KeyV) {
+        for mut fp in &mut players {
+            fp.third_person = !fp.third_person;
+        }
+    }
     if keys.just_pressed(KeyCode::KeyF) {
         for mut fp in &mut players {
             fp.flying = !fp.flying;

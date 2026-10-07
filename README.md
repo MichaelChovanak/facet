@@ -10,7 +10,7 @@ cargo test -p facet            # engine tests
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
 to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
-1–6 to pick a material · G to toggle paint mode · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw a weapon, **1/2/3** sword / spear / bow: the dot in the crosshair ring is your hand. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or flick to draw the bow.
+1–6 to pick a material · G to toggle paint mode · **V** third person · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw a weapon, **1/2/3** sword / spear / bow: the dot in the crosshair ring is your hand. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or flick to draw the bow.
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
@@ -185,6 +185,18 @@ the weapon in a hand you steer with the mouse.
   turns at only `ENGAGED_LOOK_SCALE` (35%), so mouse travel goes into the
   hand. A and D also drift the elbow.
 - **Weapons:** Tab draws or sheathes; 1, 2 and 3 pick the sword, spear or bow.
+- **Player body** (`human::PlayerBody`): the player is a knight. Its
+  body is a human that follows the player and is posed from the player's
+  own `Combat` through the same arm IK (`pose_armed`) that warriors use,
+  with the weapon placed from the real eye (`Armed::eye`). So the swing you
+  see in first person is the swing others see. First person hides the head,
+  and the body's arm and sword replace the old floating forearm and sword
+  (the bow still uses the viewmodel). Looking down, the body slides back
+  under the camera (`PLAYER_LOOK_DOWN_LEAN`) so the chest doesn't fill the
+  view. Crouching drops the hips with leg IK. There's no strike footwork
+  for the player. **V** toggles an over-the-shoulder third-person camera
+  (`--third` starts in it). Strikes are always wielded from the eye
+  (`FirstPerson::eye`), not from the camera.
 - **Sword:** idle, the blade points toward the dot, tilting 0→90° off
   straight ahead as the dot moves out to `HAND_MAX_RADIUS` (0.22 m). Hold LMB
   to grip:

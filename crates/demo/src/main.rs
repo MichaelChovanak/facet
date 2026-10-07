@@ -228,6 +228,8 @@ fn spawn_player(mut commands: Commands) {
     let fp = FirstPerson {
         yaw: arg("--yaw").unwrap_or(0.0),
         pitch: arg("--pitch").unwrap_or(-0.15),
+        // --third: start with the camera over the shoulder (V toggles).
+        third_person: std::env::args().any(|a| a == "--third"),
         ..default()
     };
     let x = arg("--x").unwrap_or(0.0);

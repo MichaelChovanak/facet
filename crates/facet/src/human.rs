@@ -151,7 +151,11 @@ impl Plugin for HumanPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, flee, drift_shroud)).add_systems(
             Update,
-            (animate_humans, crate::armed::think_and_strike, pose_armed).chain().after(CreatureSet),
+            (attach_player_body, sync_player_body, animate_humans, crate::armed::think_and_strike, pose_armed)
+                .chain()
+                .after(CreatureSet)
+                .after(crate::combat::CombatSet)
+                .after(crate::player::PlayerSet),
         );
     }
 }
@@ -691,11 +695,11 @@ pub(crate) fn torso_turn(combat: &crate::combat::Combat, pitch: f32) -> (f32, f3
 /// eye frame (as in first person); the arm reaches it with two-bone IK,
 /// elbow down and out. `torso_m` is the torso's model-space transform after
 /// the twist and lean.
-pub(crate) fn solve_arm(combat: &crate::combat::Combat, pitch: f32, scale: f32, rig_shoulder: Vec2, torso_m: Transform) -> ArmSolve {
+pub(crate) fn solve_arm(combat: &crate::combat::Combat, pitch: f32, scale: f32, eye: Vec3, rig_shoulder: Vec2, torso_m: Transform) -> ArmSolve {
     let eye_rot = Quat::from_rotation_x(pitch);
     let (hand_v, rot_v) = weapon_pose(combat);
     // View space (meters) → model space.
-    let target = EYE + eye_rot * (hand_v / scale);
+    let target = eye + eye_rot * (hand_v / scale);
     let side = 1.0; // right
     let mut shoulder = torso_m.transform_point(Vec3::new(rig_shoulder.x * side, rig_shoulder.y, 0.0));
 
@@ -737,6 +741,10 @@ pub(crate) const RIG_SHOULDER: Vec2 = RIG.shoulder;
 /// the aim, right arm reaching the weapon (see `solve_arm`).
 fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut Transform, Without<Human>>) {
     for (a, h, root) in &armed {
+        // Weapon put away (the player's Tab): arms hang as in the walk.
+        if !a.combat.enabled {
+            continue;
+        }
         let scale = root.scale.y.max(0.1);
         let (twist, lean) = torso_turn(&a.combat, a.pitch);
         if let Ok(mut t) = joints.get_mut(h.torso) {
@@ -748,7 +756,7 @@ fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut
         }
         let (Ok(pelvis), Ok(torso)) = (joints.get(h.pelvis).copied(), joints.get(h.torso).copied()) else { continue };
         let torso_m = pelvis.mul_transform(torso);
-        let arm = solve_arm(&a.combat, a.pitch, scale, h.rig.shoulder, torso_m);
+        let arm = solve_arm(&a.combat, a.pitch, scale, a.eye, h.rig.shoulder, torso_m);
 
         let upper_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.elbow - arm.shoulder).normalize_or(Vec3::NEG_Y));
         let fore_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.fist - arm.elbow).normalize_or(Vec3::NEG_Y));
@@ -782,6 +790,102 @@ const FIGHT_HIP_FLEX: f32 = 0.24;
 const FIGHT_KNEE: f32 = 0.5;
 /// Knee joint to the bottom of the boot (model units).
 const SHIN_TO_SOLE: f32 = 0.495;
+
+/// The player's own body: a human that stands where the player stands,
+/// posed from the player's weapon (`Combat`) and movement. In first person
+/// its head is hidden and its arm and weapon are the viewmodel; V shows it
+/// from behind.
+#[derive(Component)]
+pub struct PlayerBody {
+    pub player: Entity,
+    /// Horizontal velocity (m/s, world).
+    velocity: Vec3,
+    /// How far the hips drop for a crouch (model units).
+    crouch: f32,
+}
+
+/// The player's look: a knight.
+fn player_look() -> HumanLook {
+    let mut rng = Rng(0x5eed_f00d);
+    HumanLook { height: 1.0, ..HumanLook::random(&mut rng) }.with_headgear(Headgear::KnightHelm)
+}
+
+/// Give each new player a body (armed with the player's current weapon).
+fn attach_player_body(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    assets: Res<HumanAssets>,
+    combat: Res<crate::combat::Combat>,
+    players: Query<(Entity, &Transform), Added<crate::player::FirstPerson>>,
+) {
+    for (player, tf) in &players {
+        let body = spawn_human(&mut commands, &mut meshes, &assets, tf.translation, player_look(), 0.0, 0);
+        // Not a creature (it goes where the player goes) and not a target
+        // (the player's own strikes would hit it).
+        commands.entity(body).remove::<(Creature, Hittable)>().insert((PlayerBody { player, velocity: Vec3::ZERO, crouch: 0.0 }, Visibility::Inherited));
+        arm_human(&mut commands, body, &assets, combat.weapon, 0);
+    }
+}
+
+/// How far (m) the player's body slides back under the camera looking
+/// straight down.
+const PLAYER_LOOK_DOWN_LEAN: f32 = 0.3;
+
+/// Body scale for the player: its standing eye (with the stance's knee bend)
+/// at the player's standing eye height.
+fn player_body_scale(fp: &crate::player::FirstPerson) -> f32 {
+    let (splay, flex, knee) = (STANCE_SPLAY, STANCE_HIP_FLEX, STANCE_KNEE);
+    let sink = RIG.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
+    fp.standing_eye() / (EYE.y - sink)
+}
+
+/// Put the player's body where the player is and hand it the player's
+/// weapon state, aim and movement.
+#[allow(clippy::type_complexity)]
+fn sync_player_body(
+    time: Res<Time>,
+    combat: Res<crate::combat::Combat>,
+    assets: Res<HumanAssets>,
+    players: Query<(&crate::player::FirstPerson, &Transform)>,
+    mut bodies: Query<(&mut PlayerBody, &mut Armed, &mut Transform, &Human), Without<crate::player::FirstPerson>>,
+    mut parts: Query<(&mut Visibility, Option<&mut Mesh3d>), Without<PlayerBody>>,
+) {
+    let dt = time.delta_secs();
+    for (mut body, mut armed, mut tf, h) in &mut bodies {
+        let Ok((fp, feet)) = players.get(body.player) else { continue };
+        let scale = player_body_scale(fp);
+        // The eye column over the feet (the rig's eye is a little forward).
+        // Looking down, the eye leans out over the chest (the body slides
+        // back under the camera) so the chest doesn't fill the view.
+        let lean = PLAYER_LOOK_DOWN_LEAN * (-fp.pitch.sin()).max(0.0);
+        tf.rotation = feet.rotation;
+        tf.translation = feet.translation - feet.rotation * Vec3::new(0.0, 0.0, EYE.z * scale - lean);
+        tf.scale = Vec3::splat(scale);
+        body.velocity = if fp.flying { Vec3::ZERO } else { fp.velocity.with_y(0.0) };
+        let view_eye = if fp.view_eye.is_finite() { fp.view_eye } else { fp.eye_height() };
+        body.crouch = ((fp.standing_eye() - view_eye) / scale).max(0.0);
+
+        // Same weapon state as the player's; posed from the real eye.
+        armed.combat = combat.clone();
+        armed.pitch = fp.pitch;
+        armed.eye = Vec3::new(0.0, view_eye / scale, EYE.z - lean / scale);
+        let fighting = if combat.enabled && combat.engaged() { 1.0 } else { 0.0 };
+        armed.fight += (fighting - armed.fight) * (1.0 - (-8.0 * dt).exp());
+        if let Ok((mut vis, mesh)) = parts.get_mut(armed.visual) {
+            *vis = if combat.enabled && combat.weapon != WeaponKind::Bow { Visibility::Inherited } else { Visibility::Hidden };
+            if let Some(mut mesh) = mesh {
+                let want = if combat.weapon == WeaponKind::Spear { &assets.spear } else { &assets.sword };
+                if mesh.0 != *want {
+                    mesh.0 = want.clone();
+                }
+            }
+        }
+        // First person: no head in front of the camera.
+        if let Ok((mut vis, _)) = parts.get_mut(h.head) {
+            *vis = if fp.third_person { Visibility::Inherited } else { Visibility::Hidden };
+        }
+    }
+}
 
 /// Step the feet for one frame of footwork. `velocity` is the body's (model
 /// units/s, body frame: x right, y forward); planted feet hold their spot on
@@ -879,19 +983,31 @@ impl Leg {
 }
 
 /// Walk cycle driven by the creature's speed, blending to a breathing idle.
-fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Transform, Option<&Armed>)>, mut joints: Query<&mut Transform, Without<Human>>) {
+#[allow(clippy::type_complexity)]
+fn animate_humans(
+    time: Res<Time>,
+    mut humans: Query<(&mut Human, Option<&Creature>, Option<&PlayerBody>, &Transform, Option<&Armed>)>,
+    mut joints: Query<&mut Transform, Without<Human>>,
+) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
-    for (mut h, c, root, armed) in &mut humans {
+    for (mut h, creature, body, root, armed) in &mut humans {
         let r = h.rig;
+        let (velocity, strafing) = match (creature, body) {
+            (Some(c), _) => (c.velocity, c.strafing),
+            (None, Some(b)) => (b.velocity, false),
+            _ => (Vec3::ZERO, false),
+        };
+        // The player crouching: the hips drop with the camera (model units).
+        let crouch = body.map_or(0.0, |b| b.crouch);
         // Speed in the model's own units, so short legs patter faster.
-        let speed = c.velocity.length() / root.scale.y.max(0.1);
+        let speed = velocity.length() / root.scale.y.max(0.1);
         let f = armed.map_or(0.0, |a| a.fight);
         let scale = root.scale.y.max(0.1);
         // Footwork (a fighter stepping while facing its foe): no walk cycle;
         // the feet stay planted and step one at a time (`step_feet`).
-        let footwork = c.strafing;
-        let local = root.rotation.inverse() * c.velocity / scale;
+        let footwork = strafing;
+        let local = root.rotation.inverse() * velocity / scale;
         if footwork {
             let half_width = Leg::stance(&r, 1.0, FIGHT_SPLAY, FIGHT_HIP_FLEX, FIGHT_KNEE).sole.x;
             step_feet(&mut h.feet, Vec2::new(local.x, -local.z), armed.and_then(|a| a.footstep()), half_width, scale, dt);
@@ -937,6 +1053,10 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
             let extra = (0..2).map(|i| legs[i].drop_for(h.feet[i].offset)).fold(0.0f32, f32::max);
             sink += (extra * 0.6).min(0.14);
         }
+        // Crouching: the feet stay on the ground (leg IK) under the dropped
+        // hips, the walk fading into a crouched shuffle.
+        let stepping = stepping || crouch > 0.005;
+        sink += crouch;
 
         let set = |joints: &mut Query<&mut Transform, Without<Human>>, e: Entity, rot: Quat| {
             if let Ok(mut tf) = joints.get_mut(e) {
@@ -947,7 +1067,7 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
             tf.translation.y = r.hip_height - sink + bob * (-0.015 * walk + 0.035 * walk * (2.0 * p).cos().abs());
             tf.rotation = Quat::from_rotation_y(0.08 * walk * p.sin());
         }
-        set(&mut joints, h.torso, Quat::from_rotation_y(-0.12 * walk * p.sin()) * Quat::from_rotation_x(0.04 * walk + 0.01 * breathe));
+        set(&mut joints, h.torso, Quat::from_rotation_y(-0.12 * walk * p.sin()) * Quat::from_rotation_x(0.04 * walk + 0.01 * breathe + 0.35 * crouch));
         // Idle: a slow look around.
         let look = (t * 0.31 + h.seed).sin() * 0.35 * (1.0 - walk);
         set(&mut joints, h.head, Quat::from_rotation_y(look) * Quat::from_rotation_x(-0.03 * walk));
