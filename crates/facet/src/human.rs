@@ -668,13 +668,19 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             // Thigh: quads (outer sweep, the teardrop on the inside above the
             // knee), hamstrings behind, kneecap. The knee stays thick.
             p.thigh.limb(
-                Vec3::Y * 0.07,
+                // Starts wide and sunk inside the pelvis, so the leg grows
+                // out of the hip and under the glute with no pinch.
+                Vec3::Y * 0.1,
                 Vec3::Y * -0.48,
-                10,
-                10,
+                14,
+                12,
                 1.0,
-                &[(0.0, 0.045), (0.12, 0.075), (0.26, 0.086), (0.62, 0.07), (0.86, 0.06), (1.0, 0.06)],
+                &[(0.0, 0.09), (0.18, 0.092), (0.32, 0.088), (0.64, 0.07), (0.87, 0.06), (1.0, 0.06)],
                 &[
+                    // Fullness at the back top, blending up into the glute,
+                    // and at the outer hip.
+                    Bulge::new((0.0, 0.17, 0.4), back + out * 0.25, 0.9, 0.035),
+                    Bulge::new((0.0, 0.15, 0.36), out, 0.8, 0.016),
                     Bulge::new((0.05, 0.45, 0.85), front_dir, 1.1, 0.044),
                     Bulge::new((0.15, 0.5, 0.78), out + front_dir * 0.2, 0.7, 0.031),
                     Bulge::new((0.55, 0.78, 0.94), -out + front_dir * 0.7, 0.6, 0.037),
