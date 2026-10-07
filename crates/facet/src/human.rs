@@ -739,6 +739,15 @@ fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut
     }
 }
 
+/// Standing stance: thighs angled out (rad; ~6 cm wider per foot), hips
+/// flexed forward, knees bent (twice the hip flex keeps the knee over the
+/// toes).
+const STANCE_SPLAY: f32 = 0.12;
+const STANCE_HIP_FLEX: f32 = 0.12;
+const STANCE_KNEE: f32 = 0.26;
+/// Knee joint to the bottom of the boot (model units).
+const SHIN_TO_SOLE: f32 = 0.495;
+
 /// Walk cycle driven by the creature's speed, blending to a breathing idle.
 fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Transform)>, mut joints: Query<&mut Transform, Without<Human>>) {
     let dt = time.delta_secs();
@@ -753,6 +762,13 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
         let breathe = (t * 1.7 + h.seed).sin();
         // Bob in proportion to leg length.
         let bob = r.hip_height / 0.94;
+        // Standing stance (blends out as the walk takes over): feet a little
+        // apart (thighs angled out, shins kept vertical so the soles stay
+        // flat), knees softly bent over the toes, pelvis lowered by exactly
+        // what the bent legs lose so the feet stay on the ground.
+        let st = 1.0 - walk;
+        let (splay, flex, knee) = (STANCE_SPLAY * st, STANCE_HIP_FLEX * st, STANCE_KNEE * st);
+        let sink = r.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
 
         let set = |joints: &mut Query<&mut Transform, Without<Human>>, e: Entity, rot: Quat| {
             if let Ok(mut tf) = joints.get_mut(e) {
@@ -760,7 +776,7 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
             }
         };
         if let Ok(mut tf) = joints.get_mut(h.pelvis) {
-            tf.translation.y = r.hip_height + bob * (-0.015 * walk + 0.035 * walk * (2.0 * p).cos().abs());
+            tf.translation.y = r.hip_height - sink + bob * (-0.015 * walk + 0.035 * walk * (2.0 * p).cos().abs());
             tf.rotation = Quat::from_rotation_y(0.08 * walk * p.sin());
         }
         set(&mut joints, h.torso, Quat::from_rotation_y(-0.12 * walk * p.sin()) * Quat::from_rotation_x(0.04 * walk + 0.01 * breathe));
@@ -769,13 +785,16 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
         set(&mut joints, h.head, Quat::from_rotation_y(look) * Quat::from_rotation_x(-0.03 * walk));
         for i in 0..2 {
             let leg = p + i as f32 * std::f32::consts::PI;
+            let side = if i == 0 { -1.0 } else { 1.0 };
             // Legs swing forward (+x rotation moves the foot toward -Z); the
             // knee folds while the leg comes through, straight when planted.
-            set(&mut joints, h.hips[i], Quat::from_rotation_x(0.5 * walk * leg.sin()));
+            // The stance angles the thigh out and forward; the knee undoes
+            // that so the shin only leans back by the knee bend.
+            set(&mut joints, h.hips[i], Quat::from_rotation_z(splay * side) * Quat::from_rotation_x(flex + 0.5 * walk * leg.sin()));
             let fold = (leg + 1.2).sin().max(0.0);
-            set(&mut joints, h.knees[i], Quat::from_rotation_x(-(0.05 + 0.95 * fold) * walk - 0.03));
+            let stance_knee = Quat::from_rotation_x(-flex) * Quat::from_rotation_z(-splay * side) * Quat::from_rotation_x(flex - knee);
+            set(&mut joints, h.knees[i], stance_knee * Quat::from_rotation_x(-(0.05 + 0.95 * fold) * walk - 0.03 * walk));
             // Arms swing opposite to the leg on the same side.
-            let side = if i == 0 { -1.0 } else { 1.0 };
             set(&mut joints, h.shoulders[i], Quat::from_rotation_z(r.arm_out * side) * Quat::from_rotation_x(-0.45 * walk * leg.sin() + 0.02 * breathe));
             set(&mut joints, h.elbows[i], Quat::from_rotation_x(0.2 + 0.35 * walk));
         }

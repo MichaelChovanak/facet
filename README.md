@@ -113,7 +113,10 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   the teardrop above the knee on the inside), hamstrings, calves and shins;
   biceps, triceps and forearms; pecs, traps, lats and rounded glutes. The
   thighs start inside the pelvis so the legs grow out of the hips. A
-  wrap-around belt, wristbands and boots. Torso and limbs are muscled tubes
+  wrap-around belt, wristbands and boots. Standing, they take a natural
+  stance (`STANCE_*`): feet about 6 cm wider each, knees softly bent over
+  the toes, pelvis lowered to keep the feet planted; it blends out into the
+  walk cycle. Torso and limbs are muscled tubes
   (below), built per side so inner and outer muscles sit correctly.
 - **Headgear** (`Headgear`) instead of faces. Villagers wear one of:
   - `KnightHelm`: a faceted steel great helm with an eye slit, a ridge down
