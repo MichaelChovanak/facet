@@ -109,34 +109,23 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   (`HumanLook::random`). The jointed rig (pelvis, torso, head,
   shoulders/elbows, hips/knees) is driven by a walk cycle that blends to a
   breathing, looking-around idle.
-- **Body styles** (`HumanStyle`): five takes on the same rig, for picking an
-  art direction. Each sets its own proportions (`Rig`), part meshes and face.
-  The cartoon styles also get punchier clothes and hair colors.
-  - `Plain`: the original, roughly realistic proportions.
-  - `Chibi`: a huge round head (about a third of the height), stubby limbs,
-    big eyes, blush.
-  - `Bean`: one egg-shaped body with the face on it, nub arms, big round feet,
-    a beanie.
-  - `Heroic`: athletic V-taper with modeled muscles: quads (with the
-    teardrop above the knee on the inside), hamstrings, calves and shins;
-    biceps, triceps and forearms; pecs, traps, lats and glutes. A rounded
-    pelvis with a wrap-around belt. The head is one sculpted tube (cheekbones,
-    brow ridge, back of the skull) plus flat-planed solids (`MeshBuilder::band`)
-    for the hard forms: a jaw traced from its outline and a wedge nose with almond eyes
-    (colored irises, `HumanLook::eyes`), lids, tapered brows, ears, lips and
-    a hair cap with a smooth hairline. Wristbands and boots.
-  - **Headgear** (`Headgear`, Heroic only): the face is no longer the default
-    look. Villagers wear one of:
-    - `KnightHelm`: a faceted steel great helm with an eye slit, a ridge down
-      the front, breathing holes and brass trim.
-    - `RiceHat`: a woven straw cone (alternating shades read as weaving) over
-      a black head shrouded in fog. 64 translucent black motes
-      (`ShroudMote`) orbit, rise and pulse around it every frame
-      (`drift_shroud`), some trailing below the brim.
-    - `Face`: the sculpted bare face, kept for reference. Torso and limbs are muscled tubes (see
-    below), built per side so inner and outer muscles sit correctly.
-  - `Toy`: a figurine with a cylinder head, block torso, peg limbs, dot eyes
-    and a smile.
+- **Build:** athletic "heroic" proportions with modeled muscles: quads (with
+  the teardrop above the knee on the inside), hamstrings, calves and shins;
+  biceps, triceps and forearms; pecs, traps, lats and rounded glutes. The
+  thighs start inside the pelvis so the legs grow out of the hips. A
+  wrap-around belt, wristbands and boots. Torso and limbs are muscled tubes
+  (below), built per side so inner and outer muscles sit correctly.
+- **Headgear** (`Headgear`) instead of faces. Villagers wear one of:
+  - `KnightHelm`: a faceted steel great helm with an eye slit, a ridge down
+    the front, breathing holes and brass trim.
+  - `RiceHat`: a woven straw cone (alternating shades read as weaving) over a
+    black head shrouded in fog. 64 translucent black motes (`ShroudMote`)
+    orbit, rise and pulse around it every frame (`drift_shroud`), some
+    trailing below the brim.
+  - `Face`: the bare sculpted face, kept for reference. A head tube
+    (cheekbones, brow ridge, back of the skull) plus flat-planed solids for a
+    jaw and a wedge nose; almond eyes with colored irises
+    (`HumanLook::eyes`), lids, brows, ears, lips and a hair cap.
 
   **Muscled tubes** (`MeshBuilder::limb` + `Bulge`, `lowpoly.rs`): one
   continuous surface of rings along a spine. Its cross-section follows a
@@ -144,13 +133,13 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   it over part of the length (start, peak, end), facing one direction, spread
   some angle around. Muscles blend into each other without the creases that
   overlapping blobs leave. Color can change by position along the length
-  (sleeves, wristbands). `Tube::point` finds a point on the surface, for
-  placing features such as eyes on a sculpted face.
+  (sleeves, wristbands). `Tube::point` finds a point on the surface.
+  **Flat-planed solids** (`MeshBuilder::band`) join two outlines with flat
+  faces, for hard forms such as a jaw or a nose.
 
-  Demo: the five villagers get one style each; `--style NAME` makes them all
-  one style; `--styles` lines one of each up facing the camera (five of one style with
-  `--style NAME`; `--face R` turns them R radians to show the side; `--dist D` stands
-  them D m away, e.g. 1.1 for faces; `--headgear helm|ricehat|face`).
+  Demo: `--styles` lines five villagers up facing the camera; `--face R` turns
+  them R radians to show the side, `--dist D` stands them D m away (e.g. 1.1
+  for heads), `--headgear helm|ricehat|face` picks their headgear.
 - **Slime** (`slime.rs`): the first enemy. Its body is a chain of metaballs
   re-meshed every frame with the same marching cubes as the world, at 10 cm
   cells. It moves one reach at a time:

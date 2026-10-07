@@ -263,15 +263,12 @@ fn spawn_creatures(
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0, 60.0, z0 - 2.2), 1.3, 101);
         return;
     }
-    let forced = std::env::args().skip_while(|a| a != "--style").nth(1).and_then(|n| facet::human::HumanStyle::from_name(&n));
-    // --styles: one villager of each body style in a row facing the camera
-    // (or five of one style with --style NAME).
+    // --styles: five villagers in a row facing the camera (for comparing looks).
     if std::env::args().any(|a| a == "--styles") {
-        let styles = facet::human::HumanStyle::ALL.map(|s| forced.unwrap_or(s));
         let headgear = std::env::args().skip_while(|a| a != "--headgear").nth(1).and_then(|n| facet::human::Headgear::from_name(&n));
-        for (i, style) in styles.into_iter().enumerate() {
-            let x = (i as f32 - (styles.len() - 1) as f32 * 0.5) * 1.15;
-            let mut look = facet::human::HumanLook::random(&mut rng).with_style(style);
+        for i in 0..5 {
+            let x = (i as f32 - 2.0) * 1.15;
+            let mut look = facet::human::HumanLook::random(&mut rng);
             if let Some(h) = headgear {
                 look = look.with_headgear(h);
             }
@@ -312,10 +309,8 @@ fn spawn_creatures(
         });
         return;
     }
-    // One villager per body style, or all one style with --style NAME.
     for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {
-        let style = forced.unwrap_or(facet::human::HumanStyle::ALL[i % facet::human::HumanStyle::ALL.len()]);
-        let look = facet::human::HumanLook::random(&mut rng).with_style(style);
+        let look = facet::human::HumanLook::random(&mut rng);
         facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
     }
     for (i, (x, z, size)) in [(-4.0, -15.0, 1.0), (5.0, -17.0, 0.8), (11.0, -11.0, 1.25)].into_iter().enumerate() {
