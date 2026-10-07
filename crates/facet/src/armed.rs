@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 
-use crate::combat::{Combat, CombatHit, Foe, HAND_MAX_RADIUS_GRIPPED, HAND_SENSITIVITY, Hittable, Strikes, WeaponKind, WieldInput, snapshot_targets};
+use crate::combat::{Combat, CombatHit, Foe, HAND_SENSITIVITY, Hittable, Strikes, WeaponKind, WieldInput, snapshot_targets};
 use crate::creature::Creature;
 use crate::human::{EYE, Flee};
 use crate::lowpoly::Rng;
@@ -24,6 +24,9 @@ pub struct Armed {
     pub pitch: f32,
     /// The held weapon's mesh entity (child of the human's root).
     pub visual: Entity,
+    /// Practice mode: ignore foes' distance and loop through every strike in
+    /// the library at a forward, upward and downward aim (the spar demo).
+    pub drill: bool,
     brain: Brain,
 }
 
@@ -32,7 +35,7 @@ impl Armed {
         let mut combat = Combat::default();
         combat.equip(weapon);
         combat.enabled = true;
-        Self { combat, pitch: 0.0, visual, brain: Brain { plan: Plan::Rest, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
+        Self { combat, pitch: 0.0, visual, drill: false, brain: Brain { plan: Plan::Rest, reps: 0, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
     }
 
     /// The eye frame (world) the weapon is wielded from: the head's eye
@@ -42,32 +45,82 @@ impl Armed {
     }
 }
 
+/// One step of a pre-designed strike: move the dot (the hand offset, as a
+/// player's mouse would) to `dot` over `moving` seconds with LMB `lmb`, then
+/// hold it there for `hold` seconds.
+#[derive(Clone, Copy, Debug)]
+pub struct Key {
+    pub dot: Vec2,
+    pub lmb: bool,
+    pub moving: f32,
+    pub hold: f32,
+}
+
+const fn key(x: f32, y: f32, lmb: bool, moving: f32, hold: f32) -> Key {
+    Key { dot: Vec2::new(x, y), lmb, moving, hold }
+}
+
+/// A pre-designed strike: input keyframes played through the shared weapon
+/// system. Everything is in the eye frame, so the same strike tilts with the
+/// aim (a level slash becomes a rising or falling one looking up or down).
+#[derive(Clone, Copy, Debug)]
+pub struct StrikeDef {
+    pub name: &'static str,
+    pub keys: &'static [Key],
+}
+
+/// Horizontal slash, left to right: draw the hand to the left so the blade
+/// points out to the left, grip, sweep the hand across to the right (the
+/// blade, rigid in the grip, sweeps level through the front), release.
+pub const HORIZONTAL_SLASH: StrikeDef = StrikeDef {
+    name: "horizontal slash",
+    keys: &[
+        // Ready: hand out left, blade level to the left.
+        key(-0.21, 0.0, false, 0.32, 0.12),
+        // Slash: grip and sweep across.
+        key(0.5, 0.0, true, 0.26, 0.06),
+        // Release and come back to guard.
+        key(REST_HAND.x, REST_HAND.y, false, 0.35, 0.0),
+    ],
+};
+
+/// The sword strikes the brain knows (the drill cycles through all of them).
+pub const SWORD_STRIKES: &[StrikeDef] = &[HORIZONTAL_SLASH];
+
+/// Spear thrust: hold LMB and drag the hand down and back to pull the spear
+/// back, then release (the thrust itself is automatic).
+pub const SPEAR_THRUST: StrikeDef = StrikeDef { name: "spear thrust", keys: &[key(0.06, -0.4, true, 0.3, 0.1), key(0.0, 0.0, false, 0.05, 0.5)] };
+
+/// The drill's aims: forward, up, down (rad of pitch).
+const DRILL_PITCHES: [f32; 3] = [0.0, 0.35, -0.45];
+
 /// What the brain is doing with the hand right now.
 #[derive(Clone, Copy, Debug)]
 enum Plan {
-    /// No foe close enough: weapon carried low.
+    /// No foe close enough: guard.
     Rest,
-    /// Moving the hand to where the attack starts (no LMB yet).
-    Wind { left: f32, from: Vec2, to: Vec2 },
-    /// LMB held, hand sweeping `from` → `to` over `dur` (sword), or dragged
-    /// out and held (spear charge).
-    Strike { t: f32, dur: f32, from: Vec2, to: Vec2 },
-    /// LMB released; wait before the next attack.
+    /// Playing `strike`'s keys: at key `key`, `t` seconds in, having started
+    /// the move from `from`.
+    Play { strike: StrikeDef, key: usize, t: f32, from: Vec2 },
+    /// Strike done; wait before the next.
     Recover { left: f32 },
 }
 
 struct Brain {
     plan: Plan,
+    /// Strikes finished (the drill uses it to pick the strike and aim).
+    reps: usize,
     rng: Rng,
 }
+
+/// Guard: the dot up and a little left, so the blade stands up, tilted left.
+pub const REST_HAND: Vec2 = Vec2::new(-0.07, 0.205);
 
 /// How close a foe must be (horizontally, m) to attack it / to notice it.
 const ENGAGE: f32 = 1.45;
 const NOTICE: f32 = 9.0;
 /// Where to stand from the foe's center (m).
 const STANDOFF: f32 = 1.05;
-/// Hand goal while resting: weapon carried low and forward.
-const REST_HAND: Vec2 = Vec2::new(0.03, -0.2);
 
 /// Pick foes, steer toward them, and wield: decide this frame's mouse / LMB,
 /// then step the shared weapon state machine from the eye frame.
@@ -117,12 +170,16 @@ pub fn think_and_strike(
         } else if flee.is_none() {
             c.chase = None;
         }
+        if a.drill {
+            engaged = true;
+            want_pitch = DRILL_PITCHES[(a.brain.reps / SWORD_STRIKES.len().max(1)) % DRILL_PITCHES.len()];
+        }
         a.pitch += (want_pitch - a.pitch) * (6.0 * dt).min(1.0);
 
         let weapon = a.combat.weapon;
         let input = {
-            let Armed { combat, brain, .. } = &mut *a;
-            brain.wield(weapon, combat.hand_offset, engaged, dt)
+            let Armed { combat, brain, drill, .. } = &mut *a;
+            brain.wield(weapon, combat.hand_offset, engaged, *drill, dt)
         };
         let view = a.view(&tf);
         let mut arrows = Vec::new();
@@ -135,49 +192,108 @@ pub fn think_and_strike(
 impl Brain {
     /// This frame's input: mouse motion that moves the hand toward the
     /// plan's goal (exactly what a player's mouse would do), and LMB.
-    fn wield(&mut self, weapon: WeaponKind, hand: Vec2, engaged: bool, dt: f32) -> WieldInput {
+    fn wield(&mut self, weapon: WeaponKind, hand: Vec2, engaged: bool, drill: bool, dt: f32) -> WieldInput {
         // Advance the plan.
         self.plan = match self.plan {
-            Plan::Rest if engaged => self.new_attack(weapon),
+            Plan::Rest if engaged => self.next_strike(weapon, drill, hand),
             Plan::Rest => Plan::Rest,
-            Plan::Wind { left, from, to } if left > 0.0 => Plan::Wind { left: left - dt, from, to },
-            Plan::Wind { from, to, .. } => {
-                let dur = if weapon == WeaponKind::Spear { 0.4 } else { self.rng.range(0.24, 0.32) };
-                Plan::Strike { t: 0.0, dur, from, to }
+            Plan::Play { strike, key, t, from } => {
+                let k = strike.keys[key];
+                if t + dt < k.moving + k.hold {
+                    Plan::Play { strike, key, t: t + dt, from }
+                } else if key + 1 < strike.keys.len() {
+                    Plan::Play { strike, key: key + 1, t: 0.0, from: k.dot }
+                } else {
+                    self.reps += 1;
+                    Plan::Recover { left: if drill { 0.5 } else { self.rng.range(0.35, 0.8) } }
+                }
             }
-            Plan::Strike { t, dur, from, to } if t < dur + 0.06 => Plan::Strike { t: t + dt, dur, from, to },
-            Plan::Strike { .. } => Plan::Recover { left: self.rng.range(0.45, 0.9) },
             Plan::Recover { left } if left > 0.0 => Plan::Recover { left: left - dt },
-            Plan::Recover { .. } if engaged => self.new_attack(weapon),
+            Plan::Recover { .. } if engaged => self.next_strike(weapon, drill, hand),
             Plan::Recover { .. } => Plan::Rest,
         };
         // Where the hand should be, and whether LMB is held.
+        let rest = if weapon == WeaponKind::Spear { Vec2::ZERO } else { REST_HAND };
         let (goal, lmb, follow) = match self.plan {
-            Plan::Rest => (if weapon == WeaponKind::Spear { Vec2::ZERO } else { REST_HAND }, false, 5.0),
-            Plan::Wind { from, .. } => (from, false, 14.0),
-            Plan::Strike { t, dur, from, to } => match weapon {
-                // Spear: drag out and hold while LMB is down; release to thrust.
-                WeaponKind::Spear => (to, t < dur, 18.0),
-                _ => (from.lerp(to, (t / dur).min(1.0)), true, 40.0),
-            },
-            Plan::Recover { .. } => (Vec2::new(0.0, -0.08), false, 6.0),
+            Plan::Rest | Plan::Recover { .. } => (rest, false, 6.0),
+            Plan::Play { strike, key, t, from } => {
+                let k = strike.keys[key];
+                let u = if k.moving > 0.0 { (t / k.moving).min(1.0) } else { 1.0 };
+                // Ease in and out, like a wrist accelerating through a cut.
+                let u = u * u * (3.0 - 2.0 * u);
+                (from.lerp(k.dot, u), k.lmb, 60.0)
+            }
         };
         let step = (goal - hand) * (1.0 - (-follow * dt).exp());
         WieldInput { mouse: Vec2::new(step.x, -step.y) / HAND_SENSITIVITY, lmb, strafe: 0.0 }
     }
 
-    fn new_attack(&mut self, weapon: WeaponKind) -> Plan {
-        // Swing from one of the upper / side directions across the body.
-        let angles = [0.35f32, 0.8, 1.57, 2.35, 2.8, -0.2, 3.34];
-        let a = angles[(self.rng.next() as usize) % angles.len()] + self.rng.range(-0.15, 0.15);
-        let d = Vec2::new(a.cos(), a.sin());
-        match weapon {
-            WeaponKind::Spear => {
-                // Pull back toward one side; release thrusts at the crosshair.
-                let pull = Vec2::new(self.rng.range(-0.15, 0.15), -0.4).normalize() * 0.42;
-                Plan::Wind { left: 0.05, from: Vec2::ZERO, to: pull }
+    /// Pick the next strike: the drill cycles through the library in order;
+    /// in a fight, pick one at random.
+    fn next_strike(&mut self, weapon: WeaponKind, drill: bool, hand: Vec2) -> Plan {
+        let strike = match weapon {
+            WeaponKind::Spear => SPEAR_THRUST,
+            _ if drill => SWORD_STRIKES[self.reps % SWORD_STRIKES.len()],
+            _ => SWORD_STRIKES[self.rng.next() as usize % SWORD_STRIKES.len()],
+        };
+        Plan::Play { strike, key: 0, t: 0.0, from: hand }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::combat::{SwingPhase, weapon_pose};
+    use crate::generate::Flat;
+    use crate::mesher::MeshSettings;
+
+    /// Play a strike through the brain and the shared weapon system (no
+    /// terrain loaded, nothing to hit) and record the blade direction in
+    /// the eye frame on every frame the sword is gripped.
+    fn gripped_blades(strike: StrikeDef) -> Vec<Vec3> {
+        let mut terrain = Terrain::new(Arc::new(Flat { height: -100.0 }), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
+        let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
+        let view = GlobalTransform::IDENTITY;
+        let dt = 1.0 / 60.0;
+        let mut blades = Vec::new();
+        // Settle into guard, then play the strike.
+        for frame in 0..400 {
+            let brain = &mut armed.brain;
+            if frame == 60 {
+                brain.plan = Plan::Play { strike, key: 0, t: 0.0, from: armed.combat.hand_offset };
             }
-            _ => Plan::Wind { left: self.rng.range(0.22, 0.32), from: d * 0.2, to: -d * HAND_MAX_RADIUS_GRIPPED * 0.92 },
+            let input = brain.wield(WeaponKind::Sword, armed.combat.hand_offset, false, false, dt);
+            let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+            let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
+            armed.combat.step(input, dt, &view, &mut world);
+            if armed.combat.swing == SwingPhase::Active {
+                blades.push(weapon_pose(&armed.combat).1 * Vec3::Y);
+            }
         }
+        blades
+    }
+
+    #[test]
+    fn guard_holds_the_blade_up_and_a_little_left() {
+        let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
+        armed.combat.hand_offset = REST_HAND;
+        let blade = weapon_pose(&armed.combat).1 * Vec3::Y;
+        assert!(blade.y > 0.9 && blade.x < -0.05, "guard blade {blade}");
+    }
+
+    #[test]
+    fn horizontal_slash_sweeps_level_from_left_to_right() {
+        let blades = gripped_blades(HORIZONTAL_SLASH);
+        assert!(blades.len() > 10, "the sword should be gripped for the slash ({} frames)", blades.len());
+        let (first, last) = (blades[0], blades[blades.len() - 1]);
+        assert!(first.x < -0.8, "starts pointing left: {first}");
+        assert!(last.x > 0.3, "ends pointing right: {last}");
+        for b in &blades {
+            assert!(b.y.abs() < 0.3, "stays level in the eye frame: {b}");
+        }
+        // It passes through the front (blade pointing ahead).
+        assert!(blades.iter().any(|b| b.z < -0.9), "never points ahead: {blades:?}");
     }
 }

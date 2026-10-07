@@ -263,13 +263,18 @@ fn spawn_creatures(
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0, 60.0, z0 - 2.2), 1.3, 101);
         return;
     }
-    // --spar: an armed human practicing on a training dummy, side-on to the
-    // camera (--weapon spear for a spear).
+    // --spar: an armed human drilling its pre-designed strikes (forward, up,
+    // down) on a training dummy, side-on to the camera (--weapon spear for a
+    // spear).
     if std::env::args().any(|a| a == "--spar") {
         let spear = std::env::args().skip_while(|a| a != "--weapon").nth(1).is_some_and(|w| w == "spear");
         let weapon = if spear { facet::combat::WeaponKind::Spear } else { facet::combat::WeaponKind::Sword };
         let dist = arg("--dist").unwrap_or(3.2);
-        let at = Vec3::new(x0 - 0.55, 60.0, z0 - dist);
+        // --around R turns the pair R radians about their midpoint (0: side-on).
+        let around: f32 = arg("--around").unwrap_or(0.0);
+        let off = Vec3::new(around.cos(), 0.0, around.sin()) * 0.55;
+        let mid = Vec3::new(x0, 60.0, z0 - dist);
+        let at = mid - off;
         let look = facet::human::HumanLook::random(&mut rng);
         let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, at, look, 0.0, 1);
         let mut c = facet::creature::Creature::new(at.with_y(0.0), 0.0, 1.4, 1);
@@ -277,13 +282,19 @@ fn spawn_creatures(
         c.pause = 1e9;
         commands.entity(e).insert(c);
         facet::human::arm_human(&mut commands, e, &humans, weapon, 1);
+        // Cycle through the pre-designed strikes at a forward, up and down aim.
+        commands.queue(move |world: &mut World| {
+            if let Some(mut armed) = world.get_mut::<facet::armed::Armed>(e) {
+                armed.drill = true;
+            }
+        });
         // The dummy: a post with a crossbar.
         let mut b = facet::lowpoly::MeshBuilder::new();
         let wood = Color::srgb(0.5, 0.36, 0.22);
         b.prism(Vec3::ZERO, Vec3::Y * 1.55, 0.09, 0.08, 7, 1.0, wood);
         b.prism(Vec3::new(-0.35, 1.25, 0.0), Vec3::new(0.35, 1.25, 0.0), 0.05, 0.05, 6, 1.0, wood);
         b.blob(Vec3::Y * 1.6, Vec3::new(0.11, 0.13, 0.11), 0.06, 3, Color::srgb(0.78, 0.68, 0.45), |_| true);
-        let post = Vec3::new(x0 + 0.55, 60.0, z0 - dist);
+        let post = mid + off;
         let mut dummy = facet::creature::Creature::new(post.with_y(0.0), 0.0, 0.0, 99);
         dummy.pause = 1e9;
         commands.spawn((

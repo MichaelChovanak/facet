@@ -216,8 +216,23 @@ the weapon in a hand you steer with the mouse.
     (elbow down and out). The hand rests at chest height (`HAND_BASE`), so the
     arm is bent and relaxed from outside while first person shows the hand at
     the screen's lower right.
-  - Demo: villagers carry swords and spears; `--spar` puts one beside a
-    training dummy (`--weapon spear` for a spear).
+  - **Strike library:** attacks are pre-designed `StrikeDef`s, each a list of
+    `Key`s for the dot (where to move it, whether LMB is held, how long to
+    move, how long to hold), played back as mouse motion. They live in the eye
+    frame, so a strike tilts with the aim: a level slash becomes a rising or
+    falling one looking up or down.
+    - `HORIZONTAL_SLASH`: draw the hand left (blade out to the left), grip,
+      sweep the hand across to the right (the blade, rigid in the grip,
+      sweeps level through the front), release back to guard. Tests check
+      the blade stays within about 17° of level and goes left → ahead →
+      right.
+    - `SPEAR_THRUST`: drag down and back while holding LMB, release.
+  - **Guard:** at rest the dot sits up and a little left (`REST_HAND`), so
+    the blade stands upright, tilted left.
+  - Demo: villagers carry swords and spears. `--spar` has one drill every
+    strike in the library on a training dummy, cycling the aim forward, up
+    and down (`--weapon spear` for a spear, `--around R` turns the pair to
+    change the viewing angle).
 - **Reactions:** slimes squash, get knocked back and lose HP (3 × size). At
   zero they burst, splitting into two smaller slimes if they're big enough.
   Villagers get knocked back and flee for 4 s.
