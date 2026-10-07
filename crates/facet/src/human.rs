@@ -633,54 +633,97 @@ const FOREARM: f32 = 0.29;
 /// where `weapon_pose` puts it in the eye frame (as in first person), the
 /// torso twists toward the hand, and the right arm reaches it (two-bone IK,
 /// elbow down and out).
+/// The armed right arm, solved (model space).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ArmSolve {
+    pub shoulder: Vec3,
+    pub elbow: Vec3,
+    pub fist: Vec3,
+    pub weapon_rot: Quat,
+}
+
+impl ArmSolve {
+    /// Inside angle at the elbow (degrees): 180 = straight.
+    #[cfg(test)]
+    pub fn elbow_degrees(&self) -> f32 {
+        let (a, b) = ((self.shoulder - self.elbow).normalize_or_zero(), (self.fist - self.elbow).normalize_or_zero());
+        a.dot(b).clamp(-1.0, 1.0).acos().to_degrees()
+    }
+}
+
+/// Torso twist and lean for an armed pose: twist toward the hand (cutting
+/// across turns the chest), lean a quarter of the aim pitch.
+pub(crate) fn torso_turn(combat: &crate::combat::Combat, pitch: f32) -> (f32, f32) {
+    ((-combat.hand_offset.x * 0.9).clamp(-0.6, 0.6), pitch * 0.25)
+}
+
+/// Solve the right arm: the weapon goes where `weapon_pose` puts it in the
+/// eye frame (as in first person); the arm reaches it with two-bone IK,
+/// elbow down and out. `torso_m` is the torso's model-space transform after
+/// the twist and lean.
+pub(crate) fn solve_arm(combat: &crate::combat::Combat, pitch: f32, scale: f32, rig_shoulder: Vec2, torso_m: Transform) -> ArmSolve {
+    let eye_rot = Quat::from_rotation_x(pitch);
+    let (hand_v, rot_v) = weapon_pose(combat);
+    // View space (meters) → model space.
+    let target = EYE + eye_rot * (hand_v / scale);
+    let side = 1.0; // right
+    let mut shoulder = torso_m.transform_point(Vec3::new(rig_shoulder.x * side, rig_shoulder.y, 0.0));
+
+    // Reach: the shoulder can come forward a little; past that the arm
+    // straightens and the fist stops at full reach.
+    let reach = UPPER_ARM + FOREARM - 0.002;
+    let to = target - shoulder;
+    let excess = to.length() - reach;
+    if excess > 0.0 {
+        shoulder += to.normalize() * excess.min(0.08);
+    }
+    let to = target - shoulder;
+    let dist = to.length().clamp(0.05, reach);
+    let dir = to.normalize_or(Vec3::NEG_Y);
+    let fist = shoulder + dir * dist;
+    // Elbow: law of cosines, bending toward the pole (down, out, back).
+    let along = (UPPER_ARM * UPPER_ARM - FOREARM * FOREARM + dist * dist) / (2.0 * dist);
+    let lift = (UPPER_ARM * UPPER_ARM - along * along).max(0.0).sqrt();
+    let pole = Vec3::new(0.55 * side, -1.0, 0.45);
+    let bend = (pole - dir * pole.dot(dir)).normalize_or(Vec3::NEG_Y);
+    let elbow = shoulder + dir * along + bend * lift;
+    ArmSolve { shoulder, elbow, fist, weapon_rot: eye_rot * rot_v }
+}
+
+/// The torso's model-space transform when standing still (no walk cycle),
+/// after the armed twist and lean: for measuring arm poses in tests.
+#[cfg(test)]
+pub(crate) fn standing_torso(combat: &crate::combat::Combat, pitch: f32) -> Transform {
+    let (twist, lean) = torso_turn(combat, pitch);
+    let pelvis = Transform::from_translation(Vec3::Y * RIG.hip_height);
+    let torso = Transform::from_translation(Vec3::Y * RIG.torso_at).with_rotation(Quat::from_rotation_y(twist) * Quat::from_rotation_x(lean));
+    pelvis.mul_transform(torso)
+}
+
+#[cfg(test)]
+pub(crate) const RIG_SHOULDER: Vec2 = RIG.shoulder;
+
+/// Pose armed humans after the walk cycle: torso twist and lean, head on
+/// the aim, right arm reaching the weapon (see `solve_arm`).
 fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut Transform, Without<Human>>) {
     for (a, h, root) in &armed {
         let scale = root.scale.y.max(0.1);
-        let eye_rot = Quat::from_rotation_x(a.pitch);
-        let (hand_v, rot_v) = weapon_pose(&a.combat);
-        // View space (meters) → model space.
-        let hand = EYE + eye_rot * (hand_v / scale);
-        let weapon_rot = eye_rot * rot_v;
-
-        // Twist the torso toward the hand (cutting across turns the chest)
-        // and lean it a little with the aim; the head turns back onto the
-        // aim and tilts the rest of the way up or down.
-        let twist = (-a.combat.hand_offset.x * 0.9).clamp(-0.6, 0.6);
-        let lean = a.pitch * 0.25;
+        let (twist, lean) = torso_turn(&a.combat, a.pitch);
         if let Ok(mut t) = joints.get_mut(h.torso) {
             t.rotation = Quat::from_rotation_y(twist) * Quat::from_rotation_x(lean) * t.rotation;
         }
+        // The head turns back onto the aim and tilts the rest of the way.
         if let Ok(mut t) = joints.get_mut(h.head) {
             t.rotation = Quat::from_rotation_y(-twist) * Quat::from_rotation_x(a.pitch - lean);
         }
         let (Ok(pelvis), Ok(torso)) = (joints.get(h.pelvis).copied(), joints.get(h.torso).copied()) else { continue };
         let torso_m = pelvis.mul_transform(torso);
-        let side = 1.0; // right
-        let mut shoulder = torso_m.transform_point(Vec3::new(h.rig.shoulder.x * side, h.rig.shoulder.y, 0.0));
+        let arm = solve_arm(&a.combat, a.pitch, scale, h.rig.shoulder, torso_m);
 
-        // Reach: the shoulder can come forward a little; past that the arm
-        // straightens and the fist stops at full reach.
-        let reach = UPPER_ARM + FOREARM - 0.002;
-        let to = hand - shoulder;
-        let excess = to.length() - reach;
-        if excess > 0.0 {
-            shoulder += to.normalize() * excess.min(0.08);
-        }
-        let to = hand - shoulder;
-        let dist = to.length().clamp(0.05, reach);
-        let dir = to.normalize_or(Vec3::NEG_Y);
-        let fist = shoulder + dir * dist;
-        // Elbow: law of cosines, bending toward the pole (down, out, back).
-        let along = (UPPER_ARM * UPPER_ARM - FOREARM * FOREARM + dist * dist) / (2.0 * dist);
-        let lift = (UPPER_ARM * UPPER_ARM - along * along).max(0.0).sqrt();
-        let pole = Vec3::new(0.55 * side, -1.0, 0.45);
-        let bend = (pole - dir * pole.dot(dir)).normalize_or(Vec3::NEG_Y);
-        let elbow = shoulder + dir * along + bend * lift;
-
-        let upper_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (elbow - shoulder).normalize_or(Vec3::NEG_Y));
-        let fore_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (fist - elbow).normalize_or(Vec3::NEG_Y));
+        let upper_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.elbow - arm.shoulder).normalize_or(Vec3::NEG_Y));
+        let fore_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.fist - arm.elbow).normalize_or(Vec3::NEG_Y));
         if let Ok(mut t) = joints.get_mut(h.shoulders[1]) {
-            t.translation = torso_m.rotation.inverse() * (shoulder - torso_m.translation);
+            t.translation = torso_m.rotation.inverse() * (arm.shoulder - torso_m.translation);
             t.rotation = torso_m.rotation.inverse() * upper_rot;
         }
         if let Ok(mut t) = joints.get_mut(h.elbows[1]) {
@@ -689,8 +732,8 @@ fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut
         // The weapon in the fist (counter the root's scale so it matches
         // the hit tests, which work in meters).
         if let Ok(mut t) = joints.get_mut(a.visual) {
-            t.translation = fist;
-            t.rotation = weapon_rot;
+            t.translation = arm.fist;
+            t.rotation = arm.weapon_rot;
             t.scale = Vec3::splat(1.0 / scale);
         }
     }

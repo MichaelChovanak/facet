@@ -248,6 +248,16 @@ the weapon in a hand you steer with the mouse.
       before firing, so each swing is easy to read. It only returns to guard when nothing
       follows. A test checks the hand
       never passes back through guard between chained strikes.
+    - **Elbow:** as the dot moves away from center the hand also comes in
+      toward the body (`hand_pull`, up to `HAND_PULL` 12 cm at a strike's
+      starting radius), with the model elbow moving in with it so the blade
+      turns exactly as before. The body's elbow is bent (about 105-115°)
+      through every wind-up and extends to straight through the cut, like
+      the stab's draw-and-drive. Before this, a raised or wound-up hand sat
+      out of reach and the arm stayed locked straight. A test checks every
+      strike starts bent (< 135°), extends (> 160°) and never folds past
+      45°. `human::solve_arm` is the arm solver, shared by the pose system
+      and the test.
     - Every slash is the same shape (`slash!` macro: ready side → grip →
       sweep to the far side → release). A test checks each blade starts
       fully toward its ready side, passes straight ahead and ends about 36°

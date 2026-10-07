@@ -112,7 +112,7 @@ const SPEAR_STAB: StabSpec = StabSpec {
 };
 
 const SWORD_STAB: StabSpec =
-    StabSpec { length: SWORD_LENGTH, idle_radius: SWORD_STAB_RADIUS, charge_radius: 0.2, max_pullback: 0.3, thrust_dist: 0.42, hit_radius: 0.3 };
+    StabSpec { length: SWORD_LENGTH, idle_radius: SWORD_STAB_RADIUS, charge_radius: 0.2, max_pullback: 0.2, thrust_dist: 0.42, hit_radius: 0.3 };
 
 // ── Bow ────────────────────────────────────────────────────────────────────
 /// While drawing, dragging the dot out to this radius pulls the string fully back.
@@ -399,9 +399,23 @@ pub fn arm_positions(elbow_angle: f32, hand_offset: Vec2) -> (Vec3, Vec3, Vec3) 
     // forearm points forward: moving the hand any direction swings the
     // gripped blade cleanly along that line (an elbow off to the side would
     // roll the blade and bend vertical and diagonal cuts sideways).
-    let elbow = HAND_BASE + Vec3::new(elbow_angle.sin() * 0.12, (elbow_angle.cos() - 1.0) * 0.04, 0.17);
-    let hand = HAND_BASE + hand_offset.extend(0.0);
+    // As the hand moves away from center it also comes in toward the body
+    // (a raised or wound-up sword is held closer, elbow bent); the elbow
+    // comes in with it, so the forearm, and with it how the blade turns,
+    // is unchanged.
+    let pull = hand_pull(hand_offset);
+    let elbow = HAND_BASE + Vec3::new(elbow_angle.sin() * 0.12, (elbow_angle.cos() - 1.0) * 0.04, 0.17 + pull);
+    let hand = HAND_BASE + hand_offset.extend(pull);
     (shoulder, elbow, hand)
+}
+
+/// How far (m) the hand comes in toward the body for a given offset: none
+/// at center, `HAND_PULL` once the dot is out at a strike's starting radius.
+pub const HAND_PULL: f32 = 0.12;
+
+pub fn hand_pull(hand_offset: Vec2) -> f32 {
+    let u = (hand_offset.length() / HAND_MAX_RADIUS).clamp(0.0, 1.0);
+    HAND_PULL * u * u * (3.0 - 2.0 * u)
 }
 
 /// Idle blade direction (camera space): toward the dot, 0→90° off straight

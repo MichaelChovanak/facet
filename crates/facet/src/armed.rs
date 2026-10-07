@@ -421,7 +421,7 @@ mod tests {
         // The point drives onto the aim line (the blade converges from the
         // hand, low and right, onto the crosshair).
         assert!(last_tip.truncate().length() < 0.02, "tip ends on the aim line: {last_tip}");
-        assert!(deepest < -0.2, "draws back first ({deepest})");
+        assert!(deepest < -0.15, "draws back first ({deepest})");
         assert!(furthest < crate::combat::HAND_BASE.z - 0.3, "drives the hand forward ({furthest})");
     }
 
@@ -474,5 +474,49 @@ mod tests {
         let sweep = HORIZONTAL_SLASH.keys[1];
         let sweep_speed = HORIZONTAL_SLASH.keys[0].dot.distance(sweep.dot) / sweep.moving;
         assert!(TRAVEL_SPEED < sweep_speed && TRAVEL_SPEED > 0.6 * sweep_speed);
+    }
+
+    /// Elbow bend (degrees) over a strike, standing with a forward aim:
+    /// (bend when the cut starts, tightest bend, straightest).
+    fn elbow_over(strike: StrikeDef) -> (f32, f32, f32) {
+        use crate::human::{RIG_SHOULDER, solve_arm, standing_torso};
+        let mut terrain = Terrain::new(Arc::new(Flat { height: -100.0 }), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
+        let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
+        let view = GlobalTransform::IDENTITY;
+        let dt = 1.0 / 60.0;
+        let (mut at_grip, mut lo, mut hi, mut was) = (0.0f32, 180.0f32, 0.0f32, false);
+        for frame in 0..200 {
+            if frame == 40 {
+                armed.brain.plan = Plan::Play { strike, key: 0, t: 0.0, from: armed.combat.hand_offset };
+            }
+            let playing = matches!(armed.brain.plan, Plan::Play { .. });
+            let input = armed.brain.wield(WeaponKind::Sword, armed.combat.hand_offset, false, false, dt);
+            let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+            let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
+            armed.combat.step(input, dt, &view, &mut world);
+            if frame >= 40 && playing {
+                let deg = solve_arm(&armed.combat, 0.0, 1.0, RIG_SHOULDER, standing_torso(&armed.combat, 0.0)).elbow_degrees();
+                let gripping = armed.combat.swing == SwingPhase::Active || armed.combat.stab != crate::combat::StabPhase::Idle;
+                if gripping && !was {
+                    at_grip = deg;
+                }
+                was = gripping;
+                lo = lo.min(deg);
+                hi = hi.max(deg);
+            }
+        }
+        (at_grip, lo, hi)
+    }
+
+    /// Every strike starts with the elbow bent and extends through the cut
+    /// (a locked-straight arm from start to finish looks wrong).
+    #[test]
+    fn elbow_bends_then_extends_in_every_strike() {
+        for strike in SWORD_STRIKES {
+            let (at_grip, lo, hi) = elbow_over(*strike);
+            assert!(at_grip < 135.0, "{}: elbow {at_grip:.0} deg when the cut starts (should be bent)", strike.name);
+            assert!(hi > 160.0, "{}: never extends (max {hi:.0} deg)", strike.name);
+            assert!(lo > 45.0, "{}: folds too far ({lo:.0} deg)", strike.name);
+        }
     }
 }
