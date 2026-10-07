@@ -100,6 +100,36 @@ impl Key {
 pub struct StrikeDef {
     pub name: &'static str,
     pub keys: &'static [Key],
+    /// The footwork that goes with it.
+    pub step: Step,
+}
+
+/// A step taken with a strike, following the cut: `by` (m, x = right,
+/// y = forward, in the body's frame) over the first `time` seconds of key
+/// `key`, accelerating and settling like the hand. A cut across steps the
+/// way the blade travels: left to right steps right, a chop down steps in,
+/// a rising cut steps out.
+#[derive(Clone, Copy, Debug)]
+pub struct Step {
+    pub key: usize,
+    pub by: Vec2,
+    pub time: f32,
+}
+
+const fn step(key: usize, right: f32, forward: f32, time: f32) -> Step {
+    Step { key, by: Vec2::new(right, forward), time }
+}
+
+impl Step {
+    /// Body velocity (m/s, body frame) `t` seconds into key `key`.
+    fn velocity(&self, key: usize, t: f32) -> Vec2 {
+        if key != self.key || t >= self.time || self.time <= 0.0 {
+            return Vec2::ZERO;
+        }
+        // The derivative of the smoothstep the hand eases with.
+        let u = t / self.time;
+        self.by * (6.0 * u * (1.0 - u) / self.time)
+    }
 }
 
 /// A slash: draw the hand to `ready` (the blade points that way), grip,
@@ -108,9 +138,11 @@ pub struct StrikeDef {
 /// they release: the brain flows into the next strike's ready position from
 /// there, and only returns to guard when nothing follows.
 macro_rules! slash {
-    ($name:expr, ready: ($rx:expr, $ry:expr), end: ($ex:expr, $ey:expr)) => {
+    ($name:expr, ready: ($rx:expr, $ry:expr), end: ($ex:expr, $ey:expr), step: ($sx:expr, $sy:expr)) => {
         StrikeDef {
             name: $name,
+            // Step with the cut (and its follow-through).
+            step: step(1, $sx, $sy, 0.32),
             keys: &[
                 // Ready: travel to the starting side.
                 travel($rx, $ry, 0.12 + WIND_PAUSE),
@@ -124,22 +156,27 @@ macro_rules! slash {
 }
 
 /// Horizontal slash, left to right: the blade sweeps level through the front.
-pub const HORIZONTAL_SLASH: StrikeDef = slash!("horizontal slash", ready: (-0.21, 0.0), end: (0.5, 0.0));
+pub const HORIZONTAL_SLASH: StrikeDef = slash!("horizontal slash", ready: (-0.21, 0.0), end: (0.5, 0.0), step: (S, 0.0));
 /// Overhead: the blade raised straight up, chopped down through the front.
-pub const OVERHEAD_SLASH: StrikeDef = slash!("overhead", ready: (0.0, 0.21), end: (0.0, -0.5));
+pub const OVERHEAD_SLASH: StrikeDef = slash!("overhead", ready: (0.0, 0.21), end: (0.0, -0.5), step: (0.0, S));
 /// 45° cuts: from up-left down to the right, up-right down to the left, and
 /// their rising reversals.
 const D: f32 = 0.15; // ready: 0.21 out along the diagonal
 const E: f32 = 0.35; // end: 0.5 out along the diagonal
-pub const DIAGONAL_TL_BR: StrikeDef = slash!("diagonal, top left to bottom right", ready: (-D, D), end: (E, -E));
-pub const DIAGONAL_TR_BL: StrikeDef = slash!("diagonal, top right to bottom left", ready: (D, D), end: (-E, -E));
-pub const DIAGONAL_BR_TL: StrikeDef = slash!("rising diagonal, bottom right to top left", ready: (D, -D), end: (-E, E));
-pub const DIAGONAL_BL_TR: StrikeDef = slash!("rising diagonal, bottom left to top right", ready: (-D, -D), end: (E, E));
+/// Footwork: a step this long (m) with each cut, diagonal for the diagonals.
+const S: f32 = 0.35;
+const SD: f32 = S * std::f32::consts::FRAC_1_SQRT_2;
+pub const DIAGONAL_TL_BR: StrikeDef = slash!("diagonal, top left to bottom right", ready: (-D, D), end: (E, -E), step: (SD, SD));
+pub const DIAGONAL_TR_BL: StrikeDef = slash!("diagonal, top right to bottom left", ready: (D, D), end: (-E, -E), step: (-SD, SD));
+pub const DIAGONAL_BR_TL: StrikeDef = slash!("rising diagonal, bottom right to top left", ready: (D, -D), end: (-E, E), step: (-SD, -SD));
+pub const DIAGONAL_BL_TR: StrikeDef = slash!("rising diagonal, bottom left to top right", ready: (-D, -D), end: (E, E), step: (SD, -SD));
 
 /// Stab straight ahead: bring the blade onto the crosshair (dot centered),
 /// grip, draw the hilt back (drag the dot down), release to thrust.
 pub const SWORD_STAB: StrikeDef = StrikeDef {
     name: "stab",
+    // Lunge in with the thrust.
+    step: step(2, 0.0, 0.4, 0.3),
     keys: &[
         // Ready: travel onto the crosshair.
         travel(0.0, 0.0, 0.1 + WIND_PAUSE),
@@ -156,7 +193,7 @@ pub const SWORD_STRIKES: &[StrikeDef] =
 
 /// Spear thrust: hold LMB and drag the hand down and back to pull the spear
 /// back, then release (the thrust itself is automatic).
-pub const SPEAR_THRUST: StrikeDef = StrikeDef { name: "spear thrust", keys: &[key(0.06, -0.4, true, 0.3, 0.1), key(0.0, 0.0, false, 0.05, 0.5)] };
+pub const SPEAR_THRUST: StrikeDef = StrikeDef { name: "spear thrust", step: step(1, 0.0, 0.4, 0.3), keys: &[key(0.06, -0.4, true, 0.3, 0.1), key(0.0, 0.0, false, 0.05, 0.5)] };
 
 /// The drill's aims: forward, up, down (rad of pitch).
 const DRILL_PITCHES: [f32; 3] = [0.0, 0.35, -0.45];
@@ -188,6 +225,8 @@ const ENGAGE: f32 = 1.45;
 const NOTICE: f32 = 9.0;
 /// Where to stand from the foe's center (m).
 const STANDOFF: f32 = 1.05;
+/// Top speed of the small steps that reposition between strikes (m/s).
+const REPOSITION_SPEED: f32 = 0.7;
 
 /// Pick foes, steer toward them, and wield: decide this frame's mouse / LMB,
 /// then step the shared weapon state machine from the eye frame.
@@ -218,12 +257,14 @@ pub fn think_and_strike(
 
         let mut engaged = false;
         let mut want_pitch = -0.15;
+        let mut spacing = None;
         if let (Some((_, center)), None) = (foe, flee) {
             let to = (center - pos).with_y(0.0);
             let dist = to.length();
             let dir = to.normalize_or(Vec3::NEG_Z);
             // Close in to the standoff, then hold ground and face it.
             c.chase = Some(if dist > STANDOFF + 0.2 { center - dir * STANDOFF } else { pos });
+            spacing = Some((center, dir, dist));
             if dist < ENGAGE + 0.6 {
                 let want_yaw = (-dir.x).atan2(-dir.z);
                 let diff = (want_yaw - c.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
@@ -245,6 +286,33 @@ pub fn think_and_strike(
         // Drop into a fighting stance while a foe is in reach (or drilling).
         let fighting = if engaged || matches!(a.brain.plan, Plan::Play { .. } | Plan::Recover { .. }) { 1.0 } else { 0.0 };
         a.fight += (fighting - a.fight) * (1.0 - (-8.0 * dt).exp());
+
+        // Footwork while fighting: step with each cut, and between cuts
+        // reposition so the next one's step carries in to the standoff
+        // (back off before a chop that steps in, close up before a rising
+        // cut that steps out). The drill also drifts back to its spot, so
+        // it doesn't wander around the dummy.
+        let footwork = match spacing {
+            Some((center, dir, dist)) if (engaged && dist < STANDOFF + 0.4) || a.drill => {
+                let right = Vec3::new(-dir.z, 0.0, dir.x);
+                Some(match a.brain.footwork() {
+                    Some(v) => right * v.x + dir * v.y,
+                    None => {
+                        let next = a.brain.strike().map_or(Vec2::ZERO, |s| s.step.by);
+                        let anchor = if a.drill { (center - c.home).with_y(0.0).normalize_or(dir) } else { dir };
+                        let spot = center - anchor * (STANDOFF + next.y * 0.5) - right * next.x * 0.5;
+                        let v = (spot - pos).with_y(0.0) * 3.0;
+                        v.clamp_length_max(REPOSITION_SPEED)
+                    }
+                })
+            }
+            _ => None,
+        };
+        c.driven = footwork.is_some();
+        c.strafing = footwork.is_some();
+        if let Some(v) = footwork {
+            c.velocity = v;
+        }
 
         let weapon = a.combat.weapon;
         let input = {
@@ -302,6 +370,23 @@ impl Brain {
         };
         let step = (goal - hand) * (1.0 - (-follow * dt).exp());
         WieldInput { mouse: Vec2::new(step.x, -step.y) / HAND_SENSITIVITY, lmb, strafe: 0.0 }
+    }
+
+    /// Footwork velocity this frame (m/s, body frame: x right, y forward),
+    /// if a strike's step is under way.
+    fn footwork(&self) -> Option<Vec2> {
+        match self.plan {
+            Plan::Play { strike, key, t, .. } if key == strike.step.key && t < strike.step.time => Some(strike.step.velocity(key, t)),
+            _ => None,
+        }
+    }
+
+    /// The strike being played, if any.
+    fn strike(&self) -> Option<StrikeDef> {
+        match self.plan {
+            Plan::Play { strike, .. } => Some(strike),
+            _ => None,
+        }
     }
 
     /// Pick the next strike: the drill cycles through the library in order;
@@ -523,5 +608,35 @@ mod tests {
             assert!(hi > 160.0, "{}: never extends (max {hi:.0} deg)", strike.name);
             assert!(lo > 45.0, "{}: folds too far ({lo:.0} deg)", strike.name);
         }
+    }
+
+    /// Each strike steps the way its cut travels (a cut to the right steps
+    /// right, a chop down steps in, a rising cut steps out), and playing it
+    /// through the brain covers exactly its step.
+    #[test]
+    fn footwork_follows_the_cut() {
+        for strike in SWORD_STRIKES.iter().chain([&SPEAR_THRUST]) {
+            let mut brain = Brain { plan: Plan::Play { strike: *strike, key: 0, t: 0.0, from: Vec2::ZERO }, reps: 0, rng: Rng(1) };
+            let dt = 1.0 / 60.0;
+            let mut moved = Vec2::ZERO;
+            for _ in 0..200 {
+                moved += brain.footwork().unwrap_or(Vec2::ZERO) * dt;
+                brain.wield(strike_weapon(strike), Vec2::ZERO, false, false, dt);
+            }
+            assert!(moved.distance(strike.step.by) < 0.03, "{}: moved {moved}, meant {}", strike.name, strike.step.by);
+            if strike.keys.len() == 3 && strike.keys[1].lmb && strike.name != SWORD_STAB.name {
+                // Slash: the hand's motion (x right, y up) maps to a step
+                // (x right, y forward) with up turned to back.
+                let cut = strike.keys[1].dot - strike.keys[0].dot;
+                let along = Vec2::new(cut.x, -cut.y).normalize();
+                assert!(strike.step.by.normalize().dot(along) > 0.95, "{}: steps {} for a cut along {along}", strike.name, strike.step.by);
+            } else {
+                assert!(strike.step.by.y > 0.2, "{}: thrusts lunge in", strike.name);
+            }
+        }
+    }
+
+    fn strike_weapon(strike: &StrikeDef) -> WeaponKind {
+        if strike.name == SPEAR_THRUST.name { WeaponKind::Spear } else { WeaponKind::Sword }
     }
 }

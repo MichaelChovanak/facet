@@ -761,8 +761,20 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
         let r = h.rig;
         // Speed in the model's own units, so short legs patter faster.
         let speed = c.velocity.length() / root.scale.y.max(0.1);
-        h.phase = (h.phase + speed * dt * std::f32::consts::TAU / r.stride) % std::f32::consts::TAU;
+        let f = armed.map_or(0.0, |a| a.fight);
+        // Fighting footwork takes short steps: one strike's step is about
+        // one leg passing the other.
+        let stride = r.stride * (1.0 - 0.6 * f);
+        h.phase = (h.phase + speed * dt * std::f32::consts::TAU / stride) % std::f32::consts::TAU;
         let walk = (speed / 1.2).min(1.0);
+        // Which way the legs swing: the direction of travel in the body's
+        // frame (forward when walking; sideways or back when a fighter steps
+        // while facing its foe).
+        let local = root.rotation.inverse() * c.velocity;
+        let heading = Vec2::new(local.x, -local.z).try_normalize().unwrap_or(Vec2::Y);
+        // Rotating about this axis swings the foot along the heading.
+        // (Sideways swings are smaller, so the legs don't cross.)
+        let swing_axis = Vec3::new(heading.y, 0.0, heading.x);
         let p = h.phase;
         let breathe = (t * 1.7 + h.seed).sin();
         // Bob in proportion to leg length.
@@ -772,8 +784,8 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
         // flat), knees softly bent over the toes, pelvis lowered by exactly
         // what the bent legs lose so the feet stay on the ground.
         // Fighting: wider and lower.
-        let st = 1.0 - walk;
-        let f = armed.map_or(0.0, |a| a.fight);
+        // A fighter keeps half its stance through its steps.
+        let st = 1.0 - walk * (1.0 - 0.5 * f);
         let lerp = |stand: f32, fight: f32| (stand + (fight - stand) * f) * st;
         let (splay, flex, knee) = (lerp(STANCE_SPLAY, FIGHT_SPLAY), lerp(STANCE_HIP_FLEX, FIGHT_HIP_FLEX), lerp(STANCE_KNEE, FIGHT_KNEE));
         let sink = r.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
@@ -798,12 +810,12 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
             // knee folds while the leg comes through, straight when planted.
             // The stance angles the thigh out and forward; the knee undoes
             // that so the shin only leans back by the knee bend.
-            set(&mut joints, h.hips[i], Quat::from_rotation_z(splay * side) * Quat::from_rotation_x(flex + 0.5 * walk * leg.sin()));
+            set(&mut joints, h.hips[i], Quat::from_rotation_z(splay * side) * Quat::from_rotation_x(flex) * Quat::from_axis_angle(swing_axis, (0.5 - 0.25 * heading.x.abs()) * walk * leg.sin()));
             let fold = (leg + 1.2).sin().max(0.0);
             let stance_knee = Quat::from_rotation_x(-flex) * Quat::from_rotation_z(-splay * side) * Quat::from_rotation_x(flex - knee);
             set(&mut joints, h.knees[i], stance_knee * Quat::from_rotation_x(-(0.05 + 0.95 * fold) * walk - 0.03 * walk));
             // Arms swing opposite to the leg on the same side.
-            set(&mut joints, h.shoulders[i], Quat::from_rotation_z(r.arm_out * side) * Quat::from_rotation_x(-0.45 * walk * leg.sin() + 0.02 * breathe));
+            set(&mut joints, h.shoulders[i], Quat::from_rotation_z(r.arm_out * side) * Quat::from_rotation_x(-0.45 * walk * heading.y * leg.sin() + 0.02 * breathe));
             set(&mut joints, h.elbows[i], Quat::from_rotation_x(0.2 + 0.35 * walk));
         }
     }

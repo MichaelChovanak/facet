@@ -118,7 +118,13 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   the toes, pelvis lowered to keep the feet planted; it blends out into the
   walk cycle. Armed humans fighting (`Armed::fight`, eased in while a foe is
   in reach) drop into a fighting stance (`FIGHT_*`): about twice as wide
-  and low. Torso and limbs are muscled tubes
+  and low. Footwork: every strike carries a step (`StrikeDef::step`) that
+  follows its cut: left-to-right steps right, overheads step in, rising
+  cuts step back, diagonals step diagonally, thrusts lunge. Between strikes
+  they reposition so the next step lands at the standoff. They keep facing
+  the foe while stepping (`Creature::strafing`), and the legs swing in the
+  direction of travel, with short strides and half the stance kept.
+  Torso and limbs are muscled tubes
   (below), built per side so inner and outer muscles sit correctly.
 - **Headgear** (`Headgear`) instead of faces. Villagers wear one of:
   - `KnightHelm`: a faceted steel great helm with an eye slit, a ridge down

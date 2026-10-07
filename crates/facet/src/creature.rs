@@ -32,6 +32,10 @@ pub struct Creature {
     /// Velocity is set by the creature's own locomotion (e.g. a slime's
     /// ooze cycle) instead of steering toward the goal.
     pub driven: bool,
+    /// Keeps its heading while moving (a fighter's footwork: stepping
+    /// sideways or back while facing its foe) instead of turning to face
+    /// its velocity.
+    pub strafing: bool,
     pub rng: Rng,
 }
 
@@ -50,6 +54,7 @@ impl Creature {
             yaw: rng.range(0.0, std::f32::consts::TAU),
             grounded: false,
             driven: false,
+            strafing: false,
             knock: Vec3::ZERO,
             rng,
         }
@@ -128,7 +133,7 @@ fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Cre
         }
 
         // Face the direction of travel (models face -Z).
-        if c.velocity.length_squared() > 0.01 {
+        if c.velocity.length_squared() > 0.01 && !c.strafing {
             let want_yaw = (-c.velocity.x).atan2(-c.velocity.z);
             let diff = (want_yaw - c.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
             c.yaw += diff * (8.0 * dt).min(1.0);
