@@ -269,20 +269,20 @@ fn parts(l: HumanLook, side: f32) -> Parts {
         20,
         0.68,
         // Rounded underneath (not a straight cone into the crotch).
-        &[(0.0, 0.07), (0.07, 0.11), (0.15, 0.135), (0.28, 0.152), (0.45, 0.16), (0.65, 0.155), (1.0, 0.136)],
+        &[(0.0, 0.077), (0.07, 0.121), (0.15, 0.149), (0.28, 0.167), (0.45, 0.176), (0.65, 0.171), (1.0, 0.15)],
         &[
             // Glutes: two round masses with a soft groove between,
             // low enough to flow over the back of the thighs.
-            Bulge::new((0.0, 0.27, 0.66), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.034),
-            Bulge::new((0.0, 0.27, 0.66), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.034),
+            Bulge::new((0.0, 0.27, 0.66), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.037),
+            Bulge::new((0.0, 0.27, 0.66), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.037),
             // Upper mass, so each glute is round rather than a teardrop.
             // Ends just under the belt.
-            Bulge::new((0.22, 0.5, 0.75), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.023),
-            Bulge::new((0.22, 0.5, 0.75), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.023),
+            Bulge::new((0.22, 0.5, 0.75), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.025),
+            Bulge::new((0.22, 0.5, 0.75), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.025),
         ],
         |_| l.pants,
     );
-    let band = Tube { a: Vec3::Y * 0.035, b: Vec3::Y * 0.095, squash: 0.7, radius: &[(0.0, 0.16), (1.0, 0.146)], bulges: &[] };
+    let band = Tube { a: Vec3::Y * 0.035, b: Vec3::Y * 0.095, squash: 0.7, radius: &[(0.0, 0.176), (1.0, 0.161)], bulges: &[] };
     p.hips.limb(band.a, band.b, 1, 14, band.squash, band.radius, band.bulges, |_| belt);
     // The buckle sits on the band's curved front, facing out.
     let buckle = band.point(0.5, Vec3::NEG_Z) + Vec3::NEG_Z * 0.004;
@@ -318,7 +318,7 @@ fn parts(l: HumanLook, side: f32) -> Parts {
         9,
         12,
         0.62,
-        &[(0.0, 0.135), (0.3, 0.15), (0.65, 0.2), (0.85, 0.215), (1.0, 0.13)],
+        &[(0.0, 0.149), (0.3, 0.159), (0.65, 0.2), (0.85, 0.215), (1.0, 0.13)],
         &torso_muscles,
         |_| l.shirt,
     );
