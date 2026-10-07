@@ -231,13 +231,18 @@ the weapon in a hand you steer with the mouse.
     falling one looking up or down.
     - `HORIZONTAL_SLASH`: draw the hand left (blade out to the left), grip,
       sweep the hand across to the right (the blade, rigid in the grip,
-      sweeps level through the front), release back to guard. Tests check
+      sweeps level through the front), release. Tests check
       the blade stays within about 17° of level and goes left → ahead →
       right.
     - `OVERHEAD_SLASH`: blade raised straight up, chopped down through the
       front.
     - Four 45° cuts: `DIAGONAL_TL_BR` and `DIAGONAL_TR_BL` (falling), and
       their rising reversals `DIAGONAL_BR_TL` and `DIAGONAL_BL_TR`.
+    - **Flow:** strikes end where they release. With a follow-up planned
+      (a foe in reach, or the drill), the hand holds there for a beat and
+      then carries straight on into the next strike's ready position. It
+      only returns to guard when nothing follows. A test checks the hand
+      never passes back through guard between chained strikes.
     - Every slash is the same shape (`slash!` macro: ready side → grip →
       sweep to the far side → release). A test checks each blade starts
       fully toward its ready side, passes straight ahead and ends about 36°

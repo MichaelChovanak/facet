@@ -78,7 +78,9 @@ pub struct StrikeDef {
 
 /// A slash: draw the hand to `ready` (the blade points that way), grip,
 /// sweep the hand through the center out to `end` (the blade, rigid in the
-/// grip, cuts through the front along that line), release back to guard.
+/// grip, cuts through the front along that line), release. Strikes end where
+/// they release: the brain flows into the next strike's ready position from
+/// there, and only returns to guard when nothing follows.
 macro_rules! slash {
     ($name:expr, ready: ($rx:expr, $ry:expr), end: ($ex:expr, $ey:expr)) => {
         StrikeDef {
@@ -88,8 +90,8 @@ macro_rules! slash {
                 key($rx, $ry, false, 0.32, 0.12),
                 // Slash: grip and sweep across.
                 key($ex, $ey, true, 0.26, 0.06),
-                // Release and come back to guard.
-                key(REST_HAND.x, REST_HAND.y, false, 0.35, 0.0),
+                // Release where it ends.
+                key($ex, $ey, false, 0.0, 0.08),
             ],
         }
     };
@@ -117,10 +119,8 @@ pub const SWORD_STAB: StrikeDef = StrikeDef {
         key(0.0, 0.0, false, 0.28, 0.1),
         // Grip and draw back.
         key(0.02, -0.19, true, 0.24, 0.08),
-        // Release where it is: the thrust fires.
-        key(0.02, -0.19, false, 0.0, 0.45),
-        // Back to guard.
-        key(REST_HAND.x, REST_HAND.y, false, 0.35, 0.0),
+        // Release where it is: the thrust fires (and lingers, recovers).
+        key(0.02, -0.19, false, 0.0, 0.5),
     ],
 };
 
@@ -138,12 +138,12 @@ const DRILL_PITCHES: [f32; 3] = [0.0, 0.35, -0.45];
 /// What the brain is doing with the hand right now.
 #[derive(Clone, Copy, Debug)]
 enum Plan {
-    /// No foe close enough: guard.
+    /// No follow-up planned (no foe in reach): return to guard.
     Rest,
     /// Playing `strike`'s keys: at key `key`, `t` seconds in, having started
     /// the move from `from`.
     Play { strike: StrikeDef, key: usize, t: f32, from: Vec2 },
-    /// Strike done; wait before the next.
+    /// Strike done; a beat before the next, holding where it ended.
     Recover { left: f32 },
 }
 
@@ -246,7 +246,9 @@ impl Brain {
                     Plan::Play { strike, key: key + 1, t: 0.0, from: k.dot }
                 } else {
                     self.reps += 1;
-                    Plan::Recover { left: if drill { 0.5 } else { self.rng.range(0.35, 0.8) } }
+                    // A beat before the follow-up (the hand stays where the
+                    // strike ended).
+                    Plan::Recover { left: if drill { 0.15 } else { self.rng.range(0.1, 0.45) } }
                 }
             }
             Plan::Recover { left } if left > 0.0 => Plan::Recover { left: left - dt },
@@ -256,7 +258,10 @@ impl Brain {
         // Where the hand should be, and whether LMB is held.
         let rest = if weapon == WeaponKind::Spear { Vec2::ZERO } else { REST_HAND };
         let (goal, lmb, follow) = match self.plan {
-            Plan::Rest | Plan::Recover { .. } => (rest, false, 6.0),
+            Plan::Rest => (rest, false, 6.0),
+            // Between strikes: hold where the last one ended; the next
+            // strike's first key carries the hand on from here.
+            Plan::Recover { .. } => (hand, false, 0.0),
             Plan::Play { strike, key, t, from } => {
                 let k = strike.keys[key];
                 let u = if k.moving > 0.0 { (t / k.moving).min(1.0) } else { 1.0 };
@@ -393,5 +398,43 @@ mod tests {
         assert!(last_tip.truncate().length() < 0.02, "tip ends on the aim line: {last_tip}");
         assert!(deepest < -0.2, "draws back first ({deepest})");
         assert!(furthest < crate::combat::HAND_BASE.z - 0.3, "drives the hand forward ({furthest})");
+    }
+
+    /// With a follow-up planned, the hand flows from where one strike ends
+    /// into the next one's start without passing back through guard; with
+    /// nothing planned it settles at guard.
+    #[test]
+    fn strikes_flow_into_each_other_and_rest_only_when_done() {
+        let mut terrain = Terrain::new(Arc::new(Flat { height: -100.0 }), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
+        let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
+        let view = GlobalTransform::IDENTITY;
+        let dt = 1.0 / 60.0;
+        let mut run = |armed: &mut Armed, frames: usize, engaged: bool, mut each: Box<dyn FnMut(&Armed) + '_>| {
+            for _ in 0..frames {
+                let input = armed.brain.wield(WeaponKind::Sword, armed.combat.hand_offset, engaged, true, dt);
+                let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+                let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
+                armed.combat.step(input, dt, &view, &mut world);
+                each(armed);
+            }
+        };
+        // Engaged: drill through the first two strikes, watching the hand.
+        let (mut grips, mut near_guard_between) = (0, false);
+        let mut was_active = false;
+        run(&mut armed, 150, true, Box::new(|a: &Armed| {
+            let active = a.combat.swing == SwingPhase::Active;
+            if active && !was_active {
+                grips += 1;
+            }
+            was_active = active;
+            if grips == 1 && !active && a.combat.hand_offset.distance(REST_HAND) < 0.05 {
+                near_guard_between = true;
+            }
+        }));
+        assert!(grips >= 2, "a second strike follows ({grips} grips)");
+        assert!(!near_guard_between, "the hand shouldn't return to guard between strikes");
+        // Disengaged: finishes up and settles at guard.
+        run(&mut armed, 300, false, Box::new(|_| {}));
+        assert!(armed.combat.hand_offset.distance(REST_HAND) < 0.03, "rests at guard: {}", armed.combat.hand_offset);
     }
 }
