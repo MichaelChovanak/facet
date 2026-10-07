@@ -451,14 +451,15 @@ fn parts(style: HumanStyle, l: HumanLook, side: f32) -> Parts {
             p.hips.limb(
                 Vec3::Y * -0.13,
                 Vec3::Y * 0.09,
-                7,
-                12,
+                14,
+                20,
                 0.68,
-                &[(0.0, 0.07), (0.3, 0.14), (0.6, 0.15), (1.0, 0.136)],
+                // Rounded underneath (not a straight cone into the crotch).
+                &[(0.0, 0.06), (0.07, 0.1), (0.15, 0.122), (0.25, 0.136), (0.4, 0.146), (0.6, 0.15), (1.0, 0.136)],
                 &[
-                    // Glutes: two distinct masses with a groove between.
-                    Bulge::new((0.0, 0.3, 0.6), Vec3::new(0.48, 0.0, 1.0), 0.5, 0.056),
-                    Bulge::new((0.0, 0.3, 0.6), Vec3::new(-0.48, 0.0, 1.0), 0.5, 0.056),
+                    // Glutes: two round masses with a soft groove between.
+                    Bulge::new((0.0, 0.33, 0.7), Vec3::new(0.5, 0.0, 1.0), 0.62, 0.05),
+                    Bulge::new((0.0, 0.33, 0.7), Vec3::new(-0.5, 0.0, 1.0), 0.62, 0.05),
                 ],
                 |_| l.pants,
             );
