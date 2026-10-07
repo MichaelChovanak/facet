@@ -205,25 +205,9 @@ pub const DIAGONAL_TR_BL: StrikeDef = slash!("diagonal, top right to bottom left
 pub const DIAGONAL_BR_TL: StrikeDef = slash!("rising diagonal, bottom right to top left", ready: (D, -D), end: (-E, E), step: (Left, -SD, -SD));
 pub const DIAGONAL_BL_TR: StrikeDef = slash!("rising diagonal, bottom left to top right", ready: (-D, -D), end: (E, E), step: (Right, SD, -SD));
 
-/// Stab straight ahead: bring the blade onto the crosshair (dot centered),
-/// grip, draw the hilt back (drag the dot down), release to thrust.
-pub const SWORD_STAB: StrikeDef = StrikeDef {
-    name: "stab",
-    // Lunge in with the thrust.
-    step: step(2, Foot::Right, 0.0, 0.4, 0.3),
-    keys: &[
-        // Ready: travel onto the crosshair.
-        travel(0.0, 0.0, 0.1 + WIND_PAUSE),
-        // Grip and draw back.
-        key(0.02, -0.19, true, 0.24, 0.08),
-        // Release where it is: the thrust fires (and lingers, recovers).
-        key(0.02, -0.19, false, 0.0, 0.5),
-    ],
-};
-
 /// The sword strikes the brain knows (the drill cycles through all of them).
 pub const SWORD_STRIKES: &[StrikeDef] =
-    &[HORIZONTAL_SLASH, OVERHEAD_SLASH, DIAGONAL_TL_BR, DIAGONAL_TR_BL, DIAGONAL_BR_TL, DIAGONAL_BL_TR, SWORD_STAB];
+    &[HORIZONTAL_SLASH, OVERHEAD_SLASH, DIAGONAL_TL_BR, DIAGONAL_TR_BL, DIAGONAL_BR_TL, DIAGONAL_BL_TR];
 
 /// Spear thrust: hold LMB and drag the hand down and back to pull the spear
 /// back, then release (the thrust itself is automatic).
@@ -483,7 +467,7 @@ mod tests {
     /// the plane of its line (in the eye frame).
     #[test]
     fn slashes_cut_along_their_line() {
-        for strike in SWORD_STRIKES.iter().filter(|s| s.name != SWORD_STAB.name) {
+        for strike in SWORD_STRIKES {
             let line = (strike.keys[1].dot - strike.keys[0].dot).normalize();
             let blades = gripped_blades(*strike);
             assert!(blades.len() > 10, "{}: gripped for {} frames", strike.name, blades.len());
@@ -511,42 +495,6 @@ mod tests {
         }
         // It passes through the front (blade pointing ahead).
         assert!(blades.iter().any(|b| b.z < -0.9), "never points ahead: {blades:?}");
-    }
-
-    /// The stab grips on the crosshair, draws back, then drives the blade
-    /// straight ahead: the hand travels forward along the view, the blade
-    /// points ahead throughout, and the point ends on the aim line.
-    #[test]
-    fn stab_thrusts_straight_ahead() {
-        let mut terrain = Terrain::new(Arc::new(Flat { height: -100.0 }), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
-        let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
-        let view = GlobalTransform::IDENTITY;
-        let dt = 1.0 / 60.0;
-        let (mut deepest, mut furthest, mut slashed, mut last_tip) = (0.0f32, 0.0f32, false, Vec3::ZERO);
-        for frame in 0..400 {
-            if frame == 60 {
-                armed.brain.plan = Plan::Play { strike: SWORD_STAB, key: 0, t: 0.0, from: armed.combat.hand_offset };
-            }
-            let input = armed.brain.wield(WeaponKind::Sword, armed.combat.hand_offset, false, false, dt);
-            let (mut hits, mut arrows) = (Vec::new(), Vec::new());
-            let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
-            armed.combat.step(input, dt, &view, &mut world);
-            slashed |= armed.combat.swing == SwingPhase::Active;
-            if armed.combat.stab == crate::combat::StabPhase::Thrusting {
-                let (hand, rot) = weapon_pose(&armed.combat);
-                let blade = rot * Vec3::Y;
-                assert!(blade.z < -0.9, "blade points ahead while thrusting: {blade}");
-                furthest = furthest.min(hand.z);
-                last_tip = hand + blade * 1.0;
-            }
-            deepest = deepest.min(armed.combat.spear_z);
-        }
-        assert!(!slashed, "gripping on the crosshair stabs, never slashes");
-        // The point drives onto the aim line (the blade converges from the
-        // hand, low and right, onto the crosshair).
-        assert!(last_tip.truncate().length() < 0.02, "tip ends on the aim line: {last_tip}");
-        assert!(deepest < -0.15, "draws back first ({deepest})");
-        assert!(furthest < crate::combat::HAND_BASE.z - 0.3, "drives the hand forward ({furthest})");
     }
 
     /// With a follow-up planned, the hand flows from where one strike ends
@@ -658,7 +606,7 @@ mod tests {
                 brain.wield(strike_weapon(strike), Vec2::ZERO, false, false, dt);
             }
             assert!(moved.distance(strike.step.by) < 0.03, "{}: moved {moved}, meant {}", strike.name, strike.step.by);
-            if strike.keys.len() == 3 && strike.keys[1].lmb && strike.name != SWORD_STAB.name {
+            if strike.name != SPEAR_THRUST.name {
                 // Slash: the hand's motion (x right, y up) maps to a step
                 // (x right, y forward) with up turned to back.
                 let cut = strike.keys[1].dot - strike.keys[0].dot;

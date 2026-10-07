@@ -84,12 +84,8 @@ const SPEAR_THRUST_TIME: f32 = 0.14;
 const SPEAR_LINGER_TIME: f32 = 0.08;
 const SPEAR_RECOVER_TIME: f32 = 0.25;
 
-// ── Stabs (spear thrusts and sword stabs share one mechanic) ──────────────
-/// Gripping the sword with the dot inside this radius (blade pointing at the
-/// crosshair) stabs instead of slashing.
-pub const SWORD_STAB_RADIUS: f32 = 0.07;
-
-/// Sizes for a stab: the spear's, or the sword's shorter one.
+// ── Spear thrusts ──────────────────────────────────────────────────────────
+/// Sizes for a stab (the spear's; the sword only slashes).
 #[derive(Clone, Copy, Debug)]
 struct StabSpec {
     length: f32,
@@ -110,9 +106,6 @@ const SPEAR_STAB: StabSpec = StabSpec {
     thrust_dist: SPEAR_THRUST_DIST,
     hit_radius: SPEAR_HIT_RADIUS,
 };
-
-const SWORD_STAB: StabSpec =
-    StabSpec { length: SWORD_LENGTH, idle_radius: SWORD_STAB_RADIUS, charge_radius: 0.2, max_pullback: 0.2, thrust_dist: 0.42, hit_radius: 0.3 };
 
 // ── Bow ────────────────────────────────────────────────────────────────────
 /// While drawing, dragging the dot out to this radius pulls the string fully back.
@@ -304,7 +297,7 @@ impl Combat {
     /// Is the weapon in use (gripped / charging / drawing)? The camera slows.
     pub fn engaged(&self) -> bool {
         match self.weapon {
-            WeaponKind::Sword => self.swing == SwingPhase::Active || self.stab != StabPhase::Idle,
+            WeaponKind::Sword => self.swing == SwingPhase::Active,
             WeaponKind::Spear => self.stab != StabPhase::Idle,
             WeaponKind::Bow => self.bow == BowPhase::Drawing,
         }
@@ -319,7 +312,6 @@ impl Combat {
     /// The hand's current radius limit for the equipped weapon and phase.
     fn max_radius(&self) -> f32 {
         match self.weapon {
-            WeaponKind::Sword if self.stab == StabPhase::Charging => SWORD_STAB.charge_radius,
             WeaponKind::Sword => {
                 if self.swing == SwingPhase::Active {
                     HAND_MAX_RADIUS_GRIPPED
@@ -335,10 +327,6 @@ impl Combat {
                 if self.bow == BowPhase::Drawing { BOW_CHARGE_RADIUS } else { BOW_IDLE_RADIUS }
             }
         }
-    }
-
-    fn stab_spec(&self) -> StabSpec {
-        if self.weapon == WeaponKind::Spear { SPEAR_STAB } else { SWORD_STAB }
     }
 
     fn roll_crit(&mut self) -> bool {
@@ -452,8 +440,6 @@ pub fn tip_dir(hand_offset: Vec2, length: f32) -> Vec3 {
 pub fn weapon_pose(c: &Combat) -> (Vec3, Quat) {
     let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
     match c.weapon {
-        // Stabbing: aimed at the crosshair, sliding along the view like a spear.
-        WeaponKind::Sword if c.stab != StabPhase::Idle => (hand + Vec3::NEG_Z * c.spear_z, Quat::from_rotation_arc(Vec3::Y, tip_dir(c.hand_offset, SWORD_LENGTH))),
         WeaponKind::Sword => {
             let idle = Quat::from_rotation_arc(Vec3::Y, idle_sword_dir(c.hand_offset));
             let rot = match c.locked_sword {
@@ -762,14 +748,6 @@ impl Combat {
         }
 
         match c.weapon {
-            // Gripping with the blade on the crosshair stabs.
-            WeaponKind::Sword if c.stab != StabPhase::Idle || (lmb_pressed && c.swing == SwingPhase::Idle && c.hand_offset.length() < SWORD_STAB_RADIUS) => {
-                if c.stab == StabPhase::Idle {
-                    c.stab = StabPhase::Charging;
-                }
-                stab_step(c, lmb_held, false, dt, world, view);
-                c.return_blend = (c.return_blend - dt / SWORD_RETURN_TIME).max(0.0);
-            }
             WeaponKind::Sword => {
                 if lmb_pressed && c.swing == SwingPhase::Idle {
                     let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
@@ -851,7 +829,7 @@ impl Combat {
 /// releasing outside the idle radius thrusts at the crosshair (the dot snaps
 /// back to center), lingers, then recovers. Releasing inside cancels.
 fn stab_step(c: &mut Combat, lmb_held: bool, lmb_pressed: bool, dt: f32, world: &mut Strikes, view: &GlobalTransform) {
-    let spec = c.stab_spec();
+    let spec = SPEAR_STAB;
         match c.stab {
             StabPhase::Idle => {
                 if lmb_pressed {
@@ -974,7 +952,7 @@ fn bounce(c: &mut Combat) {
 /// Stab hits during the thrust: the shaft passing (in plan view) within the
 /// stab's hit radius of a target, plus terrain punctures.
 fn stab_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
-    let spec = c.stab_spec();
+    let spec = SPEAR_STAB;
     let cam_pos = view.translation();
     let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
     let hand_w = view.transform_point(hand + Vec3::NEG_Z * c.spear_z);
