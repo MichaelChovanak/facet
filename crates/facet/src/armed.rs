@@ -69,23 +69,40 @@ pub struct StrikeDef {
     pub keys: &'static [Key],
 }
 
-/// Horizontal slash, left to right: draw the hand to the left so the blade
-/// points out to the left, grip, sweep the hand across to the right (the
-/// blade, rigid in the grip, sweeps level through the front), release.
-pub const HORIZONTAL_SLASH: StrikeDef = StrikeDef {
-    name: "horizontal slash",
-    keys: &[
-        // Ready: hand out left, blade level to the left.
-        key(-0.21, 0.0, false, 0.32, 0.12),
-        // Slash: grip and sweep across.
-        key(0.5, 0.0, true, 0.26, 0.06),
-        // Release and come back to guard.
-        key(REST_HAND.x, REST_HAND.y, false, 0.35, 0.0),
-    ],
-};
+/// A slash: draw the hand to `ready` (the blade points that way), grip,
+/// sweep the hand through the center out to `end` (the blade, rigid in the
+/// grip, cuts through the front along that line), release back to guard.
+macro_rules! slash {
+    ($name:expr, ready: ($rx:expr, $ry:expr), end: ($ex:expr, $ey:expr)) => {
+        StrikeDef {
+            name: $name,
+            keys: &[
+                // Ready: hand out on the starting side.
+                key($rx, $ry, false, 0.32, 0.12),
+                // Slash: grip and sweep across.
+                key($ex, $ey, true, 0.26, 0.06),
+                // Release and come back to guard.
+                key(REST_HAND.x, REST_HAND.y, false, 0.35, 0.0),
+            ],
+        }
+    };
+}
+
+/// Horizontal slash, left to right: the blade sweeps level through the front.
+pub const HORIZONTAL_SLASH: StrikeDef = slash!("horizontal slash", ready: (-0.21, 0.0), end: (0.5, 0.0));
+/// Overhead: the blade raised straight up, chopped down through the front.
+pub const OVERHEAD_SLASH: StrikeDef = slash!("overhead", ready: (0.0, 0.21), end: (0.0, -0.5));
+/// 45° cuts: from up-left down to the right, up-right down to the left, and
+/// their rising reversals.
+const D: f32 = 0.15; // ready: 0.21 out along the diagonal
+const E: f32 = 0.35; // end: 0.5 out along the diagonal
+pub const DIAGONAL_TL_BR: StrikeDef = slash!("diagonal, top left to bottom right", ready: (-D, D), end: (E, -E));
+pub const DIAGONAL_TR_BL: StrikeDef = slash!("diagonal, top right to bottom left", ready: (D, D), end: (-E, -E));
+pub const DIAGONAL_BR_TL: StrikeDef = slash!("rising diagonal, bottom right to top left", ready: (D, -D), end: (-E, E));
+pub const DIAGONAL_BL_TR: StrikeDef = slash!("rising diagonal, bottom left to top right", ready: (-D, -D), end: (E, E));
 
 /// The sword strikes the brain knows (the drill cycles through all of them).
-pub const SWORD_STRIKES: &[StrikeDef] = &[HORIZONTAL_SLASH];
+pub const SWORD_STRIKES: &[StrikeDef] = &[HORIZONTAL_SLASH, OVERHEAD_SLASH, DIAGONAL_TL_BR, DIAGONAL_TR_BL, DIAGONAL_BR_TL, DIAGONAL_BL_TR];
 
 /// Spear thrust: hold LMB and drag the hand down and back to pull the spear
 /// back, then release (the thrust itself is automatic).
@@ -283,6 +300,27 @@ mod tests {
         assert!(blade.y > 0.9 && blade.x < -0.05, "guard blade {blade}");
     }
 
+    /// Every slash starts with the blade pointing toward its ready side, cuts
+    /// through the front, and ends pointing toward its end side, staying near
+    /// the plane of its line (in the eye frame).
+    #[test]
+    fn slashes_cut_along_their_line() {
+        for strike in SWORD_STRIKES {
+            let line = (strike.keys[1].dot - strike.keys[0].dot).normalize();
+            let blades = gripped_blades(*strike);
+            assert!(blades.len() > 10, "{}: gripped for {} frames", strike.name, blades.len());
+            let across = |b: Vec3| b.truncate().dot(line);
+            let (first, last) = (blades[0], blades[blades.len() - 1]);
+            assert!(across(first) < -0.8, "{}: starts toward the ready side: {first}", strike.name);
+            assert!(across(last) > 0.3, "{}: ends toward the end side: {last}", strike.name);
+            assert!(blades.iter().any(|b| b.z < -0.9), "{}: never points ahead", strike.name);
+            let normal = Vec2::new(-line.y, line.x);
+            for b in &blades {
+                assert!(b.truncate().dot(normal).abs() < 0.3, "{}: leaves its plane: {b}", strike.name);
+            }
+        }
+    }
+
     #[test]
     fn horizontal_slash_sweeps_level_from_left_to_right() {
         let blades = gripped_blades(HORIZONTAL_SLASH);
@@ -297,3 +335,4 @@ mod tests {
         assert!(blades.iter().any(|b| b.z < -0.9), "never points ahead: {blades:?}");
     }
 }
+

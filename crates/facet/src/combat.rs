@@ -360,7 +360,11 @@ pub const HAND_BASE: Vec3 = Vec3::new(0.16, -0.16, -0.46);
 /// (shoulder, elbow, hand) in camera space.
 pub fn arm_positions(elbow_angle: f32, hand_offset: Vec2) -> (Vec3, Vec3, Vec3) {
     let shoulder = Vec3::new(0.38, -0.22, -0.06);
-    let elbow = shoulder + Vec3::new(elbow_angle.sin() * 0.12, elbow_angle.cos() * 0.04 - 0.04, -0.18);
+    // The elbow sits straight behind the resting hand, so the
+    // forearm points forward: moving the hand any direction swings the
+    // gripped blade cleanly along that line (an elbow off to the side would
+    // roll the blade and bend vertical and diagonal cuts sideways).
+    let elbow = HAND_BASE + Vec3::new(elbow_angle.sin() * 0.12, (elbow_angle.cos() - 1.0) * 0.04, 0.17);
     let hand = HAND_BASE + hand_offset.extend(0.0);
     (shoulder, elbow, hand)
 }

@@ -228,6 +228,19 @@ the weapon in a hand you steer with the mouse.
       sweeps level through the front), release back to guard. Tests check
       the blade stays within about 17° of level and goes left → ahead →
       right.
+    - `OVERHEAD_SLASH`: blade raised straight up, chopped down through the
+      front.
+    - Four 45° cuts: `DIAGONAL_TL_BR` and `DIAGONAL_TR_BL` (falling), and
+      their rising reversals `DIAGONAL_BR_TL` and `DIAGONAL_BL_TR`.
+    - Every slash is the same shape (`slash!` macro: ready side → grip →
+      sweep to the far side → release). A test checks each blade starts
+      fully toward its ready side, passes straight ahead and ends about 36°
+      past on the far side, staying in the plane of its line.
+    - The arm model's elbow sits straight behind the resting hand
+      (`arm_positions`), so the gripped blade turns cleanly about the axis
+      across the hand's motion. An elbow off to the side rolled the blade and
+      bent vertical and diagonal cuts sideways. This applies to the player's
+      swings too.
     - `SPEAR_THRUST`: drag down and back while holding LMB, release.
   - **Guard:** at rest the dot sits up and a little left (`REST_HAND`), so
     the blade stands upright, tilted left.
