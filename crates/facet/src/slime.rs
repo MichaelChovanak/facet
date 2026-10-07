@@ -133,7 +133,7 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
     };
     let hittable = Hittable { radius: 0.42 * size, height: 0.7 * size };
     commands
-        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime, hittable))
+        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime, hittable, crate::combat::Foe))
         .add_children(&[jelly, core])
         .id()
 }

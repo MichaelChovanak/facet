@@ -201,6 +201,23 @@ the weapon in a hand you steer with the mouse.
 - **Hits:** each `Hittable` struck gets a `CombatHit` with damage, crit and
   technique flags. Knockback (`push_dir`) pushes away from the attacker plus
   the sideways part of the weapon's motion.
+- **Armed humans** (`armed.rs`): villagers carry a sword or spear and use
+  the same weapon system as the player. Each has its own `Combat`, advanced by
+  the same `Combat::step` from its head's eye frame (`human::EYE`, facing its
+  heading, tilted by an aim pitch). A small brain produces the same
+  `WieldInput` a player gives (mouse motion + LMB). For example, a sword
+  attack moves the dot to one side, holds LMB and sweeps it across. So hits,
+  technique crits and terrain strikes are identical. They go after the
+  nearest `Foe` (slimes, training dummies) within 9 m, close to about 1 m,
+  face it and attack.
+  - The body is posed from the shared `weapon_pose()`. The held weapon sits
+    exactly where first person puts it (view space → the eye frame), the torso
+    twists toward the hand, and the right arm reaches it with two-bone IK
+    (elbow down and out). The hand rests at chest height (`HAND_BASE`), so the
+    arm is bent and relaxed from outside while first person shows the hand at
+    the screen's lower right.
+  - Demo: villagers carry swords and spears; `--spar` puts one beside a
+    training dummy (`--weapon spear` for a spear).
 - **Reactions:** slimes squash, get knocked back and lose HP (3 × size). At
   zero they burst, splitting into two smaller slimes if they're big enough.
   Villagers get knocked back and flee for 4 s.

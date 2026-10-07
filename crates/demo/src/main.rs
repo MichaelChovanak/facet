@@ -263,6 +263,40 @@ fn spawn_creatures(
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0, 60.0, z0 - 2.2), 1.3, 101);
         return;
     }
+    // --spar: an armed human practicing on a training dummy, side-on to the
+    // camera (--weapon spear for a spear).
+    if std::env::args().any(|a| a == "--spar") {
+        let spear = std::env::args().skip_while(|a| a != "--weapon").nth(1).is_some_and(|w| w == "spear");
+        let weapon = if spear { facet::combat::WeaponKind::Spear } else { facet::combat::WeaponKind::Sword };
+        let dist = arg("--dist").unwrap_or(3.2);
+        let at = Vec3::new(x0 - 0.55, 60.0, z0 - dist);
+        let look = facet::human::HumanLook::random(&mut rng);
+        let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, at, look, 0.0, 1);
+        let mut c = facet::creature::Creature::new(at.with_y(0.0), 0.0, 1.4, 1);
+        c.yaw = -std::f32::consts::FRAC_PI_2;
+        c.pause = 1e9;
+        commands.entity(e).insert(c);
+        facet::human::arm_human(&mut commands, e, &humans, weapon, 1);
+        // The dummy: a post with a crossbar.
+        let mut b = facet::lowpoly::MeshBuilder::new();
+        let wood = Color::srgb(0.5, 0.36, 0.22);
+        b.prism(Vec3::ZERO, Vec3::Y * 1.55, 0.09, 0.08, 7, 1.0, wood);
+        b.prism(Vec3::new(-0.35, 1.25, 0.0), Vec3::new(0.35, 1.25, 0.0), 0.05, 0.05, 6, 1.0, wood);
+        b.blob(Vec3::Y * 1.6, Vec3::new(0.11, 0.13, 0.11), 0.06, 3, Color::srgb(0.78, 0.68, 0.45), |_| true);
+        let post = Vec3::new(x0 + 0.55, 60.0, z0 - dist);
+        let mut dummy = facet::creature::Creature::new(post.with_y(0.0), 0.0, 0.0, 99);
+        dummy.pause = 1e9;
+        commands.spawn((
+            Mesh3d(meshes.add(b.build())),
+            MeshMaterial3d(humans.material.clone()),
+            Transform::from_translation(post),
+            Visibility::Hidden,
+            dummy,
+            facet::combat::Hittable { radius: 0.2, height: 1.7 },
+            facet::combat::Foe,
+        ));
+        return;
+    }
     // --styles: five villagers in a row facing the camera (for comparing looks).
     if std::env::args().any(|a| a == "--styles") {
         let headgear = std::env::args().skip_while(|a| a != "--headgear").nth(1).and_then(|n| facet::human::Headgear::from_name(&n));
@@ -309,9 +343,12 @@ fn spawn_creatures(
         });
         return;
     }
+    // Villagers carry swords and spears and go after slimes that come close.
     for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {
         let look = facet::human::HumanLook::random(&mut rng);
-        facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
+        let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
+        let weapon = if i % 2 == 0 { facet::combat::WeaponKind::Sword } else { facet::combat::WeaponKind::Spear };
+        facet::human::arm_human(&mut commands, e, &humans, weapon, i as u32 + 1);
     }
     for (i, (x, z, size)) in [(-4.0, -15.0, 1.0), (5.0, -17.0, 0.8), (11.0, -11.0, 1.25)].into_iter().enumerate() {
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 + x, 60.0, z0 + z), size, i as u32 + 101);

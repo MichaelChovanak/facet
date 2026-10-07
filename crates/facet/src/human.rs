@@ -13,8 +13,9 @@
 
 use bevy::prelude::*;
 
-use crate::combat::{CombatHit, Hittable};
-use crate::creature::Creature;
+use crate::armed::Armed;
+use crate::combat::{CombatHit, Hittable, WeaponKind, weapon_pose};
+use crate::creature::{Creature, CreatureSet};
 use crate::lowpoly::{Bulge, MeshBuilder, Rng, Tube};
 
 /// What covers a human's head. The default looks hide the face
@@ -109,13 +110,19 @@ pub struct HumanAssets {
     /// Unlit, translucent black for the rice-hat shroud's fog motes.
     pub fog: Handle<StandardMaterial>,
     pub mote: Handle<Mesh>,
+    /// Weapons carried by armed humans (the player's viewmodel meshes).
+    pub sword: Handle<Mesh>,
+    pub spear: Handle<Mesh>,
 }
 
 pub struct HumanPlugin;
 
 impl Plugin for HumanPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, flee, animate_humans, drift_shroud));
+        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, flee, drift_shroud)).add_systems(
+            Update,
+            (animate_humans, crate::armed::think_and_strike, pose_armed).chain().after(CreatureSet),
+        );
     }
 }
 
@@ -124,7 +131,8 @@ fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMat
     let fog = materials.add(StandardMaterial { base_color: Color::srgba(0.0, 0.0, 0.0, 0.86), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
     let mut b = MeshBuilder::new();
     b.blob(Vec3::ZERO, Vec3::ONE, 0.25, 31, Color::WHITE, |_| true);
-    commands.insert_resource(HumanAssets { material, fog, mote: meshes.add(b.build()) });
+    let (sword, spear) = (meshes.add(crate::combat::sword_mesh()), meshes.add(crate::combat::spear_mesh()));
+    commands.insert_resource(HumanAssets { material, fog, mote: meshes.add(b.build()), sword, spear });
 }
 
 /// One drifting speck of the rice-hat shroud, orbiting the head.
@@ -208,6 +216,10 @@ struct Rig {
     /// Standing height before scaling (for the hit capsule).
     height: f32,
 }
+
+/// The eye, in the human's model space: where an armed human wields from
+/// (its "camera"). Head joint (hip + torso + head offsets) plus eye height.
+pub const EYE: Vec3 = Vec3::new(0.0, 0.98 + 0.06 + 0.57 + 0.12, -0.06);
 
 const RIG: Rig = Rig {
     hip_height: 0.98,
@@ -600,6 +612,86 @@ pub fn spawn_human(
     }
     commands.entity(root).insert(Human { phase: 0.0, pelvis, torso, head, shoulders, elbows, hips, knees, seed: seed as f32 * 0.618, rig: r });
     root
+}
+
+/// Put a weapon in a human's right hand: it then fights `Foe`s with the
+/// same weapon system the player uses (see `armed.rs`).
+pub fn arm_human(commands: &mut Commands, human: Entity, assets: &HumanAssets, weapon: WeaponKind, seed: u32) {
+    let mesh = match weapon {
+        WeaponKind::Spear => assets.spear.clone(),
+        _ => assets.sword.clone(),
+    };
+    let visual = commands.spawn((Mesh3d(mesh), MeshMaterial3d(assets.material.clone()), Transform::default(), Visibility::default())).id();
+    commands.entity(human).add_child(visual).insert(Armed::new(weapon, visual, seed));
+}
+
+/// Upper arm and forearm lengths (model units): shoulder → elbow → fist.
+const UPPER_ARM: f32 = 0.3;
+const FOREARM: f32 = 0.29;
+
+/// Pose armed humans after the walk cycle: the held weapon goes exactly
+/// where `weapon_pose` puts it in the eye frame (as in first person), the
+/// torso twists toward the hand, and the right arm reaches it (two-bone IK,
+/// elbow down and out).
+fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut Transform, Without<Human>>) {
+    for (a, h, root) in &armed {
+        let scale = root.scale.y.max(0.1);
+        let eye_rot = Quat::from_rotation_x(a.pitch);
+        let (hand_v, rot_v) = weapon_pose(&a.combat);
+        // View space (meters) → model space.
+        let hand = EYE + eye_rot * (hand_v / scale);
+        let weapon_rot = eye_rot * rot_v;
+
+        // Twist the torso toward the hand (cutting across turns the chest),
+        // keeping the head on the aim.
+        let twist = (-a.combat.hand_offset.x * 0.9).clamp(-0.6, 0.6);
+        if let Ok(mut t) = joints.get_mut(h.torso) {
+            t.rotation = Quat::from_rotation_y(twist) * t.rotation;
+        }
+        if let Ok(mut t) = joints.get_mut(h.head) {
+            t.rotation = Quat::from_rotation_y(-twist);
+        }
+        let (Ok(pelvis), Ok(torso)) = (joints.get(h.pelvis).copied(), joints.get(h.torso).copied()) else { continue };
+        let torso_m = pelvis.mul_transform(torso);
+        let side = 1.0; // right
+        let mut shoulder = torso_m.transform_point(Vec3::new(h.rig.shoulder.x * side, h.rig.shoulder.y, 0.0));
+
+        // Reach: the shoulder can come forward a little; past that the arm
+        // straightens and the fist stops at full reach.
+        let reach = UPPER_ARM + FOREARM - 0.002;
+        let to = hand - shoulder;
+        let excess = to.length() - reach;
+        if excess > 0.0 {
+            shoulder += to.normalize() * excess.min(0.08);
+        }
+        let to = hand - shoulder;
+        let dist = to.length().clamp(0.05, reach);
+        let dir = to.normalize_or(Vec3::NEG_Y);
+        let fist = shoulder + dir * dist;
+        // Elbow: law of cosines, bending toward the pole (down, out, back).
+        let along = (UPPER_ARM * UPPER_ARM - FOREARM * FOREARM + dist * dist) / (2.0 * dist);
+        let lift = (UPPER_ARM * UPPER_ARM - along * along).max(0.0).sqrt();
+        let pole = Vec3::new(0.55 * side, -1.0, 0.45);
+        let bend = (pole - dir * pole.dot(dir)).normalize_or(Vec3::NEG_Y);
+        let elbow = shoulder + dir * along + bend * lift;
+
+        let upper_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (elbow - shoulder).normalize_or(Vec3::NEG_Y));
+        let fore_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (fist - elbow).normalize_or(Vec3::NEG_Y));
+        if let Ok(mut t) = joints.get_mut(h.shoulders[1]) {
+            t.translation = torso_m.rotation.inverse() * (shoulder - torso_m.translation);
+            t.rotation = torso_m.rotation.inverse() * upper_rot;
+        }
+        if let Ok(mut t) = joints.get_mut(h.elbows[1]) {
+            t.rotation = upper_rot.inverse() * fore_rot;
+        }
+        // The weapon in the fist (counter the root's scale so it matches
+        // the hit tests, which work in meters).
+        if let Ok(mut t) = joints.get_mut(a.visual) {
+            t.translation = fist;
+            t.rotation = weapon_rot;
+            t.scale = Vec3::splat(1.0 / scale);
+        }
+    }
 }
 
 /// Walk cycle driven by the creature's speed, blending to a breathing idle.

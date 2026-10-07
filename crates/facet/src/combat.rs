@@ -150,6 +150,42 @@ pub struct ScriptedInput {
     pub lmb: bool,
 }
 
+/// One frame of weapon input, the same for the player and for AI wielders:
+/// what the mouse did (pixels, screen y down), whether LMB is held, and
+/// strafing (-1 left .. 1 right, drifts the elbow).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WieldInput {
+    pub mouse: Vec2,
+    pub lmb: bool,
+    pub strafe: f32,
+}
+
+/// Something a weapon could hit this frame (a snapshot of a `Hittable`).
+#[derive(Clone, Copy, Debug)]
+pub struct Target {
+    pub entity: Entity,
+    pub feet: Vec3,
+    pub hittable: Hittable,
+}
+
+/// What a weapon step can affect: terrain, targets (never its `owner`), and
+/// where to put the hits and arrows it produces.
+pub struct Strikes<'a> {
+    pub terrain: &'a mut Terrain,
+    pub targets: &'a [Target],
+    pub owner: Option<Entity>,
+    pub hits: &'a mut Vec<CombatHit>,
+    /// Arrows to spawn: (position, velocity, damage).
+    pub arrows: &'a mut Vec<(Vec3, Vec3, f32)>,
+}
+
+/// Worth attacking: armed humans go after these (slimes, training dummies).
+#[derive(Component, Clone, Copy, Default)]
+pub struct Foe;
+
+/// One wielder's weapon state: the player's is the `Combat` resource; armed
+/// humans each carry one (`armed::Armed`). Both advance it with
+/// [`Combat::step`], so a swing is the same motion whoever makes it.
 #[derive(Resource)]
 pub struct Combat {
     /// Weapon out (the demo toggles this; build tools are off while it's on).
@@ -316,11 +352,16 @@ fn hand_velocity(history: &VecDeque<(f32, Vec2)>, now: f32) -> Vec2 {
 
 // ── Arm model (camera space: +x right, +y up, -z forward) ──────────────────
 
+/// Where the hand rests (dot at center), camera space: low and to the right
+/// of the eye, chest height on a body, so an armed human's arm is relaxed
+/// and bent while first person still shows the hand at the screen's edge.
+pub const HAND_BASE: Vec3 = Vec3::new(0.16, -0.16, -0.46);
+
 /// (shoulder, elbow, hand) in camera space.
 pub fn arm_positions(elbow_angle: f32, hand_offset: Vec2) -> (Vec3, Vec3, Vec3) {
     let shoulder = Vec3::new(0.38, -0.22, -0.06);
     let elbow = shoulder + Vec3::new(elbow_angle.sin() * 0.12, elbow_angle.cos() * 0.04 - 0.04, -0.18);
-    let hand = Vec3::new(0.20 + hand_offset.x, -0.04 + hand_offset.y, -0.52);
+    let hand = HAND_BASE + hand_offset.extend(0.0);
     (shoulder, elbow, hand)
 }
 
@@ -339,10 +380,31 @@ pub fn idle_sword_dir(hand_offset: Vec2) -> Vec3 {
 /// Spear direction (camera space) that puts the tip on the crosshair line
 /// despite the hand sitting off to the right and below.
 pub fn spear_tip_dir(hand_offset: Vec2) -> Vec3 {
-    let bx = 0.20 + hand_offset.x;
-    let by = 0.04 - hand_offset.y;
+    let bx = HAND_BASE.x + hand_offset.x;
+    let by = -HAND_BASE.y - hand_offset.y;
     let fwd = (SPEAR_LENGTH * SPEAR_LENGTH - bx * bx - by * by).max(0.0).sqrt();
     Vec3::new(-bx, by, -fwd) / SPEAR_LENGTH
+}
+
+/// Where the hand is and how the held weapon is oriented, in view space
+/// (+x right, +y up, -z forward from the eye; the weapon mesh runs along +Y).
+/// The first-person viewmodel and armed humans' bodies both use this, so a
+/// swing looks the same from inside and outside.
+pub fn weapon_pose(c: &Combat) -> (Vec3, Quat) {
+    let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+    match c.weapon {
+        WeaponKind::Sword => {
+            let idle = Quat::from_rotation_arc(Vec3::Y, idle_sword_dir(c.hand_offset));
+            let rot = match c.locked_sword {
+                Some(blade) => Quat::from_rotation_arc(Vec3::Y, blade),
+                None if c.return_blend > 0.0 => c.return_rot.slerp(idle, 1.0 - c.return_blend),
+                None => idle,
+            };
+            (hand, rot)
+        }
+        WeaponKind::Spear => (hand + Vec3::NEG_Z * c.spear_z, Quat::from_rotation_arc(Vec3::Y, spear_tip_dir(c.hand_offset))),
+        WeaponKind::Bow => (hand, Quat::IDENTITY),
+    }
 }
 
 /// A strike landed on `target`.
@@ -372,7 +434,7 @@ impl CombatHit {
 }
 
 /// Something a weapon can hit: an upright capsule from its feet.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Debug)]
 pub struct Hittable {
     pub radius: f32,
     pub height: f32,
@@ -380,7 +442,7 @@ pub struct Hittable {
 
 impl Hittable {
     /// Torso center (what sword and arrow checks aim at).
-    fn center(&self, feet: Vec3) -> Vec3 {
+    pub fn center(&self, feet: Vec3) -> Vec3 {
         feet + Vec3::Y * (self.height * 0.43)
     }
 }
@@ -429,7 +491,7 @@ impl Plugin for CombatPlugin {
 
 // ── Meshes ─────────────────────────────────────────────────────────────────
 
-fn sword_mesh() -> Mesh {
+pub fn sword_mesh() -> Mesh {
     // Along +Y from the hand.
     let mut b = MeshBuilder::new();
     let leather = Color::srgb(0.32, 0.20, 0.12);
@@ -442,7 +504,7 @@ fn sword_mesh() -> Mesh {
     b.build()
 }
 
-fn spear_mesh() -> Mesh {
+pub fn spear_mesh() -> Mesh {
     let mut b = MeshBuilder::new();
     let wood = Color::srgb(0.55, 0.40, 0.24);
     let iron = Color::srgb(0.62, 0.63, 0.66);
@@ -451,7 +513,7 @@ fn spear_mesh() -> Mesh {
     b.build()
 }
 
-fn bow_mesh() -> Mesh {
+pub fn bow_mesh() -> Mesh {
     // Grip at the origin, limbs curving up (+Y) and down, bellying forward (-Z).
     let mut b = MeshBuilder::new();
     let wood = Color::srgb(0.48, 0.30, 0.16);
@@ -520,6 +582,13 @@ fn cursor_locked(cursors: &Query<&CursorOptions>) -> bool {
 
 // ── The weapon state machines ──────────────────────────────────────────────
 
+/// Snapshot every `Hittable` (except the player) for this frame's strikes.
+pub fn snapshot_targets(targets: &Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>) -> Vec<Target> {
+    targets.iter().map(|(entity, tf, h)| Target { entity, feet: tf.translation(), hittable: *h }).collect()
+}
+
+/// The player's weapon: gather mouse / LMB / strafe (or the scripted
+/// override) and step the shared state machine from the camera.
 #[allow(clippy::too_many_arguments)]
 fn update_combat(
     mut commands: Commands,
@@ -546,240 +615,247 @@ fn update_combat(
         c.lmb_prev = false;
         return;
     }
-    c.time += dt;
     let live = cursor_locked(&cursors);
-    let (mouse_px, lmb_held) = match c.script {
+    let (mouse_px, lmb) = match c.script {
         Some(s) => (s.mouse, s.lmb),
         None if live => (motion.delta, mouse.pressed(MouseButton::Left)),
         None => (Vec2::ZERO, false),
     };
-    let lmb_pressed = lmb_held && !c.lmb_prev;
-    c.lmb_prev = lmb_held;
-
-    // Elbow drifts with strafing.
-    if keys.pressed(KeyCode::KeyA) {
-        c.elbow_angle -= ELBOW_DRIFT_SPEED * dt;
-    }
-    if keys.pressed(KeyCode::KeyD) {
-        c.elbow_angle += ELBOW_DRIFT_SPEED * dt;
-    }
-    c.elbow_angle = c.elbow_angle.clamp(-ELBOW_MAX_ANGLE, ELBOW_MAX_ANGLE);
-
-    // Hand follows the mouse in sub-steps, sprung back past its radius.
-    let thrusting = c.weapon == WeaponKind::Spear && c.stab == StabPhase::Thrusting;
-    if c.swing != SwingPhase::ParryRecovery && !thrusting {
-        let step = Vec2::new(mouse_px.x, -mouse_px.y) * HAND_SENSITIVITY / PRECISION_SUBS as f32;
-        let max_r = c.max_radius();
-        let decay = (1.0 - HAND_SPRING * dt / PRECISION_SUBS as f32).max(0.0);
-        for _ in 0..PRECISION_SUBS {
-            c.hand_offset += step;
-            let len = c.hand_offset.length();
-            if len > max_r {
-                c.hand_offset *= (max_r + (len - max_r) * decay) / len;
-            }
+    let strafe = keys.pressed(KeyCode::KeyD) as i32 as f32 - keys.pressed(KeyCode::KeyA) as i32 as f32;
+    let snapshot = snapshot_targets(&targets);
+    let (mut out_hits, mut arrows) = (Vec::new(), Vec::new());
+    let mut world = Strikes { terrain: &mut terrain, targets: &snapshot, owner: None, hits: &mut out_hits, arrows: &mut arrows };
+    c.step(WieldInput { mouse: mouse_px, lmb, strafe }, dt, cam, &mut world);
+    hits.write_batch(out_hits);
+    if let Some(view) = &view {
+        for (at, vel, damage) in arrows {
+            spawn_arrow(&mut commands, view, at, vel, damage);
         }
     }
+}
 
-    // Knocked-back blade: animate the bounce, ignore input.
-    if c.swing == SwingPhase::ParryRecovery {
-        c.parry_timer -= dt;
-        let t = (1.0 - c.parry_timer / PARRY_BOUNCE_DURATION).clamp(0.0, 1.0);
-        let t = 1.0 - (1.0 - t) * (1.0 - t);
-        c.hand_offset = c.bounce_start.lerp(c.bounce_end, t);
-        if c.parry_timer <= 0.0 {
-            c.hand_offset = c.bounce_end;
-            c.swing = SwingPhase::Idle;
-            // Keep the radius wide enough that the hand doesn't spring.
-            let needed = ((c.bounce_end.length() - HAND_MAX_RADIUS) / (HAND_MAX_RADIUS_GRIPPED - HAND_MAX_RADIUS)).clamp(0.0, 1.0);
-            c.return_blend = c.return_blend.max(needed);
-        }
-    }
+fn spawn_arrow(commands: &mut Commands, view: &ViewAssets, at: Vec3, vel: Vec3, damage: f32) {
+    commands.spawn((
+        Arrow { vel, damage, life: ARROW_LIFETIME, hit: Vec::new(), stuck: false },
+        Mesh3d(view.arrow.clone()),
+        MeshMaterial3d(view.material.clone()),
+        Transform::from_translation(at).with_rotation(Quat::from_rotation_arc(Vec3::Y, vel.normalize_or(Vec3::NEG_Z))),
+    ));
+}
 
-    let now = c.time;
-    let offset = c.hand_offset;
-    c.history.push_back((now, offset));
-    while c.history.front().is_some_and(|(t, _)| now - t > TECHNIQUE_WINDOW) {
-        c.history.pop_front();
-    }
+impl Combat {
+    /// Advance this wielder's weapon by `dt` with this frame's `input`.
+    /// `view` is the eye: the camera for the player, the head's eye frame
+    /// for a human. Hits, terrain marks and arrows go through `world`.
+    pub fn step(&mut self, input: WieldInput, dt: f32, view: &GlobalTransform, world: &mut Strikes) {
+        let c = self;
+        c.time += dt;
+        let (mouse_px, lmb_held) = (input.mouse, input.lmb);
+        let lmb_pressed = lmb_held && !c.lmb_prev;
+        c.lmb_prev = lmb_held;
 
-    let cam_pos = cam.translation();
-    let to_world = |p: Vec3| cam.transform_point(p);
-    let dir_world = |d: Vec3| cam.rotation() * d;
+        // Elbow drifts with strafing.
+        c.elbow_angle = (c.elbow_angle + input.strafe.clamp(-1.0, 1.0) * ELBOW_DRIFT_SPEED * dt).clamp(-ELBOW_MAX_ANGLE, ELBOW_MAX_ANGLE);
 
-    match c.weapon {
-        WeaponKind::Sword => {
-            if lmb_pressed && c.swing == SwingPhase::Idle {
-                let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
-                c.locked_sword = Some(idle_sword_dir(c.hand_offset));
-                c.forearm_prev = (hand - elbow).normalize_or(Vec3::NEG_Z);
-                c.swing = SwingPhase::Active;
-                c.history.clear();
-                c.hit.clear();
-                c.struck_terrain = false;
-                c.prev_tip = None;
-            }
-            if !lmb_held && c.swing == SwingPhase::Active {
-                if let Some(blade) = c.locked_sword {
-                    c.return_rot = Quat::from_rotation_arc(Vec3::Y, blade);
-                    c.return_blend = 1.0;
+        // Hand follows the mouse in sub-steps, sprung back past its radius.
+        let thrusting = c.weapon == WeaponKind::Spear && c.stab == StabPhase::Thrusting;
+        if c.swing != SwingPhase::ParryRecovery && !thrusting {
+            let step = Vec2::new(mouse_px.x, -mouse_px.y) * HAND_SENSITIVITY / PRECISION_SUBS as f32;
+            let max_r = c.max_radius();
+            let decay = (1.0 - HAND_SPRING * dt / PRECISION_SUBS as f32).max(0.0);
+            for _ in 0..PRECISION_SUBS {
+                c.hand_offset += step;
+                let len = c.hand_offset.length();
+                if len > max_r {
+                    c.hand_offset *= (max_r + (len - max_r) * decay) / len;
                 }
-                c.locked_sword = None;
+            }
+        }
+
+        // Knocked-back blade: animate the bounce, ignore input.
+        if c.swing == SwingPhase::ParryRecovery {
+            c.parry_timer -= dt;
+            let t = (1.0 - c.parry_timer / PARRY_BOUNCE_DURATION).clamp(0.0, 1.0);
+            let t = 1.0 - (1.0 - t) * (1.0 - t);
+            c.hand_offset = c.bounce_start.lerp(c.bounce_end, t);
+            if c.parry_timer <= 0.0 {
+                c.hand_offset = c.bounce_end;
                 c.swing = SwingPhase::Idle;
+                // Keep the radius wide enough that the hand doesn't spring.
+                let needed = ((c.bounce_end.length() - HAND_MAX_RADIUS) / (HAND_MAX_RADIUS_GRIPPED - HAND_MAX_RADIUS)).clamp(0.0, 1.0);
+                c.return_blend = c.return_blend.max(needed);
             }
-            // Parallel transport: the blade stays rigid in the hand as the forearm turns.
-            if c.swing == SwingPhase::Active {
-                let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
-                let forearm = (hand - elbow).normalize_or(Vec3::NEG_Z);
-                if let Some(blade) = c.locked_sword.as_mut() {
-                    *blade = (Quat::from_rotation_arc(c.forearm_prev, forearm) * *blade).normalize_or(forearm);
-                }
-                c.forearm_prev = forearm;
-                sword_strike(c, &mut terrain, &targets, &mut hits, cam_pos, to_world, dir_world);
-            }
-            c.return_blend = (c.return_blend - dt / SWORD_RETURN_TIME).max(0.0);
         }
-        WeaponKind::Spear => {
-            match c.stab {
-                StabPhase::Idle => {
-                    if lmb_pressed {
-                        c.stab = StabPhase::Charging;
-                    }
+
+        let now = c.time;
+        let offset = c.hand_offset;
+        c.history.push_back((now, offset));
+        while c.history.front().is_some_and(|(t, _)| now - t > TECHNIQUE_WINDOW) {
+            c.history.pop_front();
+        }
+
+        match c.weapon {
+            WeaponKind::Sword => {
+                if lmb_pressed && c.swing == SwingPhase::Idle {
+                    let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+                    c.locked_sword = Some(idle_sword_dir(c.hand_offset));
+                    c.forearm_prev = (hand - elbow).normalize_or(Vec3::NEG_Z);
+                    c.swing = SwingPhase::Active;
+                    c.history.clear();
+                    c.hit.clear();
+                    c.struck_terrain = false;
+                    c.prev_tip = None;
                 }
-                StabPhase::Charging => {
-                    // Pull back as far as the dot is dragged outside the center dot.
-                    let excess = (c.hand_offset.length() - SPEAR_IDLE_RADIUS).max(0.0);
-                    c.spear_z = -(excess / (SPEAR_CHARGE_RADIUS - SPEAR_IDLE_RADIUS)).min(1.0) * SPEAR_MAX_PULLBACK;
-                    if !lmb_held {
-                        if c.hand_offset.length() > SPEAR_IDLE_RADIUS {
-                            c.thrust_start_offset = c.hand_offset;
-                            c.thrust_start_z = c.spear_z;
-                            c.thrust_timer = 0.0;
-                            c.stab = StabPhase::Thrusting;
-                            c.hit.clear();
-                            c.struck_terrain = false;
-                        } else {
-                            c.recovery_start_z = c.spear_z;
-                            c.thrust_timer = 0.0;
-                            c.stab = StabPhase::Recovery;
+                if !lmb_held && c.swing == SwingPhase::Active {
+                    if let Some(blade) = c.locked_sword {
+                        c.return_rot = Quat::from_rotation_arc(Vec3::Y, blade);
+                        c.return_blend = 1.0;
+                    }
+                    c.locked_sword = None;
+                    c.swing = SwingPhase::Idle;
+                }
+                // Parallel transport: the blade stays rigid in the hand as the forearm turns.
+                if c.swing == SwingPhase::Active {
+                    let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
+                    let forearm = (hand - elbow).normalize_or(Vec3::NEG_Z);
+                    if let Some(blade) = c.locked_sword.as_mut() {
+                        *blade = (Quat::from_rotation_arc(c.forearm_prev, forearm) * *blade).normalize_or(forearm);
+                    }
+                    c.forearm_prev = forearm;
+                    sword_strike(c, world, view);
+                }
+                c.return_blend = (c.return_blend - dt / SWORD_RETURN_TIME).max(0.0);
+            }
+            WeaponKind::Spear => {
+                match c.stab {
+                    StabPhase::Idle => {
+                        if lmb_pressed {
+                            c.stab = StabPhase::Charging;
                         }
                     }
+                    StabPhase::Charging => {
+                        // Pull back as far as the dot is dragged outside the center dot.
+                        let excess = (c.hand_offset.length() - SPEAR_IDLE_RADIUS).max(0.0);
+                        c.spear_z = -(excess / (SPEAR_CHARGE_RADIUS - SPEAR_IDLE_RADIUS)).min(1.0) * SPEAR_MAX_PULLBACK;
+                        if !lmb_held {
+                            if c.hand_offset.length() > SPEAR_IDLE_RADIUS {
+                                c.thrust_start_offset = c.hand_offset;
+                                c.thrust_start_z = c.spear_z;
+                                c.thrust_timer = 0.0;
+                                c.stab = StabPhase::Thrusting;
+                                c.hit.clear();
+                                c.struck_terrain = false;
+                            } else {
+                                c.recovery_start_z = c.spear_z;
+                                c.thrust_timer = 0.0;
+                                c.stab = StabPhase::Recovery;
+                            }
+                        }
+                    }
+                    StabPhase::Thrusting | StabPhase::Linger | StabPhase::Recovery => {}
                 }
-                StabPhase::Thrusting | StabPhase::Linger | StabPhase::Recovery => {}
+                if c.stab == StabPhase::Thrusting {
+                    c.thrust_timer += dt / SPEAR_THRUST_TIME;
+                    let raw = c.thrust_timer.min(1.0);
+                    let t = 1.0 - (1.0 - raw) * (1.0 - raw);
+                    // The dot sweeps back to center as the spear drives forward.
+                    c.hand_offset = c.thrust_start_offset * (1.0 - t);
+                    c.spear_z = c.thrust_start_z + (SPEAR_THRUST_DIST - c.thrust_start_z) * t;
+                    if c.spear_z > 0.0 {
+                        spear_strike(c, world, view);
+                    }
+                    if raw >= 1.0 && c.stab == StabPhase::Thrusting {
+                        c.hand_offset = Vec2::ZERO;
+                        c.spear_z = SPEAR_THRUST_DIST;
+                        c.thrust_timer = SPEAR_LINGER_TIME;
+                        c.stab = StabPhase::Linger;
+                    }
+                }
+                if c.stab == StabPhase::Linger {
+                    c.thrust_timer -= dt;
+                    if c.thrust_timer <= 0.0 {
+                        c.recovery_start_z = c.spear_z;
+                        c.thrust_timer = 0.0;
+                        c.stab = StabPhase::Recovery;
+                    }
+                }
+                if c.stab == StabPhase::Recovery {
+                    // A deeper thrust takes longer to retract.
+                    let dur = SPEAR_RECOVER_TIME * (c.recovery_start_z.abs() / SPEAR_THRUST_DIST).max(0.05);
+                    c.thrust_timer += dt / dur;
+                    let raw = c.thrust_timer.min(1.0);
+                    let t = 1.0 - (1.0 - raw) * (1.0 - raw);
+                    c.spear_z = c.recovery_start_z * (1.0 - t);
+                    if raw >= 1.0 {
+                        c.spear_z = 0.0;
+                        // Still holding LMB: charge the next thrust right away.
+                        c.stab = if lmb_held { StabPhase::Charging } else { StabPhase::Idle };
+                    }
+                }
             }
-            if c.stab == StabPhase::Thrusting {
-                c.thrust_timer += dt / SPEAR_THRUST_TIME;
-                let raw = c.thrust_timer.min(1.0);
-                let t = 1.0 - (1.0 - raw) * (1.0 - raw);
-                // The dot sweeps back to center as the spear drives forward.
-                c.hand_offset = c.thrust_start_offset * (1.0 - t);
-                c.spear_z = c.thrust_start_z + (SPEAR_THRUST_DIST - c.thrust_start_z) * t;
-                if c.spear_z > 0.0 {
-                    spear_strike(c, &mut terrain, &targets, &mut hits, cam_pos, to_world, dir_world);
+            WeaponKind::Bow => match c.bow {
+                BowPhase::Idle => {
+                    if lmb_pressed {
+                        c.bow = BowPhase::Drawing;
+                        c.charge = 0.0;
+                    }
                 }
-                if raw >= 1.0 && c.stab == StabPhase::Thrusting {
-                    c.hand_offset = Vec2::ZERO;
-                    c.spear_z = SPEAR_THRUST_DIST;
-                    c.thrust_timer = SPEAR_LINGER_TIME;
-                    c.stab = StabPhase::Linger;
-                }
-            }
-            if c.stab == StabPhase::Linger {
-                c.thrust_timer -= dt;
-                if c.thrust_timer <= 0.0 {
-                    c.recovery_start_z = c.spear_z;
-                    c.thrust_timer = 0.0;
-                    c.stab = StabPhase::Recovery;
-                }
-            }
-            if c.stab == StabPhase::Recovery {
-                // A deeper thrust takes longer to retract.
-                let dur = SPEAR_RECOVER_TIME * (c.recovery_start_z.abs() / SPEAR_THRUST_DIST).max(0.05);
-                c.thrust_timer += dt / dur;
-                let raw = c.thrust_timer.min(1.0);
-                let t = 1.0 - (1.0 - raw) * (1.0 - raw);
-                c.spear_z = c.recovery_start_z * (1.0 - t);
-                if raw >= 1.0 {
-                    c.spear_z = 0.0;
-                    // Still holding LMB: charge the next thrust right away.
-                    c.stab = if lmb_held { StabPhase::Charging } else { StabPhase::Idle };
-                }
-            }
-        }
-        WeaponKind::Bow => match c.bow {
-            BowPhase::Idle => {
-                if lmb_pressed {
-                    c.bow = BowPhase::Drawing;
-                    c.charge = 0.0;
-                }
-            }
-            BowPhase::Drawing => {
-                // The string tugs the hand back; the draw is how far out it is.
-                c.hand_offset *= (-BOW_TENSION * dt).exp();
-                c.charge = bow_charge(c.hand_offset);
-                if !lmb_held {
-                    if c.charge >= BOW_MIN_CHARGE {
-                        if let Some(view) = &view {
+                BowPhase::Drawing => {
+                    // The string tugs the hand back; the draw is how far out it is.
+                    c.hand_offset *= (-BOW_TENSION * dt).exp();
+                    c.charge = bow_charge(c.hand_offset);
+                    if !lmb_held {
+                        if c.charge >= BOW_MIN_CHARGE {
                             let speed = ARROW_SPEED_MIN + (ARROW_SPEED_MAX - ARROW_SPEED_MIN) * c.charge;
                             let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
                             // A hand still moving at release throws the shot off along that motion.
                             let wobble = (hand_velocity(&c.history, c.time) * BOW_WOBBLE).clamp_length_max(BOW_MAX_WOBBLE);
-                            let fwd = dir_world(Vec3::new(wobble.x, wobble.y, -1.0).normalize());
-                            let at = to_world(hand) + fwd * 0.30;
-                            commands.spawn((
-                                Arrow { vel: fwd * speed, damage: BASE_ATTACK * c.charge, life: ARROW_LIFETIME, hit: Vec::new(), stuck: false },
-                                Mesh3d(view.arrow.clone()),
-                                MeshMaterial3d(view.material.clone()),
-                                Transform::from_translation(at).with_rotation(Quat::from_rotation_arc(Vec3::Y, fwd)),
-                            ));
+                            let fwd = view.rotation() * Vec3::new(wobble.x, wobble.y, -1.0).normalize();
+                            let at = view.transform_point(hand) + fwd * 0.30;
+                            world.arrows.push((at, fwd * speed, BASE_ATTACK * c.charge));
+                        }
+                        c.bow = BowPhase::Cooldown;
+                        c.bow_cooldown = BOW_COOLDOWN;
+                        c.charge = 0.0;
+                        // The string snaps the hand back to rest.
+                        c.hand_offset = Vec2::ZERO;
+                    }
+                }
+                BowPhase::Cooldown => {
+                    c.bow_cooldown -= dt;
+                    if c.bow_cooldown <= 0.0 {
+                        // Still holding LMB: draw again right away.
+                        if lmb_held {
+                            c.bow = BowPhase::Drawing;
+                            c.charge = 0.0;
+                        } else {
+                            c.bow = BowPhase::Idle;
                         }
                     }
-                    c.bow = BowPhase::Cooldown;
-                    c.bow_cooldown = BOW_COOLDOWN;
-                    c.charge = 0.0;
-                    // The string snaps the hand back to rest.
-                    c.hand_offset = Vec2::ZERO;
                 }
-            }
-            BowPhase::Cooldown => {
-                c.bow_cooldown -= dt;
-                if c.bow_cooldown <= 0.0 {
-                    // Still holding LMB: draw again right away.
-                    if lmb_held {
-                        c.bow = BowPhase::Drawing;
-                        c.charge = 0.0;
-                    } else {
-                        c.bow = BowPhase::Idle;
-                    }
-                }
-            }
-        },
+            },
+        }
     }
 }
 
 /// Sword hits while gripped: anything the hand or blade passes close to,
 /// once per grip, plus the terrain (carve a mark, bounce the blade back).
-fn sword_strike(
-    c: &mut Combat,
-    terrain: &mut Terrain,
-    targets: &Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
-    hits: &mut MessageWriter<CombatHit>,
-    cam_pos: Vec3,
-    to_world: impl Fn(Vec3) -> Vec3,
-    dir_world: impl Fn(Vec3) -> Vec3,
-) {
+fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
+    let cam_pos = view.translation();
     let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
-    let blade = dir_world(c.locked_sword.unwrap_or(Vec3::NEG_Z));
-    let hand_w = to_world(hand);
+    let blade = view.rotation() * c.locked_sword.unwrap_or(Vec3::NEG_Z);
+    let hand_w = view.transform_point(hand);
     let tip = hand_w + blade * SWORD_LENGTH;
     let tip_motion = c.prev_tip.map_or(Vec3::ZERO, |p| tip - p);
     c.prev_tip = Some(tip);
     let technique_crit = technique(&c.history, c.time);
 
-    for (e, tf, h) in targets.iter() {
-        if c.hit.contains(&e) {
+    for t in world.targets {
+        let (e, h) = (t.entity, t.hittable);
+        if c.hit.contains(&e) || world.owner == Some(e) {
             continue;
         }
-        let center = h.center(tf.translation());
+        let center = h.center(t.feet);
         // Anywhere along the blade counts, so a long sword reaches small
         // things at your feet.
         let (blade_dist, _) = crate::query::segment_distance(hand_w, tip, center, center);
@@ -787,15 +863,15 @@ fn sword_strike(
             c.hit.push(e);
             let crit = c.roll_crit();
             let damage = BASE_ATTACK * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
-            hits.write(CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit });
+            world.hits.push(CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit });
         }
     }
 
     // The blade meets the ground or a wall: carve a mark along its motion and bounce back.
     if !c.struck_terrain && tip_motion.length_squared() > 1e-6 {
-        if let Some(hit) = terrain.raycast(hand_w, blade, SWORD_LENGTH) {
+        if let Some(hit) = world.terrain.raycast(hand_w, blade, SWORD_LENGTH) {
             let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, 0.4);
-            terrain.sculpt(Shape::Slash(mark), Brush::Remove);
+            world.terrain.sculpt(Shape::Slash(mark), Brush::Remove);
             c.struck_terrain = true;
             bounce(c);
         }
@@ -816,18 +892,11 @@ fn bounce(c: &mut Combat) {
 
 /// Spear hits during the thrust: the shaft passing (in plan view) within
 /// `SPEAR_HIT_RADIUS` of a target, plus terrain punctures.
-fn spear_strike(
-    c: &mut Combat,
-    terrain: &mut Terrain,
-    targets: &Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
-    hits: &mut MessageWriter<CombatHit>,
-    cam_pos: Vec3,
-    to_world: impl Fn(Vec3) -> Vec3,
-    dir_world: impl Fn(Vec3) -> Vec3,
-) {
+fn spear_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
+    let cam_pos = view.translation();
     let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
-    let hand_w = to_world(hand + Vec3::NEG_Z * c.spear_z);
-    let dir = dir_world(spear_tip_dir(c.hand_offset));
+    let hand_w = view.transform_point(hand + Vec3::NEG_Z * c.spear_z);
+    let dir = view.rotation() * spear_tip_dir(c.hand_offset);
     let tip = hand_w + dir * SPEAR_LENGTH;
     // Deep pull = technique; near full extension = crit.
     let technique = -c.thrust_start_z / SPEAR_MAX_PULLBACK >= 0.80;
@@ -835,21 +904,22 @@ fn spear_strike(
     let mult = if technique { 3.0 } else if crit { 2.0 } else { 1.0 };
 
     let (a, b) = (hand_w.xz(), tip.xz());
-    for (e, tf, h) in targets.iter() {
-        if c.hit.contains(&e) {
+    for t in world.targets {
+        let (e, h) = (t.entity, t.hittable);
+        if c.hit.contains(&e) || world.owner == Some(e) {
             continue;
         }
-        let p = tf.translation().xz();
+        let p = t.feet.xz();
         let ab = b - a;
         let u = if ab.length_squared() > 1e-4 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
         if (a + ab * u).distance(p) < SPEAR_HIT_RADIUS {
             c.hit.push(e);
-            hits.write(CombatHit { target: e, dir, point: h.center(tf.translation()), from: cam_pos, damage: BASE_ATTACK * mult, crit: crit || technique, technique });
+            world.hits.push(CombatHit { target: e, dir, point: h.center(t.feet), from: cam_pos, damage: BASE_ATTACK * mult, crit: crit || technique, technique });
         }
     }
     if !c.struck_terrain {
-        if let Some(hit) = terrain.raycast(hand_w, dir, SPEAR_LENGTH) {
-            terrain.sculpt(Shape::Sphere { center: hit.point - hit.normal * 0.04, radius: 0.15 }, Brush::Remove);
+        if let Some(hit) = world.terrain.raycast(hand_w, dir, SPEAR_LENGTH) {
+            world.terrain.sculpt(Shape::Sphere { center: hit.point - hit.normal * 0.04, radius: 0.15 }, Brush::Remove);
             c.struck_terrain = true;
         }
     }
@@ -891,20 +961,11 @@ fn pose_viewmodel(combat: Res<Combat>, mut parts: Query<(&ViewPart, &mut Transfo
         }
         match part {
             ViewPart::Forearm => span(&mut tf, elbow, hand),
-            ViewPart::Sword => {
-                let idle = Quat::from_rotation_arc(Vec3::Y, idle_sword_dir(c.hand_offset));
-                tf.translation = hand;
+            ViewPart::Sword | ViewPart::Spear => {
+                let (at, rot) = weapon_pose(c);
+                tf.translation = at;
+                tf.rotation = rot;
                 tf.scale = Vec3::ONE;
-                tf.rotation = match c.locked_sword {
-                    Some(blade) => Quat::from_rotation_arc(Vec3::Y, blade),
-                    None if c.return_blend > 0.0 => c.return_rot.slerp(idle, 1.0 - c.return_blend),
-                    None => idle,
-                };
-            }
-            ViewPart::Spear => {
-                tf.translation = hand;
-                tf.scale = Vec3::ONE;
-                tf.rotation = Quat::from_rotation_arc(Vec3::Y, spear_tip_dir(c.hand_offset));
             }
             ViewPart::Bow => {
                 tf.translation = hand;

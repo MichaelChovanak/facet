@@ -23,7 +23,9 @@
 //! - `slime`      slime enemy, re-meshed live with marching cubes
 //! - `lowpoly`    faceted mesh-building toolkit
 //! - `combat`     sword / spear / bow steered by a mouse-driven hand (from ABYSS)
+//! - `armed`      humans wielding the same weapons, driven by a small brain
 
+pub mod armed;
 pub mod atmosphere;
 pub mod combat;
 pub mod creature;
