@@ -84,6 +84,36 @@ const SPEAR_THRUST_TIME: f32 = 0.14;
 const SPEAR_LINGER_TIME: f32 = 0.08;
 const SPEAR_RECOVER_TIME: f32 = 0.25;
 
+// ── Stabs (spear thrusts and sword stabs share one mechanic) ──────────────
+/// Gripping the sword with the dot inside this radius (blade pointing at the
+/// crosshair) stabs instead of slashing.
+pub const SWORD_STAB_RADIUS: f32 = 0.07;
+
+/// Sizes for a stab: the spear's, or the sword's shorter one.
+#[derive(Clone, Copy, Debug)]
+struct StabSpec {
+    length: f32,
+    /// Releasing inside this radius cancels; dragging beyond it pulls back.
+    idle_radius: f32,
+    /// Dragging the dot out to here pulls all the way back.
+    charge_radius: f32,
+    max_pullback: f32,
+    thrust_dist: f32,
+    hit_radius: f32,
+}
+
+const SPEAR_STAB: StabSpec = StabSpec {
+    length: SPEAR_LENGTH,
+    idle_radius: SPEAR_IDLE_RADIUS,
+    charge_radius: SPEAR_CHARGE_RADIUS,
+    max_pullback: SPEAR_MAX_PULLBACK,
+    thrust_dist: SPEAR_THRUST_DIST,
+    hit_radius: SPEAR_HIT_RADIUS,
+};
+
+const SWORD_STAB: StabSpec =
+    StabSpec { length: SWORD_LENGTH, idle_radius: SWORD_STAB_RADIUS, charge_radius: 0.2, max_pullback: 0.3, thrust_dist: 0.42, hit_radius: 0.3 };
+
 // ── Bow ────────────────────────────────────────────────────────────────────
 /// While drawing, dragging the dot out to this radius pulls the string fully back.
 const BOW_CHARGE_RADIUS: f32 = 0.40;
@@ -274,7 +304,7 @@ impl Combat {
     /// Is the weapon in use (gripped / charging / drawing)? The camera slows.
     pub fn engaged(&self) -> bool {
         match self.weapon {
-            WeaponKind::Sword => self.swing == SwingPhase::Active,
+            WeaponKind::Sword => self.swing == SwingPhase::Active || self.stab != StabPhase::Idle,
             WeaponKind::Spear => self.stab != StabPhase::Idle,
             WeaponKind::Bow => self.bow == BowPhase::Drawing,
         }
@@ -289,6 +319,7 @@ impl Combat {
     /// The hand's current radius limit for the equipped weapon and phase.
     fn max_radius(&self) -> f32 {
         match self.weapon {
+            WeaponKind::Sword if self.stab == StabPhase::Charging => SWORD_STAB.charge_radius,
             WeaponKind::Sword => {
                 if self.swing == SwingPhase::Active {
                     HAND_MAX_RADIUS_GRIPPED
@@ -304,6 +335,10 @@ impl Combat {
                 if self.bow == BowPhase::Drawing { BOW_CHARGE_RADIUS } else { BOW_IDLE_RADIUS }
             }
         }
+    }
+
+    fn stab_spec(&self) -> StabSpec {
+        if self.weapon == WeaponKind::Spear { SPEAR_STAB } else { SWORD_STAB }
     }
 
     fn roll_crit(&mut self) -> bool {
@@ -384,10 +419,16 @@ pub fn idle_sword_dir(hand_offset: Vec2) -> Vec3 {
 /// Spear direction (camera space) that puts the tip on the crosshair line
 /// despite the hand sitting off to the right and below.
 pub fn spear_tip_dir(hand_offset: Vec2) -> Vec3 {
+    tip_dir(hand_offset, SPEAR_LENGTH)
+}
+
+/// Direction (camera space) that puts the tip of a `length` weapon on the
+/// crosshair line from wherever the hand is.
+pub fn tip_dir(hand_offset: Vec2, length: f32) -> Vec3 {
     let bx = HAND_BASE.x + hand_offset.x;
     let by = -HAND_BASE.y - hand_offset.y;
-    let fwd = (SPEAR_LENGTH * SPEAR_LENGTH - bx * bx - by * by).max(0.0).sqrt();
-    Vec3::new(-bx, by, -fwd) / SPEAR_LENGTH
+    let fwd = (length * length - bx * bx - by * by).max(0.0).sqrt();
+    Vec3::new(-bx, by, -fwd) / length
 }
 
 /// Where the hand is and how the held weapon is oriented, in view space
@@ -397,6 +438,8 @@ pub fn spear_tip_dir(hand_offset: Vec2) -> Vec3 {
 pub fn weapon_pose(c: &Combat) -> (Vec3, Quat) {
     let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
     match c.weapon {
+        // Stabbing: aimed at the crosshair, sliding along the view like a spear.
+        WeaponKind::Sword if c.stab != StabPhase::Idle => (hand + Vec3::NEG_Z * c.spear_z, Quat::from_rotation_arc(Vec3::Y, tip_dir(c.hand_offset, SWORD_LENGTH))),
         WeaponKind::Sword => {
             let idle = Quat::from_rotation_arc(Vec3::Y, idle_sword_dir(c.hand_offset));
             let rot = match c.locked_sword {
@@ -662,7 +705,7 @@ impl Combat {
         c.elbow_angle = (c.elbow_angle + input.strafe.clamp(-1.0, 1.0) * ELBOW_DRIFT_SPEED * dt).clamp(-ELBOW_MAX_ANGLE, ELBOW_MAX_ANGLE);
 
         // Hand follows the mouse in sub-steps, sprung back past its radius.
-        let thrusting = c.weapon == WeaponKind::Spear && c.stab == StabPhase::Thrusting;
+        let thrusting = c.stab == StabPhase::Thrusting;
         if c.swing != SwingPhase::ParryRecovery && !thrusting {
             let step = Vec2::new(mouse_px.x, -mouse_px.y) * HAND_SENSITIVITY / PRECISION_SUBS as f32;
             let max_r = c.max_radius();
@@ -699,6 +742,14 @@ impl Combat {
         }
 
         match c.weapon {
+            // Gripping with the blade on the crosshair stabs.
+            WeaponKind::Sword if c.stab != StabPhase::Idle || (lmb_pressed && c.swing == SwingPhase::Idle && c.hand_offset.length() < SWORD_STAB_RADIUS) => {
+                if c.stab == StabPhase::Idle {
+                    c.stab = StabPhase::Charging;
+                }
+                stab_step(c, lmb_held, false, dt, world, view);
+                c.return_blend = (c.return_blend - dt / SWORD_RETURN_TIME).max(0.0);
+            }
             WeaponKind::Sword => {
                 if lmb_pressed && c.swing == SwingPhase::Idle {
                     let (_, elbow, hand) = arm_positions(c.elbow_angle, c.hand_offset);
@@ -730,73 +781,7 @@ impl Combat {
                 }
                 c.return_blend = (c.return_blend - dt / SWORD_RETURN_TIME).max(0.0);
             }
-            WeaponKind::Spear => {
-                match c.stab {
-                    StabPhase::Idle => {
-                        if lmb_pressed {
-                            c.stab = StabPhase::Charging;
-                        }
-                    }
-                    StabPhase::Charging => {
-                        // Pull back as far as the dot is dragged outside the center dot.
-                        let excess = (c.hand_offset.length() - SPEAR_IDLE_RADIUS).max(0.0);
-                        c.spear_z = -(excess / (SPEAR_CHARGE_RADIUS - SPEAR_IDLE_RADIUS)).min(1.0) * SPEAR_MAX_PULLBACK;
-                        if !lmb_held {
-                            if c.hand_offset.length() > SPEAR_IDLE_RADIUS {
-                                c.thrust_start_offset = c.hand_offset;
-                                c.thrust_start_z = c.spear_z;
-                                c.thrust_timer = 0.0;
-                                c.stab = StabPhase::Thrusting;
-                                c.hit.clear();
-                                c.struck_terrain = false;
-                            } else {
-                                c.recovery_start_z = c.spear_z;
-                                c.thrust_timer = 0.0;
-                                c.stab = StabPhase::Recovery;
-                            }
-                        }
-                    }
-                    StabPhase::Thrusting | StabPhase::Linger | StabPhase::Recovery => {}
-                }
-                if c.stab == StabPhase::Thrusting {
-                    c.thrust_timer += dt / SPEAR_THRUST_TIME;
-                    let raw = c.thrust_timer.min(1.0);
-                    let t = 1.0 - (1.0 - raw) * (1.0 - raw);
-                    // The dot sweeps back to center as the spear drives forward.
-                    c.hand_offset = c.thrust_start_offset * (1.0 - t);
-                    c.spear_z = c.thrust_start_z + (SPEAR_THRUST_DIST - c.thrust_start_z) * t;
-                    if c.spear_z > 0.0 {
-                        spear_strike(c, world, view);
-                    }
-                    if raw >= 1.0 && c.stab == StabPhase::Thrusting {
-                        c.hand_offset = Vec2::ZERO;
-                        c.spear_z = SPEAR_THRUST_DIST;
-                        c.thrust_timer = SPEAR_LINGER_TIME;
-                        c.stab = StabPhase::Linger;
-                    }
-                }
-                if c.stab == StabPhase::Linger {
-                    c.thrust_timer -= dt;
-                    if c.thrust_timer <= 0.0 {
-                        c.recovery_start_z = c.spear_z;
-                        c.thrust_timer = 0.0;
-                        c.stab = StabPhase::Recovery;
-                    }
-                }
-                if c.stab == StabPhase::Recovery {
-                    // A deeper thrust takes longer to retract.
-                    let dur = SPEAR_RECOVER_TIME * (c.recovery_start_z.abs() / SPEAR_THRUST_DIST).max(0.05);
-                    c.thrust_timer += dt / dur;
-                    let raw = c.thrust_timer.min(1.0);
-                    let t = 1.0 - (1.0 - raw) * (1.0 - raw);
-                    c.spear_z = c.recovery_start_z * (1.0 - t);
-                    if raw >= 1.0 {
-                        c.spear_z = 0.0;
-                        // Still holding LMB: charge the next thrust right away.
-                        c.stab = if lmb_held { StabPhase::Charging } else { StabPhase::Idle };
-                    }
-                }
-            }
+            WeaponKind::Spear => stab_step(c, lmb_held, lmb_pressed, dt, world, view),
             WeaponKind::Bow => match c.bow {
                 BowPhase::Idle => {
                     if lmb_pressed {
@@ -840,6 +825,78 @@ impl Combat {
             },
         }
     }
+}
+
+/// A stab (spear thrust or sword stab): LMB drags the dot out to pull back;
+/// releasing outside the idle radius thrusts at the crosshair (the dot snaps
+/// back to center), lingers, then recovers. Releasing inside cancels.
+fn stab_step(c: &mut Combat, lmb_held: bool, lmb_pressed: bool, dt: f32, world: &mut Strikes, view: &GlobalTransform) {
+    let spec = c.stab_spec();
+        match c.stab {
+            StabPhase::Idle => {
+                if lmb_pressed {
+                    c.stab = StabPhase::Charging;
+                }
+            }
+            StabPhase::Charging => {
+                // Pull back as far as the dot is dragged outside the center dot.
+                let excess = (c.hand_offset.length() - spec.idle_radius).max(0.0);
+                c.spear_z = -(excess / (spec.charge_radius - spec.idle_radius)).min(1.0) * spec.max_pullback;
+                if !lmb_held {
+                    if c.hand_offset.length() > spec.idle_radius {
+                        c.thrust_start_offset = c.hand_offset;
+                        c.thrust_start_z = c.spear_z;
+                        c.thrust_timer = 0.0;
+                        c.stab = StabPhase::Thrusting;
+                        c.hit.clear();
+                        c.struck_terrain = false;
+                    } else {
+                        c.recovery_start_z = c.spear_z;
+                        c.thrust_timer = 0.0;
+                        c.stab = StabPhase::Recovery;
+                    }
+                }
+            }
+            StabPhase::Thrusting | StabPhase::Linger | StabPhase::Recovery => {}
+        }
+        if c.stab == StabPhase::Thrusting {
+            c.thrust_timer += dt / SPEAR_THRUST_TIME;
+            let raw = c.thrust_timer.min(1.0);
+            let t = 1.0 - (1.0 - raw) * (1.0 - raw);
+            // The dot sweeps back to center as the spear drives forward.
+            c.hand_offset = c.thrust_start_offset * (1.0 - t);
+            c.spear_z = c.thrust_start_z + (spec.thrust_dist - c.thrust_start_z) * t;
+            if c.spear_z > 0.0 {
+                stab_strike(c, world, view);
+            }
+            if raw >= 1.0 && c.stab == StabPhase::Thrusting {
+                c.hand_offset = Vec2::ZERO;
+                c.spear_z = spec.thrust_dist;
+                c.thrust_timer = SPEAR_LINGER_TIME;
+                c.stab = StabPhase::Linger;
+            }
+        }
+        if c.stab == StabPhase::Linger {
+            c.thrust_timer -= dt;
+            if c.thrust_timer <= 0.0 {
+                c.recovery_start_z = c.spear_z;
+                c.thrust_timer = 0.0;
+                c.stab = StabPhase::Recovery;
+            }
+        }
+        if c.stab == StabPhase::Recovery {
+            // A deeper thrust takes longer to retract.
+            let dur = SPEAR_RECOVER_TIME * (c.recovery_start_z.abs() / spec.thrust_dist).max(0.05);
+            c.thrust_timer += dt / dur;
+            let raw = c.thrust_timer.min(1.0);
+            let t = 1.0 - (1.0 - raw) * (1.0 - raw);
+            c.spear_z = c.recovery_start_z * (1.0 - t);
+            if raw >= 1.0 {
+                c.spear_z = 0.0;
+                // Still holding LMB: charge the next thrust right away.
+                c.stab = if lmb_held { StabPhase::Charging } else { StabPhase::Idle };
+            }
+        }
 }
 
 /// Sword hits while gripped: anything the hand or blade passes close to,
@@ -894,17 +951,18 @@ fn bounce(c: &mut Combat) {
     c.locked_sword = None;
 }
 
-/// Spear hits during the thrust: the shaft passing (in plan view) within
-/// `SPEAR_HIT_RADIUS` of a target, plus terrain punctures.
-fn spear_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
+/// Stab hits during the thrust: the shaft passing (in plan view) within the
+/// stab's hit radius of a target, plus terrain punctures.
+fn stab_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
+    let spec = c.stab_spec();
     let cam_pos = view.translation();
     let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
     let hand_w = view.transform_point(hand + Vec3::NEG_Z * c.spear_z);
-    let dir = view.rotation() * spear_tip_dir(c.hand_offset);
-    let tip = hand_w + dir * SPEAR_LENGTH;
+    let dir = view.rotation() * tip_dir(c.hand_offset, spec.length);
+    let tip = hand_w + dir * spec.length;
     // Deep pull = technique; near full extension = crit.
-    let technique = -c.thrust_start_z / SPEAR_MAX_PULLBACK >= 0.80;
-    let crit = c.spear_z >= SPEAR_THRUST_DIST * 0.80;
+    let technique = -c.thrust_start_z / spec.max_pullback >= 0.80;
+    let crit = c.spear_z >= spec.thrust_dist * 0.80;
     let mult = if technique { 3.0 } else if crit { 2.0 } else { 1.0 };
 
     let (a, b) = (hand_w.xz(), tip.xz());
@@ -916,13 +974,13 @@ fn spear_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         let p = t.feet.xz();
         let ab = b - a;
         let u = if ab.length_squared() > 1e-4 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-        if (a + ab * u).distance(p) < SPEAR_HIT_RADIUS {
+        if (a + ab * u).distance(p) < spec.hit_radius + h.radius * 0.5 {
             c.hit.push(e);
             world.hits.push(CombatHit { target: e, dir, point: h.center(t.feet), from: cam_pos, damage: BASE_ATTACK * mult, crit: crit || technique, technique });
         }
     }
     if !c.struck_terrain {
-        if let Some(hit) = world.terrain.raycast(hand_w, dir, SPEAR_LENGTH) {
+        if let Some(hit) = world.terrain.raycast(hand_w, dir, spec.length) {
             world.terrain.sculpt(Shape::Sphere { center: hit.point - hit.normal * 0.04, radius: 0.15 }, Brush::Remove);
             c.struck_terrain = true;
         }

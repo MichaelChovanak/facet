@@ -286,6 +286,10 @@ fn spawn_creatures(
         commands.queue(move |world: &mut World| {
             if let Some(mut armed) = world.get_mut::<facet::armed::Armed>(e) {
                 armed.drill = true;
+                // --strike NAME starts the drill at that strike (e.g. stab).
+                if let Some(name) = std::env::args().skip_while(|a| a != "--strike").nth(1) {
+                    armed.drill_from(&name);
+                }
             }
         });
         // The dummy: a post with a crossbar.

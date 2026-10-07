@@ -180,6 +180,12 @@ the weapon in a hand you steer with the mouse.
   - **Technique crit (×1.5):** a full-length swing (the hand reached ≥ 0.16 m
     within 0.4 s) that connects as the hand crosses the inner circle. The
     ring turns green when it's set up. Any hit also has a 10% crit (×2).
+- **Sword stab:** grip with the dot inside the inner circle
+  (`SWORD_STAB_RADIUS`, blade on the crosshair) and the sword stabs instead
+  of slashing. Drag the dot out a little to draw the hilt back, release to
+  thrust at the crosshair. It is the spear's charge → thrust → recover
+  mechanic (`stab_step`) with sword sizes (`StabSpec`: 0.3 m draw, 0.42 m
+  drive).
 - **Spear:** hold LMB and drag the dot out to pull the spear back.
   - Release outside the center dot: a 0.14 s thrust (the dot snaps back to
     center), a short hold at full extension, then recovery.
@@ -241,13 +247,17 @@ the weapon in a hand you steer with the mouse.
       across the hand's motion. An elbow off to the side rolled the blade and
       bent vertical and diagonal cuts sideways. This applies to the player's
       swings too.
+    - `SWORD_STAB`: center the dot (blade on the crosshair), grip, draw the
+      hilt back, release: the blade drives straight ahead and its point ends
+      on the aim line.
     - `SPEAR_THRUST`: drag down and back while holding LMB, release.
   - **Guard:** at rest the dot sits up and a little left (`REST_HAND`), so
     the blade stands upright, tilted left.
   - Demo: villagers carry swords and spears. `--spar` has one drill every
     strike in the library on a training dummy, cycling the aim forward, up
     and down (`--weapon spear` for a spear, `--around R` turns the pair to
-    change the viewing angle).
+    change the viewing angle, `--strike NAME` starts the drill at a strike,
+    e.g. `--strike stab`).
 - **Reactions:** slimes squash, get knocked back and lose HP (3 × size). At
   zero they burst, splitting into two smaller slimes if they're big enough.
   Villagers get knocked back and flee for 4 s.
