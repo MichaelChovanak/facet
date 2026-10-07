@@ -122,8 +122,13 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
   follows its cut: left-to-right steps right, overheads step in, rising
   cuts step back, diagonals step diagonally, thrusts lunge. Between strikes
   they reposition so the next step lands at the standoff. They keep facing
-  the foe while stepping (`Creature::strafing`), and the legs swing in the
-  direction of travel, with short strides and half the stance kept.
+  the foe while stepping (`Creature::strafing`). Each step is one foot
+  (`Step::foot`: the side the cut travels toward, else the right) while the
+  other stays planted on the ground. Feet are tracked per human
+  (`step_feet`) and placed with two-bone leg IK (`Leg::reach`), and the
+  hips sink as the stance opens. The stepping foot lands half a step past
+  its spot, so the stance stays staggered. A foot left too far behind
+  (`GATHER_AT`) or crossed over is gathered back between strikes.
   Torso and limbs are muscled tubes
   (below), built per side so inner and outer muscles sit correctly.
 - **Headgear** (`Headgear`) instead of faces. Villagers wear one of:

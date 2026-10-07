@@ -47,6 +47,19 @@ impl Armed {
         }
     }
 
+    /// The step under way, if any, for the legs: (foot index, where it lands
+    /// relative to its stance spot (m, body frame), seconds left). It lands
+    /// half the body's step past its spot, so the stance opens up the way
+    /// it moved and the planted foot is left half a step behind.
+    pub fn footstep(&self) -> Option<(usize, Vec2, f32)> {
+        match self.brain.plan {
+            Plan::Play { strike, key, t, .. } if key == strike.step.key && t < strike.step.time => {
+                Some((strike.step.foot.index(), strike.step.by * 0.5, strike.step.time - t))
+            }
+            _ => None,
+        }
+    }
+
     /// The eye frame (world) the weapon is wielded from: the head's eye
     /// position, facing the body's heading, tilted by `pitch`.
     pub fn view(&self, root: &Transform) -> GlobalTransform {
@@ -104,7 +117,9 @@ pub struct StrikeDef {
     pub step: Step,
 }
 
-/// A step taken with a strike, following the cut: `by` (m, x = right,
+/// A step taken with a strike, following the cut (one foot steps, generally
+/// the one on the side the cut travels toward; the right when it's
+/// straight ahead): `by` (m, x = right,
 /// y = forward, in the body's frame) over the first `time` seconds of key
 /// `key`, accelerating and settling like the hand. A cut across steps the
 /// way the blade travels: left to right steps right, a chop down steps in,
@@ -112,12 +127,28 @@ pub struct StrikeDef {
 #[derive(Clone, Copy, Debug)]
 pub struct Step {
     pub key: usize,
+    /// The foot that steps (the other stays planted).
+    pub foot: Foot,
     pub by: Vec2,
     pub time: f32,
 }
 
-const fn step(key: usize, right: f32, forward: f32, time: f32) -> Step {
-    Step { key, by: Vec2::new(right, forward), time }
+/// Which foot takes a strike's step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Foot {
+    Left,
+    Right,
+}
+
+impl Foot {
+    /// Index into a human's legs (left, right).
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+const fn step(key: usize, foot: Foot, right: f32, forward: f32, time: f32) -> Step {
+    Step { key, foot, by: Vec2::new(right, forward), time }
 }
 
 impl Step {
@@ -138,11 +169,11 @@ impl Step {
 /// they release: the brain flows into the next strike's ready position from
 /// there, and only returns to guard when nothing follows.
 macro_rules! slash {
-    ($name:expr, ready: ($rx:expr, $ry:expr), end: ($ex:expr, $ey:expr), step: ($sx:expr, $sy:expr)) => {
+    ($name:expr, ready: ($rx:expr, $ry:expr), end: ($ex:expr, $ey:expr), step: ($foot:ident, $sx:expr, $sy:expr)) => {
         StrikeDef {
             name: $name,
             // Step with the cut (and its follow-through).
-            step: step(1, $sx, $sy, 0.32),
+            step: step(1, Foot::$foot, $sx, $sy, 0.32),
             keys: &[
                 // Ready: travel to the starting side.
                 travel($rx, $ry, 0.12 + WIND_PAUSE),
@@ -156,9 +187,9 @@ macro_rules! slash {
 }
 
 /// Horizontal slash, left to right: the blade sweeps level through the front.
-pub const HORIZONTAL_SLASH: StrikeDef = slash!("horizontal slash", ready: (-0.21, 0.0), end: (0.5, 0.0), step: (S, 0.0));
+pub const HORIZONTAL_SLASH: StrikeDef = slash!("horizontal slash", ready: (-0.21, 0.0), end: (0.5, 0.0), step: (Right, S, 0.0));
 /// Overhead: the blade raised straight up, chopped down through the front.
-pub const OVERHEAD_SLASH: StrikeDef = slash!("overhead", ready: (0.0, 0.21), end: (0.0, -0.5), step: (0.0, S));
+pub const OVERHEAD_SLASH: StrikeDef = slash!("overhead", ready: (0.0, 0.21), end: (0.0, -0.5), step: (Right, 0.0, S));
 /// 45° cuts: from up-left down to the right, up-right down to the left, and
 /// their rising reversals.
 const D: f32 = 0.15; // ready: 0.21 out along the diagonal
@@ -166,17 +197,17 @@ const E: f32 = 0.35; // end: 0.5 out along the diagonal
 /// Footwork: a step this long (m) with each cut, diagonal for the diagonals.
 const S: f32 = 0.35;
 const SD: f32 = S * std::f32::consts::FRAC_1_SQRT_2;
-pub const DIAGONAL_TL_BR: StrikeDef = slash!("diagonal, top left to bottom right", ready: (-D, D), end: (E, -E), step: (SD, SD));
-pub const DIAGONAL_TR_BL: StrikeDef = slash!("diagonal, top right to bottom left", ready: (D, D), end: (-E, -E), step: (-SD, SD));
-pub const DIAGONAL_BR_TL: StrikeDef = slash!("rising diagonal, bottom right to top left", ready: (D, -D), end: (-E, E), step: (-SD, -SD));
-pub const DIAGONAL_BL_TR: StrikeDef = slash!("rising diagonal, bottom left to top right", ready: (-D, -D), end: (E, E), step: (SD, -SD));
+pub const DIAGONAL_TL_BR: StrikeDef = slash!("diagonal, top left to bottom right", ready: (-D, D), end: (E, -E), step: (Right, SD, SD));
+pub const DIAGONAL_TR_BL: StrikeDef = slash!("diagonal, top right to bottom left", ready: (D, D), end: (-E, -E), step: (Left, -SD, SD));
+pub const DIAGONAL_BR_TL: StrikeDef = slash!("rising diagonal, bottom right to top left", ready: (D, -D), end: (-E, E), step: (Left, -SD, -SD));
+pub const DIAGONAL_BL_TR: StrikeDef = slash!("rising diagonal, bottom left to top right", ready: (-D, -D), end: (E, E), step: (Right, SD, -SD));
 
 /// Stab straight ahead: bring the blade onto the crosshair (dot centered),
 /// grip, draw the hilt back (drag the dot down), release to thrust.
 pub const SWORD_STAB: StrikeDef = StrikeDef {
     name: "stab",
     // Lunge in with the thrust.
-    step: step(2, 0.0, 0.4, 0.3),
+    step: step(2, Foot::Right, 0.0, 0.4, 0.3),
     keys: &[
         // Ready: travel onto the crosshair.
         travel(0.0, 0.0, 0.1 + WIND_PAUSE),
@@ -193,7 +224,7 @@ pub const SWORD_STRIKES: &[StrikeDef] =
 
 /// Spear thrust: hold LMB and drag the hand down and back to pull the spear
 /// back, then release (the thrust itself is automatic).
-pub const SPEAR_THRUST: StrikeDef = StrikeDef { name: "spear thrust", step: step(1, 0.0, 0.4, 0.3), keys: &[key(0.06, -0.4, true, 0.3, 0.1), key(0.0, 0.0, false, 0.05, 0.5)] };
+pub const SPEAR_THRUST: StrikeDef = StrikeDef { name: "spear thrust", step: step(1, Foot::Right, 0.0, 0.4, 0.3), keys: &[key(0.06, -0.4, true, 0.3, 0.1), key(0.0, 0.0, false, 0.05, 0.5)] };
 
 /// The drill's aims: forward, up, down (rad of pitch).
 const DRILL_PITCHES: [f32; 3] = [0.0, 0.35, -0.45];

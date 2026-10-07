@@ -101,7 +101,37 @@ pub struct Human {
     knees: [Entity; 2],
     seed: f32,
     rig: Rig,
+    /// Footwork: where each foot is (left, right) relative to its place in
+    /// the stance, while fighting.
+    feet: [Planted; 2],
 }
+
+/// A foot during footwork: planted (it holds its spot on the ground while
+/// the body moves over it) or stepping to a new spot.
+#[derive(Clone, Copy, Debug, Default)]
+struct Planted {
+    /// Offset from its stance spot (model units, body frame: x right,
+    /// y forward).
+    offset: Vec2,
+    step: Option<FootStep>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FootStep {
+    from: Vec2,
+    to: Vec2,
+    t: f32,
+    time: f32,
+}
+
+/// A planted foot this far (model units) from its stance spot gets
+/// gathered back with a step of its own (one strike's step stays under it).
+const GATHER_AT: f32 = 0.38;
+const GATHER_TIME: f32 = 0.3;
+/// Feet closer than this side to side (model units) are crossing: gather.
+const MIN_APART: f32 = 0.16;
+/// How high a stepping foot lifts (model units).
+const STEP_LIFT: f32 = 0.07;
 
 /// The materials humans draw with (vertex colors carry the look).
 #[derive(Resource)]
@@ -610,7 +640,7 @@ pub fn spawn_human(
         hips[i] = joint(commands, pelvis, Vec3::new(r.hip_x * side, -0.02, 0.0), thigh.clone());
         knees[i] = joint(commands, hips[i], Vec3::Y * -r.thigh, shin.clone());
     }
-    commands.entity(root).insert(Human { phase: 0.0, pelvis, torso, head, shoulders, elbows, hips, knees, seed: seed as f32 * 0.618, rig: r });
+    commands.entity(root).insert(Human { phase: 0.0, pelvis, torso, head, shoulders, elbows, hips, knees, seed: seed as f32 * 0.618, rig: r, feet: Default::default() });
     root
 }
 
@@ -753,6 +783,97 @@ const FIGHT_KNEE: f32 = 0.5;
 /// Knee joint to the bottom of the boot (model units).
 const SHIN_TO_SOLE: f32 = 0.495;
 
+/// Step the feet for one frame of footwork. `velocity` is the body's (model
+/// units/s, body frame: x right, y forward); planted feet hold their spot on
+/// the ground, so they slide back under the body by it. `strike` is the
+/// armed brain's step under way (foot, where it lands in meters relative to
+/// its stance spot, seconds left): that foot steps there. Otherwise a foot
+/// that has ended up too far from its stance spot, or with the feet
+/// crossing (`half_width`: each foot's stance spot from the middle), is
+/// gathered back, one at a time.
+fn step_feet(feet: &mut [Planted; 2], velocity: Vec2, strike: Option<(usize, Vec2, f32)>, half_width: f32, scale: f32, dt: f32) {
+    if let Some((i, to, left)) = strike {
+        if feet[i].step.is_none() && left > dt {
+            feet[i].step = Some(FootStep { from: feet[i].offset, to: to / scale, t: 0.0, time: left });
+        }
+    } else if feet.iter().all(|f| f.step.is_none()) {
+        let (i, far) = (0..2).map(|i| (i, feet[i].offset.length())).fold((0, 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
+        let apart = 2.0 * half_width + feet[1].offset.x - feet[0].offset.x;
+        if far > GATHER_AT / scale || (apart < MIN_APART && far > 0.02) {
+            feet[i].step = Some(FootStep { from: feet[i].offset, to: Vec2::ZERO, t: 0.0, time: GATHER_TIME });
+        }
+    }
+    for foot in feet.iter_mut() {
+        match &mut foot.step {
+            Some(st) => {
+                st.t += dt;
+                // Where it lifted from is on the ground: it slides back under
+                // the moving body like a planted foot does.
+                st.from -= velocity * dt;
+                let u = (st.t / st.time).min(1.0);
+                let u = u * u * (3.0 - 2.0 * u);
+                foot.offset = st.from.lerp(st.to, u);
+                if st.t >= st.time {
+                    foot.step = None;
+                }
+            }
+            None => foot.offset -= velocity * dt,
+        }
+    }
+}
+
+/// A leg in the stance pose (pelvis frame, model units), for reaching a
+/// foot to an offset spot.
+struct Leg {
+    hip: Vec3,
+    hip_rot: Quat,
+    shin_rot: Quat,
+    knee: Vec3,
+    sole: Vec3,
+    thigh: f32,
+}
+
+impl Leg {
+    fn stance(r: &Rig, side: f32, splay: f32, flex: f32, knee: f32) -> Self {
+        let hip = Vec3::new(r.hip_x * side, -0.02, 0.0);
+        let hip_rot = Quat::from_rotation_z(splay * side) * Quat::from_rotation_x(flex);
+        // The knee undoes the splay and flex: the shin only leans by the bend.
+        let shin_rot = Quat::from_rotation_x(flex - knee);
+        let kn = hip + hip_rot * Vec3::NEG_Y * r.thigh;
+        Self { hip, hip_rot, shin_rot, knee: kn, sole: kn + shin_rot * Vec3::NEG_Y * SHIN_TO_SOLE, thigh: r.thigh }
+    }
+
+    /// How far the hips must drop for the foot to reach `offset` (body
+    /// frame, x right, y forward) with the stance's knee bend.
+    fn drop_for(&self, offset: Vec2) -> f32 {
+        let leg = self.sole - self.hip;
+        let flat = Vec2::new(leg.x + offset.x, leg.z - offset.y).length();
+        let len = leg.length();
+        (-leg.y) - (len * len - flat * flat).max(0.0).sqrt()
+    }
+
+    /// Hip and knee rotations putting the sole at `target` (displacement of
+    /// the sole from its stance spot, pelvis frame, + y up).
+    fn reach(&self, target: Vec3) -> (Quat, Quat) {
+        let (a, b) = (self.thigh, SHIN_TO_SOLE);
+        let to = self.sole + target - self.hip;
+        let dist = to.length().clamp(0.05, (a + b) * 0.999);
+        let dir = to.normalize_or(Vec3::NEG_Y);
+        let along = (a * a - b * b + dist * dist) / (2.0 * dist);
+        let lift = (a * a - along * along).max(0.0).sqrt();
+        // Bend the knee the way the stance does (forward, a little out).
+        let pole = self.knee - self.hip;
+        let bend = (pole - dir * pole.dot(dir)).normalize_or(Vec3::NEG_Z);
+        let knee = self.hip + dir * along + bend * lift;
+        let sole = self.hip + dir * dist;
+        let thigh_rest = (self.knee - self.hip).normalize();
+        let shin_rest = (self.sole - self.knee).normalize();
+        let hip_rot = Quat::from_rotation_arc(thigh_rest, (knee - self.hip).normalize()) * self.hip_rot;
+        let shin = Quat::from_rotation_arc(shin_rest, (sole - knee).normalize()) * self.shin_rot;
+        (hip_rot, hip_rot.inverse() * shin)
+    }
+}
+
 /// Walk cycle driven by the creature's speed, blending to a breathing idle.
 fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Transform, Option<&Armed>)>, mut joints: Query<&mut Transform, Without<Human>>) {
     let dt = time.delta_secs();
@@ -762,15 +883,30 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
         // Speed in the model's own units, so short legs patter faster.
         let speed = c.velocity.length() / root.scale.y.max(0.1);
         let f = armed.map_or(0.0, |a| a.fight);
-        // Fighting footwork takes short steps: one strike's step is about
-        // one leg passing the other.
-        let stride = r.stride * (1.0 - 0.6 * f);
-        h.phase = (h.phase + speed * dt * std::f32::consts::TAU / stride) % std::f32::consts::TAU;
+        let scale = root.scale.y.max(0.1);
+        // Footwork (a fighter stepping while facing its foe): no walk cycle;
+        // the feet stay planted and step one at a time (`step_feet`).
+        let footwork = c.strafing;
+        let local = root.rotation.inverse() * c.velocity / scale;
+        if footwork {
+            let half_width = Leg::stance(&r, 1.0, FIGHT_SPLAY, FIGHT_HIP_FLEX, FIGHT_KNEE).sole.x;
+            step_feet(&mut h.feet, Vec2::new(local.x, -local.z), armed.and_then(|a| a.footstep()), half_width, scale, dt);
+        } else {
+            // Walking: the feet go back under the stance.
+            for foot in &mut h.feet {
+                foot.offset *= (-10.0 * dt).exp();
+                if foot.offset.length() < 0.002 {
+                    foot.offset = Vec2::ZERO;
+                }
+                foot.step = None;
+            }
+        }
+        let speed = if footwork { 0.0 } else { speed };
+        h.phase = (h.phase + speed * dt * std::f32::consts::TAU / r.stride) % std::f32::consts::TAU;
         let walk = (speed / 1.2).min(1.0);
         // Which way the legs swing: the direction of travel in the body's
         // frame (forward when walking; sideways or back when a fighter steps
         // while facing its foe).
-        let local = root.rotation.inverse() * c.velocity;
         let heading = Vec2::new(local.x, -local.z).try_normalize().unwrap_or(Vec2::Y);
         // Rotating about this axis swings the foot along the heading.
         // (Sideways swings are smaller, so the legs don't cross.)
@@ -784,11 +920,19 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
         // flat), knees softly bent over the toes, pelvis lowered by exactly
         // what the bent legs lose so the feet stay on the ground.
         // Fighting: wider and lower.
-        // A fighter keeps half its stance through its steps.
-        let st = 1.0 - walk * (1.0 - 0.5 * f);
+        let st = 1.0 - walk;
         let lerp = |stand: f32, fight: f32| (stand + (fight - stand) * f) * st;
         let (splay, flex, knee) = (lerp(STANCE_SPLAY, FIGHT_SPLAY), lerp(STANCE_HIP_FLEX, FIGHT_HIP_FLEX), lerp(STANCE_KNEE, FIGHT_KNEE));
-        let sink = r.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
+        let rest_sink = r.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
+        let mut sink = rest_sink;
+        // Feet spread by footwork: lower the hips so the legs keep some bend
+        // (a lunge sinks).
+        let legs: [Leg; 2] = std::array::from_fn(|i| Leg::stance(&r, if i == 0 { -1.0 } else { 1.0 }, splay, flex, knee));
+        let stepping = h.feet.iter().any(|ft| ft.offset != Vec2::ZERO || ft.step.is_some());
+        if stepping {
+            let extra = (0..2).map(|i| legs[i].drop_for(h.feet[i].offset)).fold(0.0f32, f32::max);
+            sink += (extra * 0.6).min(0.14);
+        }
 
         let set = |joints: &mut Query<&mut Transform, Without<Human>>, e: Entity, rot: Quat| {
             if let Ok(mut tf) = joints.get_mut(e) {
@@ -810,13 +954,87 @@ fn animate_humans(time: Res<Time>, mut humans: Query<(&mut Human, &Creature, &Tr
             // knee folds while the leg comes through, straight when planted.
             // The stance angles the thigh out and forward; the knee undoes
             // that so the shin only leans back by the knee bend.
-            set(&mut joints, h.hips[i], Quat::from_rotation_z(splay * side) * Quat::from_rotation_x(flex) * Quat::from_axis_angle(swing_axis, (0.5 - 0.25 * heading.x.abs()) * walk * leg.sin()));
-            let fold = (leg + 1.2).sin().max(0.0);
-            let stance_knee = Quat::from_rotation_x(-flex) * Quat::from_rotation_z(-splay * side) * Quat::from_rotation_x(flex - knee);
-            set(&mut joints, h.knees[i], stance_knee * Quat::from_rotation_x(-(0.05 + 0.95 * fold) * walk - 0.03 * walk));
+            if stepping {
+                // Footwork: reach the foot's spot (lifted mid-step) with
+                // two-bone IK from the stance pose, the hips having sunk by
+                // `sink`.
+                let foot = h.feet[i];
+                let lift = foot.step.map_or(0.0, |st| STEP_LIFT * (std::f32::consts::PI * (st.t / st.time).min(1.0)).sin());
+                let target = Vec3::new(foot.offset.x, lift + (sink - rest_sink), -foot.offset.y);
+                let (hip_rot, knee_rot) = legs[i].reach(target);
+                set(&mut joints, h.hips[i], hip_rot);
+                set(&mut joints, h.knees[i], knee_rot);
+            } else {
+                set(&mut joints, h.hips[i], Quat::from_rotation_z(splay * side) * Quat::from_rotation_x(flex) * Quat::from_axis_angle(swing_axis, (0.5 - 0.25 * heading.x.abs()) * walk * leg.sin()));
+                let fold = (leg + 1.2).sin().max(0.0);
+                let stance_knee = Quat::from_rotation_x(-flex) * Quat::from_rotation_z(-splay * side) * Quat::from_rotation_x(flex - knee);
+                set(&mut joints, h.knees[i], stance_knee * Quat::from_rotation_x(-(0.05 + 0.95 * fold) * walk - 0.03 * walk));
+            }
             // Arms swing opposite to the leg on the same side.
             set(&mut joints, h.shoulders[i], Quat::from_rotation_z(r.arm_out * side) * Quat::from_rotation_x(-0.45 * walk * heading.y * leg.sin() + 0.02 * breathe));
             set(&mut joints, h.elbows[i], Quat::from_rotation_x(0.2 + 0.35 * walk));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Through a strike's step only the stepping foot moves on the ground:
+    /// the other stays exactly where it was planted.
+    #[test]
+    fn one_foot_steps_the_other_stays_planted() {
+        let mut feet = [Planted::default(); 2];
+        let (dt, time, by) = (1.0f32 / 60.0, 0.32f32, Vec2::new(0.35, 0.0));
+        // The body moves by `by` while the right foot (1) steps.
+        let (mut body, mut t) = (Vec2::ZERO, 0.0f32);
+        let mut world_left = Vec::new();
+        while t < time + 0.2 {
+            let u = (t / time).min(1.0);
+            let v = if t < time { by * 6.0 * u * (1.0 - u) / time } else { Vec2::ZERO };
+            let strike = (t < time).then_some((1, by * 0.5, time - t));
+            step_feet(&mut feet, v, strike, 0.2, 1.0, dt);
+            body += v * dt;
+            t += dt;
+            world_left.push(body + feet[0].offset);
+        }
+        for w in &world_left {
+            assert!(w.distance(world_left[0]) < 1e-4, "left foot slid: {w} vs {}", world_left[0]);
+        }
+        assert!(feet[1].offset.distance(by * 0.5) < 0.01, "right foot lands half a step past its spot: {}", feet[1].offset);
+        assert!(feet[1].step.is_none() && feet[0].step.is_none(), "no extra steps after a single strike step");
+    }
+
+    /// Feet that have ended up crossed get gathered back.
+    #[test]
+    fn crossed_feet_get_gathered() {
+        // The left foot dragged right, the right one left: crossing.
+        let mut feet = [Planted { offset: Vec2::new(0.15, 0.1), step: None }, Planted { offset: Vec2::new(-0.12, -0.05), step: None }];
+        let dt = 1.0 / 60.0;
+        let mut crossed_for = 0;
+        for _ in 0..120 {
+            step_feet(&mut feet, Vec2::ZERO, None, 0.2, 1.0, dt);
+            if 0.4 + feet[1].offset.x - feet[0].offset.x < MIN_APART {
+                crossed_for += 1;
+            }
+        }
+        assert!(crossed_for < 25, "feet stayed crossed for {crossed_for} frames");
+        assert!(feet.iter().all(|f| f.step.is_none()), "settled");
+    }
+
+    /// The leg IK puts the sole on its target, and with no offset it is the
+    /// stance pose.
+    #[test]
+    fn leg_reaches_its_target() {
+        let leg = Leg::stance(&RIG, 1.0, FIGHT_SPLAY, FIGHT_HIP_FLEX, FIGHT_KNEE);
+        for target in [Vec3::ZERO, Vec3::new(0.15, 0.05, -0.2), Vec3::new(-0.1, 0.05, 0.25), Vec3::new(0.0, 0.07, -0.3)] {
+            let (hip, knee) = leg.reach(target);
+            let kn = leg.hip + hip * Vec3::NEG_Y * RIG.thigh;
+            let sole = kn + hip * knee * Vec3::NEG_Y * SHIN_TO_SOLE;
+            assert!(sole.distance(leg.sole + target) < 1e-3, "sole {sole} for target {}", leg.sole + target);
+        }
+        let (hip, _) = leg.reach(Vec3::ZERO);
+        assert!(hip.angle_between(leg.hip_rot) < 1e-3);
     }
 }
