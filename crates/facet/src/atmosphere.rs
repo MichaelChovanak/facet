@@ -44,6 +44,10 @@ impl Plugin for AtmospherePlugin {
     }
 }
 
+/// Render layer for meshes that cast shadows but aren't drawn: cameras
+/// see layer 0 only, the sun both.
+pub const SHADOW_ONLY_LAYER: usize = 1;
+
 fn spawn_sun(mut commands: Commands, atmo: Res<Atmosphere>) {
     commands.insert_resource(ClearColor(atmo.sky));
     commands.insert_resource(GlobalAmbientLight {
@@ -68,6 +72,9 @@ fn spawn_sun(mut commands: Commands, atmo: Res<Atmosphere>) {
         }
         .build(),
         Transform::default().looking_to(atmo.sun_dir, Vec3::Y),
+        // The sun also shadows meshes no camera draws (the first-person
+        // player's head).
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, SHADOW_ONLY_LAYER]),
     ));
 }
 

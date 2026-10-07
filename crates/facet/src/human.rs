@@ -802,6 +802,8 @@ pub struct PlayerBody {
     velocity: Vec3,
     /// How far the hips drop for a crouch (model units).
     crouch: f32,
+    /// Is the head on the shadow-only layer (first person) right now?
+    head_shadow_only: Option<bool>,
 }
 
 /// The player's look: a knight.
@@ -822,7 +824,7 @@ fn attach_player_body(
         let body = spawn_human(&mut commands, &mut meshes, &assets, tf.translation, player_look(), 0.0, 0);
         // Not a creature (it goes where the player goes) and not a target
         // (the player's own strikes would hit it).
-        commands.entity(body).remove::<(Creature, Hittable)>().insert((PlayerBody { player, velocity: Vec3::ZERO, crouch: 0.0 }, Visibility::Inherited));
+        commands.entity(body).remove::<(Creature, Hittable)>().insert((PlayerBody { player, velocity: Vec3::ZERO, crouch: 0.0, head_shadow_only: None }, Visibility::Inherited));
         arm_human(&mut commands, body, &assets, combat.weapon, 0);
     }
 }
@@ -843,7 +845,9 @@ fn player_body_scale(fp: &crate::player::FirstPerson) -> f32 {
 /// weapon state, aim and movement.
 #[allow(clippy::type_complexity)]
 fn sync_player_body(
+    mut commands: Commands,
     time: Res<Time>,
+    children: Query<&Children>,
     combat: Res<crate::combat::Combat>,
     assets: Res<HumanAssets>,
     players: Query<(&crate::player::FirstPerson, &Transform)>,
@@ -880,9 +884,15 @@ fn sync_player_body(
                 }
             }
         }
-        // First person: no head in front of the camera.
-        if let Ok((mut vis, _)) = parts.get_mut(h.head) {
-            *vis = if fp.third_person { Visibility::Inherited } else { Visibility::Hidden };
+        // First person: no head in front of the camera, but still its
+        // shadow (the head and helmet move to the shadow-only layer).
+        let shadow_only = !fp.third_person;
+        if body.head_shadow_only != Some(shadow_only) {
+            body.head_shadow_only = Some(shadow_only);
+            let layers = bevy::camera::visibility::RenderLayers::layer(if shadow_only { crate::atmosphere::SHADOW_ONLY_LAYER } else { 0 });
+            for e in std::iter::once(h.head).chain(children.iter_descendants(h.head)) {
+                commands.entity(e).insert(layers.clone());
+            }
         }
     }
 }
