@@ -1,29 +1,22 @@
 //! Reading and writing the terrain from gameplay: sculpting, raycasts and
 //! capsule collision.
+//!
+//! FLOATING PIECES: after every carve, each solid piece next to the cut is
+//! flood-filled (6-connected samples). A piece that never reaches natural
+//! ground (soil, stone, sand, snow) is floating: a felled treetop, the top of
+//! a wall cut through. It is removed from the field and queued on
+//! `Terrain::debris` for effects (see `debris`). A flood that reaches ground,
+//! unloaded terrain or [`MAX_PIECE`] samples counts as anchored.
 
+use std::collections::VecDeque;
+
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 
 use crate::field::*;
+use crate::palette::mat;
 use crate::slash::Slash;
 use crate::terrain::Terrain;
-
-/// A solid rod standing in the world (a tree trunk): the capsule from `a`
-/// to `b` with `radius`. Posts live in [`Terrain::posts`], bucketed by
-/// [`post_region`], and block capsules like terrain does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Post {
-    pub a: Vec3,
-    pub b: Vec3,
-    pub radius: f32,
-}
-
-/// Posts are bucketed in square regions this many meters across.
-pub const POST_REGION: f32 = 32.0;
-
-/// The region (x, z) bucket holding the point.
-pub fn post_region(p: Vec3) -> IVec2 {
-    (p.xz() / POST_REGION).floor().as_ivec2()
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Brush {
@@ -93,6 +86,19 @@ impl Shape {
     }
 }
 
+/// A piece of the world that came loose and was removed: where each of its
+/// samples was (world) and what it was made of.
+#[derive(Clone, Debug, Default)]
+pub struct Debris {
+    pub samples: Vec<(Vec3, MaterialId)>,
+}
+
+/// Pieces bigger than this many samples (~1500 m³ at 0.25 m voxels) count as
+/// anchored, which bounds the cost of a check.
+pub const MAX_PIECE: usize = 100_000;
+
+const NEIGHBORS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+
 #[derive(Clone, Copy, Debug)]
 pub struct RayHit {
     pub point: Vec3,
@@ -158,7 +164,78 @@ impl Terrain {
                 self.set_stone(g, owner);
             }
         }
+        if brush == Brush::Remove {
+            self.drop_floating(min, max);
+        }
         true
+    }
+
+    /// Remove every solid piece touching the box `min..=max` (global samples)
+    /// that no longer connects to natural ground, queueing each on
+    /// `debris`. Returns how many pieces fell.
+    pub fn drop_floating(&mut self, min: IVec3, max: IVec3) -> usize {
+        let mut anchored = HashSet::<IVec3>::default();
+        let mut dropped = 0;
+        for y in min.y..=max.y {
+            for z in min.z..=max.z {
+                for x in min.x..=max.x {
+                    let g = IVec3::new(x, y, z);
+                    if anchored.contains(&g) {
+                        continue;
+                    }
+                    match self.sample(g) {
+                        Some((q, m)) if q > 0 && !mat::is_ground(m) => {}
+                        _ => continue,
+                    }
+                    match self.flood_piece(g) {
+                        Ok(piece) => {
+                            let s = self.voxel_size();
+                            for &(p, m) in &piece {
+                                self.set_sample(p, quantize(-1.0), m);
+                            }
+                            self.debris.push(Debris { samples: piece.into_iter().map(|(p, m)| (p.as_vec3() * s, m)).collect() });
+                            dropped += 1;
+                        }
+                        Err(seen) => anchored.extend(seen),
+                    }
+                }
+            }
+        }
+        dropped
+    }
+
+    /// The solid piece holding `start`: all its samples, or `Err` with what
+    /// was visited once it proved anchored.
+    fn flood_piece(&self, start: IVec3) -> Result<Vec<(IVec3, MaterialId)>, HashSet<IVec3>> {
+        let mut seen = HashSet::<IVec3>::default();
+        seen.insert(start);
+        let mut queue = VecDeque::from([start]);
+        let mut piece = Vec::new();
+        while let Some(g) = queue.pop_front() {
+            let Some((_, m)) = self.sample(g) else { return Err(seen) };
+            if mat::is_ground(m) || piece.len() >= MAX_PIECE {
+                return Err(seen);
+            }
+            piece.push((g, m));
+            for d in NEIGHBORS {
+                let n = g + d;
+                if !seen.insert(n) {
+                    continue;
+                }
+                match self.sample(n) {
+                    // Unloaded: can't tell, so assume it's held up.
+                    None => return Err(seen),
+                    Some((q, _)) if q > 0 => queue.push_back(n),
+                    _ => {}
+                }
+            }
+        }
+        Ok(piece)
+    }
+
+    /// The material of the sample nearest a world point (`None` if unloaded).
+    pub fn material_at(&self, world: Vec3) -> Option<MaterialId> {
+        self.sample((world / self.voxel_size()).round().as_ivec3()).map(|(_, m)| m)
     }
 
     /// Trilinear density at a world point (voxel units; >0 solid). Unloaded = air.
@@ -248,41 +325,6 @@ impl Terrain {
                 }
             }
         }
-        for post in self.posts_near(lo, hi) {
-            let (ps, pp) = closest_segment_segment(a, b, post.a, post.b);
-            let (delta, reach) = (ps - pp, radius + post.radius);
-            let dist = delta.length();
-            if dist < reach {
-                let normal = if dist > 1e-5 { delta / dist } else { Vec3::X };
-                out.push(Contact { normal, depth: reach - dist });
-            }
-        }
-    }
-
-    /// Posts whose region overlaps the box `lo`..`hi` (a coarse filter).
-    pub fn posts_near(&self, lo: Vec3, hi: Vec3) -> impl Iterator<Item = &Post> {
-        let (r0, r1) = (post_region(lo), post_region(hi));
-        (r0.y..=r1.y)
-            .flat_map(move |z| (r0.x..=r1.x).map(move |x| IVec2::new(x, z)))
-            .filter_map(|r| self.posts.get(&r))
-            .flat_map(|posts| posts.iter())
-    }
-
-    /// Slide an upright body (feet at `feet`, `radius`, `height`) sideways
-    /// out of any post it stands in. For creatures, which follow the ground
-    /// by raycasts rather than full capsule collision.
-    pub fn clear_of_posts(&self, feet: Vec3, radius: f32, height: f32) -> Vec3 {
-        let mut p = feet;
-        let reach = Vec3::new(radius + 1.0, height, radius + 1.0);
-        for post in self.posts_near(feet - reach, feet + reach) {
-            let (ps, pp) = closest_segment_segment(p + Vec3::Y * radius, p + Vec3::Y * (height - radius), post.a, post.b);
-            let side = (ps - pp).with_y(0.0);
-            let (dist, min) = (side.length(), radius + post.radius);
-            if dist < min {
-                p += side.try_normalize().unwrap_or(Vec3::X) * (min - dist);
-            }
-        }
-        p
     }
 }
 

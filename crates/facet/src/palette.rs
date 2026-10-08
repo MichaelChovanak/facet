@@ -17,6 +17,25 @@ pub mod mat {
     /// Cut-stone shades: each placed stone block picks one, so neighbouring
     /// stones read as separate pieces.
     pub const CUT_STONE: [MaterialId; 4] = [7, 8, 9, 10];
+    /// Tree materials (grown by `trees::Forest`, never offered as tools).
+    pub const BARK: MaterialId = 11;
+    pub const PALM_BARK: MaterialId = 12;
+    pub const NEEDLES: MaterialId = 13;
+    /// Leaf shades, dark (shaded, low in the crown) to light (sunlit top).
+    pub const LEAVES: [MaterialId; 3] = [14, 15, 16];
+    pub const FRONDS: MaterialId = 17;
+
+    /// Natural ground: what everything else stands on. A piece of the world
+    /// that no longer touches any of it (a felled treetop, a cut-off wall)
+    /// is floating.
+    pub fn is_ground(m: MaterialId) -> bool {
+        matches!(m, SOIL | STONE | SAND | SNOW)
+    }
+
+    /// Grown by a tree: trunks, branches and foliage.
+    pub fn is_tree(m: MaterialId) -> bool {
+        (BARK..=FRONDS).contains(&m)
+    }
 }
 
 #[derive(Clone)]
@@ -76,6 +95,13 @@ impl Default for Palette {
                 cut("cut stone b", 0.52, 0.52, 0.54),
                 cut("cut stone c", 0.64, 0.61, 0.56),
                 cut("cut stone d", 0.55, 0.56, 0.60),
+                internal("bark", Color::srgb(0.46, 0.34, 0.24), Color::srgb(0.40, 0.29, 0.20)),
+                internal("palm bark", Color::srgb(0.64, 0.53, 0.38), Color::srgb(0.57, 0.46, 0.32)),
+                internal("needles", Color::srgb(0.21, 0.44, 0.27), Color::srgb(0.17, 0.38, 0.24)),
+                internal("leaves dark", Color::srgb(0.32, 0.53, 0.21), Color::srgb(0.28, 0.47, 0.19)),
+                internal("leaves", Color::srgb(0.40, 0.60, 0.23), Color::srgb(0.35, 0.54, 0.21)),
+                internal("leaves light", Color::srgb(0.50, 0.65, 0.25), Color::srgb(0.44, 0.59, 0.23)),
+                internal("fronds", Color::srgb(0.38, 0.62, 0.22), Color::srgb(0.32, 0.55, 0.20)),
             ],
             top_threshold: 0.72,
             facet_jitter: 0.08,

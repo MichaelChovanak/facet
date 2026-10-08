@@ -6,6 +6,7 @@
 use bevy::prelude::*;
 
 use crate::lowpoly::Rng;
+use crate::palette::mat;
 use crate::terrain::{Terrain, TerrainSet};
 
 #[derive(Component)]
@@ -73,10 +74,22 @@ impl Plugin for CreaturePlugin {
     }
 }
 
+/// The first ground straight below `from`, looking through tree canopies.
+fn ground_below(terrain: &Terrain, from: Vec3) -> Option<Vec3> {
+    let mut at = from;
+    for _ in 0..8 {
+        let hit = terrain.raycast(at, Vec3::NEG_Y, 400.0 - (from.y - at.y))?;
+        if !terrain.material_at(hit.point - hit.normal * 0.1).is_some_and(mat::is_tree) {
+            return Some(hit.point);
+        }
+        // Into the tree; the ray finds the next surface below it.
+        at = hit.point - Vec3::Y * 0.05;
+    }
+    None
+}
+
 /// How high a creature can step up in one stride (m).
 const STEP: f32 = 0.6;
-/// How far a creature keeps its middle from trunks (m).
-const BODY_RADIUS: f32 = 0.3;
 
 fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Creature, &mut Transform, &mut Visibility)>) {
     let dt = time.delta_secs().min(0.05);
@@ -84,8 +97,8 @@ fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Cre
         if !c.grounded {
             // Drop onto the terrain once it has loaded under the home spot.
             let top = Vec3::new(tf.translation.x, tf.translation.y + 200.0, tf.translation.z);
-            if let Some(hit) = terrain.raycast(top, Vec3::NEG_Y, 400.0) {
-                tf.translation = hit.point;
+            if let Some(ground) = ground_below(&terrain, top) {
+                tf.translation = ground;
                 c.grounded = true;
                 *vis = Visibility::Inherited;
             }
@@ -121,8 +134,7 @@ fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Cre
         }
 
         // Step, then find the ground under the new spot.
-        // Trunks are solid: walk around them.
-        let next = terrain.clear_of_posts(tf.translation + (c.velocity + c.knock) * dt, BODY_RADIUS, 1.6);
+        let next = tf.translation + (c.velocity + c.knock) * dt;
         c.knock *= (-5.0 * dt).exp();
         match terrain.raycast(next + Vec3::Y * (STEP + 0.5), Vec3::NEG_Y, STEP + 3.0) {
             Some(hit) if hit.point.y - tf.translation.y <= STEP => tf.translation = hit.point,

@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair).
 
 ## Layout
 
@@ -23,12 +23,13 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
   - `generate`: `Generator` trait; `Hills` (terraced hills, ridges, beaches, caves), `Flat`
   - `mesher`: marching cubes → flat-shaded triangles with one color per face
   - `terrain`: `Terrain` resource; chunk streaming plus meshing on worker threads
-  - `query`: `sculpt` brushes, `raycast`, capsule collision against triangles and posts (trunks)
+  - `query`: `sculpt` brushes, `raycast`, capsule collision, floating-piece detection after carving
   - `player`: kinematic first-person controller
   - `atmosphere`: sun, sky and fog tuned for the low-poly look
   - `palette`: material colors (top/side per material)
   - `slash`: sword and claw marks carved into struck surfaces
-  - `trees`: procedural low-poly trees streamed over the generator's ground (see below)
+  - `trees`: `Forest`, a generator wrapper growing trees into the density field (see below)
+  - `debris`: loose pieces of the world burst into particles
   - `creature`, `human`, `slime`, `lowpoly`: characters (see below)
 - `crates/demo`: a sandbox game (tools, HUD, water)
 
@@ -104,46 +105,67 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
 
 ## Trees
 
-`trees.rs` grows a forest from the generator's `Generator::ground(x, z)`,
-which gives the pristine surface height and material, or `None` for water and
-cave mouths.
+Trees are terrain. `trees::Forest` wraps a generator (the demo uses
+`Forest::new(Hills::new(seed), TreeConfig { .. })`): it generates the
+ground, then writes every tree overlapping the chunk into the same density
+samples. This is a union, like `Brush::Add`, in the tree materials
+(`mat::BARK`, `PALM_BARK`, `NEEDLES`, three `LEAVES` shades, `FRONDS`).
 
-- **Placement** (`Scatter`): one jittered candidate per 5.3 m cell. Its
-  chance to grow comes from a forest noise, so you get woods, clearings and
-  lone trees. Ground steeper than `MAX_SLOPE` stays bare, so terrace risers
-  have no trees. Each trunk sinks to the lowest ground under it.
-  - `TreeConfig::clearings` keeps areas empty (the demo clears 7 m around the
-    spawn).
-  - `TreeConfig::shore` keeps trees above the water line (the demo uses sea
-    level + 0.3 m).
+Because trees are terrain:
+- The same marching-cubes mesher draws them, with the same facets and
+  baked AO.
+- Capsule collision stands you on branches and blocks you at trunks.
+  Creatures dropping in look through canopies to find the ground.
+- Swords, digging and building carve them like any hillside. Pristine
+  chunks regenerate them identically; edited chunks keep the cuts.
+
+- **Placement** (`Scatter`): one jittered candidate per 5.3 m cell, using
+  the inner generator's `Generator::ground(x, z)` (height and material, or
+  `None` for water and cave mouths). Its chance to grow comes from a forest
+  noise, so you get woods, clearings and lone trees. Ground steeper than
+  `MAX_SLOPE` stays bare. Each trunk sinks to the lowest ground under it.
+  - `TreeConfig::clearings` keeps areas empty (the demo clears 7 m around
+    the spawn).
+  - `TreeConfig::shore` keeps trees above the water line.
 - **Light:** each tree gets a `light` direction: mostly up, leaning down the
-  forest noise's density slope. Trees at a forest edge lean out into the
-  clearing, and every limb bends toward that light (`TROPISM`).
-- **Species:** palms grow on the beaches and low coastal grass (up to about
-  6 m above the shore). Further inland, broadleaf trees give way to pines
-  with altitude, with pine groves lower down, and trees thin out toward the
-  snow line.
+  forest's density slope. Trees at a forest edge lean out into the clearing,
+  and every limb bends toward that light (`TROPISM`).
+- **Species:** palms grow on the beaches and low coastal grass. Inland,
+  broadleaf trees give way to pines with altitude, and trees thin out toward
+  the snow line.
   - *Broadleaf* (8–12 m) is grown as a branching system. The trunk wanders up
-    toward the light, then forks three more times into 2–3 thinner limbs.
-    Each limb wanders and curves back up toward the light, so the tree reads
-    as reaching for the sun. Leaf clumps sit at the tips and the inner forks,
-    shaded darker low in the crown and lighter on top. A quarter of them are
-    twin trunks parting just above a flared root.
+    toward the light, then forks three more times into 2–3 thinner limbs,
+    each curving back up toward the light. Lumpy leaf clumps sit at the tips
+    and inner forks, darker low in the crown and lighter on top. A quarter of
+    them are twin trunks.
   - *Pine* (10–16 m): a trunk curving gently toward the light under 5–8
-    stacked, drooping cones of needles with hollow undersides.
-  - *Palm* (6–9 m): a ringed trunk that curves out toward open sky, with
-    coconuts and two-sided fronds that arch and droop.
-- **Streaming:** trees load in 32 m regions within `view_distance` (220 m).
-  They are grown on the task pool and merged into one mesh per region.
-  Placement is a pure function of (seed, region), so a dropped region regrows
-  identically, the same way terrain chunks do. Every tree has its own seed, so
-  no two are alike. A full view is about 540 trees and 1.2M triangles; the demo runs at about 160 fps.
-- **Collision:** each trunk (both stems of a twin) becomes a `Post` (a
-  capsule) in `Terrain::posts`.
-  The player's capsule collision pushes off it, and creatures slide around it
-  (`Terrain::clear_of_posts`). Raycasts, sword marks and sculpting ignore
-  trees. Trees root on the pristine ground, so digging under one leaves it
-  standing.
+    stacked cones of needles.
+  - *Palm* (6–9 m): a trunk that curves out toward open sky, with coconuts
+    and arching, drooping fronds.
+- **Parts:** each tree is a list of `Part`s (tapered limbs, Perlin-lumpy leaf
+  ellipsoids, cones), each with bounds. A chunk rasterizes only the parts
+  overlapping it, about 1.5 ms for a chunk full of trees. Each region's
+  parts are grown once and cached.
+- **Thin limbs:** limbs are kept at least `MIN_LIMB` (0.18 m), or ¾ of a
+  voxel at coarse LODs, so thin branches don't break up into beads.
+
+## Floating pieces and debris
+
+After every carve (`Brush::Remove`), `Terrain::drop_floating` flood-fills
+each solid piece next to the cut (6-connected samples).
+
+- A piece that never reaches natural ground (`mat::is_ground`: soil, stone,
+  sand, snow) is floating. Examples: the top of a chopped tree, the upper
+  half of a wall cut through, a block left hanging.
+- A floating piece is removed from the field and queued on
+  `Terrain::debris`.
+- A flood that reaches ground, unloaded terrain or `MAX_PIECE` samples
+  counts as anchored. Natural rock overhangs are never dropped.
+
+`debris.rs` bursts each queued piece into up to 900 tumbling cubes in its
+own materials' colors. Bigger pieces get bigger cubes and a stronger burst.
+The cubes fall, bounce off the terrain and shrink away within about 2 s.
+Try it with `--fell` (chops the tree under the crosshair).
 
 ## Characters
 

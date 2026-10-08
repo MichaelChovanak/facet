@@ -34,7 +34,7 @@ use crate::field::*;
 use crate::generate::Generator;
 use crate::mesher::{ChunkMesh, MeshSettings, mesh_chunk};
 use crate::palette::Palette;
-use crate::query::Post;
+use crate::query::Debris;
 
 pub type Triangles = Arc<Vec<[Vec3; 3]>>;
 
@@ -49,8 +49,8 @@ pub struct Slot {
 pub struct Terrain {
     pub chunks: HashMap<IVec3, Slot>,
     pub colliders: HashMap<IVec3, Triangles>,
-    /// Solid rods (tree trunks) by [`post_region`](crate::query::post_region).
-    pub posts: HashMap<IVec2, Arc<Vec<Post>>>,
+    /// Pieces that came loose (see `query`), waiting for their effects.
+    pub debris: Vec<Debris>,
     pub settings: MeshSettings,
     pub(crate) generator: Arc<dyn Generator>,
     dirty: HashSet<IVec3>,
@@ -63,7 +63,7 @@ impl Terrain {
         Self {
             chunks: HashMap::default(),
             colliders: HashMap::default(),
-            posts: HashMap::default(),
+            debris: Vec::new(),
             settings,
             generator,
             dirty: HashSet::default(),

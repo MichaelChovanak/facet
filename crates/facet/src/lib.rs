@@ -24,12 +24,14 @@
 //! - `lowpoly`    faceted mesh-building toolkit
 //! - `combat`     sword / spear / bow steered by a mouse-driven hand (from ABYSS)
 //! - `armed`      humans wielding the same weapons, driven by a small brain
-//! - `trees`      procedural low-poly trees streamed over the generator's ground
+//! - `trees`      procedural trees grown into the density field (`Forest` generator)
+//! - `debris`     loose pieces of the world (felled treetops) burst into particles
 
 pub mod armed;
 pub mod atmosphere;
 pub mod combat;
 pub mod creature;
+pub mod debris;
 pub mod field;
 pub mod generate;
 pub mod human;
@@ -56,14 +58,13 @@ pub use player::{FirstPerson, FirstPersonCamera};
 pub use query::{Brush, RayHit, Shape};
 pub use slash::{Slash, SlashKind};
 pub use terrain::{StreamAnchor, Terrain, TerrainConfig, TerrainSet};
-pub use trees::TreeConfig;
+pub use trees::{Forest, TreeConfig};
 
 /// Everything: terrain streaming, the first-person controller and atmosphere.
 pub struct FacetPlugin {
     pub generator: Arc<dyn Generator>,
     pub settings: MeshSettings,
     pub config: TerrainConfig,
-    pub trees: TreeConfig,
 }
 
 impl FacetPlugin {
@@ -72,7 +73,6 @@ impl FacetPlugin {
             generator: Arc::new(generator),
             settings: MeshSettings { voxel_size: 0.25, interpolation: 1.0 },
             config: TerrainConfig::default(),
-            trees: TreeConfig::default(),
         }
     }
 }
@@ -91,7 +91,7 @@ impl Plugin for FacetPlugin {
             human::HumanPlugin,
             slime::SlimePlugin,
             combat::CombatPlugin,
-            trees::TreePlugin { config: self.trees.clone() },
+            debris::DebrisPlugin,
         ));
     }
 }

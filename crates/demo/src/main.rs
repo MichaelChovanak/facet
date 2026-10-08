@@ -20,7 +20,7 @@ use bevy::window::{CursorOptions, PresentMode};
 use facet::field::MaterialId;
 use facet::generate::Hills;
 use facet::player::cursor_locked;
-use facet::{Brush, FacetPlugin, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
+use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
 
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
@@ -58,17 +58,15 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
     let mut plugin = if std::env::args().any(|a| a == "--flat") {
         FacetPlugin::new(facet::generate::Flat { height: 2.2 })
     } else {
-        FacetPlugin::new(Hills::new(seed))
+        // Trees everywhere but a clearing around the spawn (where the demos'
+        // creatures and sparring partners stand) and the sea. --trees D
+        // scales the density.
+        let spawn = Vec2::new(arg("--x").unwrap_or(0.0), arg("--z").unwrap_or(0.0));
+        let trees = TreeConfig { seed, density: arg("--trees").unwrap_or(1.0), clearings: vec![(spawn, 7.0)], shore: SEA_LEVEL + 0.3 };
+        FacetPlugin::new(Forest::new(Hills::new(seed), trees))
     };
     plugin.settings.voxel_size = arg("--voxel").unwrap_or(plugin.settings.voxel_size);
     plugin.settings.interpolation = arg("--interp").unwrap_or(plugin.settings.interpolation);
-    // Trees everywhere but a clearing around the spawn (where the demos'
-    // creatures and sparring partners stand). --trees D scales the density.
-    plugin.trees.seed = seed;
-    plugin.trees.density = arg("--trees").unwrap_or(1.0);
-    let spawn = Vec2::new(arg("--x").unwrap_or(0.0), arg("--z").unwrap_or(0.0));
-    plugin.trees.clearings.push((spawn, 7.0));
-    plugin.trees.shore = SEA_LEVEL + 0.3;
     plugin
 }
 
@@ -152,6 +150,7 @@ fn auto_shot(
     mut terrain: ResMut<Terrain>,
     mut exit: MessageWriter<AppExit>,
     mut stamped: Local<bool>,
+    mut felled: Local<bool>,
     mut combat: ResMut<facet::combat::Combat>,
 ) {
     let Some((fp, body)) = players.iter().find(|(p, _)| p.placed) else { return };
@@ -195,6 +194,16 @@ fn auto_shot(
             }
         }
         *stamped = true;
+    }
+    // --fell: just before the screenshots, chop clean through whatever tree
+    // the crosshair is on (to watch it burst).
+    if !*felled && shot.timer > 5.9 && std::env::args().any(|a| a == "--fell") {
+        let eye = body.translation + Vec3::Y * fp.eye_height();
+        if let Some(hit) = terrain.raycast(eye, fp.look_dir(), 40.0) {
+            let cut = Shape::Box { center: hit.point - hit.normal * 0.3, half: Vec3::new(0.9, 0.3, 0.9), rotation: Quat::IDENTITY };
+            terrain.sculpt(cut, Brush::Remove);
+        }
+        *felled = true;
     }
     // --swing / --thrust / --draw: scripted sword / spear / bow use, for screenshots.
     let scripted = |flag: &str| std::env::args().any(|a| a == flag);
