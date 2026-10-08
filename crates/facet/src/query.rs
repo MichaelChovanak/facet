@@ -107,6 +107,22 @@ const NEIGHBORS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, I
 /// Samples this solid or less (density, quantized) are a sliver: drawn only
 /// a few centimeters thick, too thin to hold anything up. ~0.1 voxels.
 pub const SLIVER: i8 = 6;
+/// Samples sharing a marching cube (face, edge or corner): the reach of the
+/// loose cleanup around a piece that falls.
+const TOUCHING: [IVec3; 26] = {
+    let mut out = [IVec3::ZERO; 26];
+    let (mut i, mut n) = (0, 0);
+    while i < 27 {
+        if i != 13 {
+            out[n] = IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1);
+            n += 1;
+        }
+        i += 1;
+    }
+    out
+};
+/// How many samples out from a falling piece its slivers are gathered.
+const FRINGE_DEPTH: usize = 2;
 /// Around a piece that fell, look this many samples further for crumbs it
 /// leaves behind (bits only it held up).
 const CRUMB_MARGIN: i32 = 3;
@@ -230,9 +246,11 @@ impl Terrain {
     }
 
     /// The solid piece holding `start`: all its samples, or `Err` with what
-    /// was visited once it proved anchored. Only samples thicker than a
-    /// sliver carry the connection; the slivers fringing a floating piece
-    /// go with it.
+    /// was visited once it proved anchored.
+    ///
+    /// Two tiers: whether it floats is decided strictly (only face-sharing
+    /// samples thicker than a sliver connect, as drawn), but what goes with
+    /// it is gathered loosely (every sliver touching it, even at a corner).
     fn flood_piece(&self, start: IVec3) -> Result<Vec<(IVec3, MaterialId)>, HashSet<IVec3>> {
         let mut seen = HashSet::<IVec3>::default();
         seen.insert(start);
@@ -257,22 +275,31 @@ impl Terrain {
                 }
             }
         }
-        // The fringe: slivers clinging to the piece (but not ground).
-        let mut fringe = Vec::new();
-        for &(g, _) in &piece {
-            for d in NEIGHBORS {
-                let n = g + d;
-                if let Some((q, m)) = self.sample(n)
-                    && q > 0
-                    && q <= SLIVER
-                    && !mat::is_ground(m)
-                    && seen.insert(n)
-                {
-                    fringe.push((n, m));
+        // Floating, decided strictly. Now clean up loosely: the slivers
+        // around the piece's surface touching it (or each other) at a face,
+        // edge or corner go with it, or they'd stay drawn as a ghost outline.
+        // (Its own record: the strict flood marked the slivers it looked at
+        // and passed over as seen.)
+        let mut frontier: Vec<IVec3> = piece.iter().map(|(g, _)| *g).collect();
+        let mut taken: HashSet<IVec3> = frontier.iter().copied().collect();
+        for _ in 0..FRINGE_DEPTH {
+            let mut next = Vec::new();
+            for g in frontier {
+                for d in TOUCHING {
+                    let n = g + d;
+                    if let Some((q, m)) = self.sample(n)
+                        && q > 0
+                        && q <= SLIVER
+                        && !mat::is_ground(m)
+                        && taken.insert(n)
+                    {
+                        piece.push((n, m));
+                        next.push(n);
+                    }
                 }
             }
+            frontier = next;
         }
-        piece.extend(fringe);
         Ok(piece)
     }
 

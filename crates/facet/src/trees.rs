@@ -846,6 +846,28 @@ mod tests {
                 assert!(terrain.sculpt(cut, Brush::Remove));
                 if terrain.debris.len() > before {
                     felled += 1;
+                    // Nothing of the tree may stay drawn above the cut, not
+                    // even a sliver at its old surface.
+                    let lumps = Perlin::new(7u32.wrapping_add(103));
+                    let mut ghosts = 0;
+                    for y in lo.y..=hi.y {
+                        for z in lo.z..=hi.z {
+                            for x in lo.x..=hi.x {
+                                let g = IVec3::new(x, y, z);
+                                let p = g.as_vec3() * 0.25;
+                                if p.y < plant.root.y + 1.6 {
+                                    continue;
+                                }
+                                let Some((q, m)) = terrain.sample(g) else { continue };
+                                if q > 0 && mat::is_tree(m) && tree.parts.iter().any(|part| part.distance(p, MIN_LIMB, 1.0, &lumps) < 0.2) {
+                                    ghosts += 1;
+                                }
+                            }
+                        }
+                    }
+                    if ghosts > 0 {
+                        leftovers.push((plant.species, plant.root, ghosts));
+                    }
                 }
                 // Sweep the whole tree: nothing loose may be left.
                 let left = terrain.drop_floating(lo, hi);
@@ -855,7 +877,7 @@ mod tests {
             }
         }
         assert!(felled >= 10, "only {felled} felled");
-        assert!(leftovers.is_empty(), "pieces left floating: {leftovers:?}");
+        assert!(leftovers.is_empty(), "left behind (species, root, pieces or ghost samples): {leftovers:?}");
     }
 
     /// Untouched trees are all one piece: no limb or leaf comes out of

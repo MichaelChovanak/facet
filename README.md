@@ -170,10 +170,15 @@ each solid piece next to the cut.
 - **Connection rule:** pieces connect only through face-sharing samples.
   That matches what the mesher draws: its Bourke table draws samples that
   meet only at an edge or corner as separate blobs.
-- **Slivers:** samples with density up to `SLIVER` (~0.1 voxel) can't hold
-  anything up. They're drawn only a few centimetres thick, so a tree falls as
-  soon as it visibly parts, and the slivers fringing a falling piece go with
-  it.
+- **Two tiers:** whether a piece floats and what falls with it are decided
+  differently.
+  - *Strict, to decide:* only face-sharing samples denser than `SLIVER`
+    (~0.1 voxel) carry a connection. Thinner samples draw only a few
+    centimetres thick, so a tree falls as soon as it visibly parts.
+  - *Loose, to clean up:* once a piece floats, every sliver touching it
+    goes with it, at a face, edge or corner, up to `FRINGE_DEPTH` (2)
+    samples out. Otherwise the thin skin around its old surface would stay
+    drawn as a ghost outline.
 - **Crumbs:** after a piece falls, its bounding box (plus 3 samples) is
   swept again, so crumbs that only it held up fall with it.
 
