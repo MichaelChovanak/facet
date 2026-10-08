@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none).
 
 ## Layout
 
@@ -23,11 +23,12 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
   - `generate`: `Generator` trait; `Hills` (terraced hills, ridges, beaches, caves), `Flat`
   - `mesher`: marching cubes → flat-shaded triangles with one color per face
   - `terrain`: `Terrain` resource; chunk streaming plus meshing on worker threads
-  - `query`: `sculpt` brushes, `raycast`, capsule-vs-triangle collision
+  - `query`: `sculpt` brushes, `raycast`, capsule collision against triangles and posts (trunks)
   - `player`: kinematic first-person controller
   - `atmosphere`: sun, sky and fog tuned for the low-poly look
   - `palette`: material colors (top/side per material)
   - `slash`: sword and claw marks carved into struck surfaces
+  - `trees`: procedural low-poly trees streamed over the generator's ground (see below)
   - `creature`, `human`, `slime`, `lowpoly`: characters (see below)
 - `crates/demo`: a sandbox game (tools, HUD, water)
 
@@ -100,6 +101,37 @@ sampled in a wide cone just outside the facet, and enclosed facets are darkened:
 the notches between placed stones, the bases of walls and cliffs, and cave walls.
 Open terrain is left untouched. Tune it with `Palette::ao_strength` and
 `ao_radius`. Every facet is still one flat color.
+
+## Trees
+
+`trees.rs` grows a forest from the generator's `Generator::ground(x, z)`,
+which gives the pristine surface height and material, or `None` for water and
+cave mouths.
+
+- **Placement** (`Scatter`): one jittered candidate per 4 m cell. Its chance
+  to grow comes from a forest noise, so you get woods, clearings and lone
+  trees. Ground steeper than `MAX_SLOPE` stays bare, so terrace risers have
+  no trees. Each trunk sinks to the lowest ground under it.
+  `TreeConfig::clearings` keeps areas empty (the demo clears 7 m around the
+  spawn).
+- **Species:** palms grow on beach sand. On grass, broadleaf trees give way
+  to pines with altitude, with pine groves lower down, and trees thin out
+  toward the snow line.
+  - *Broadleaf:* a root flare, a forked trunk, and branches ending in faceted
+    leaf clumps around a crown.
+  - *Pine:* stacked, drooping cones of needles with hollow undersides.
+  - *Palm:* a ringed trunk that curves away, with coconuts and two-sided
+    fronds that arch and droop.
+- **Streaming:** trees load in 32 m regions within `view_distance` (220 m).
+  They are grown on the task pool and merged into one mesh per region.
+  Placement is a pure function of (seed, region), so a dropped region regrows
+  identically, the same way terrain chunks do. Every tree has its own seed, so
+  no two are alike. A full view is about 1,000 trees and 0.4M triangles.
+- **Collision:** each trunk becomes a `Post` (a capsule) in `Terrain::posts`.
+  The player's capsule collision pushes off it, and creatures slide around it
+  (`Terrain::clear_of_posts`). Raycasts, sword marks and sculpting ignore
+  trees. Trees root on the pristine ground, so digging under one leaves it
+  standing.
 
 ## Characters
 

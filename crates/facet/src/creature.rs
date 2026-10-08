@@ -75,6 +75,8 @@ impl Plugin for CreaturePlugin {
 
 /// How high a creature can step up in one stride (m).
 const STEP: f32 = 0.6;
+/// How far a creature keeps its middle from trunks (m).
+const BODY_RADIUS: f32 = 0.3;
 
 fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Creature, &mut Transform, &mut Visibility)>) {
     let dt = time.delta_secs().min(0.05);
@@ -119,7 +121,8 @@ fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Cre
         }
 
         // Step, then find the ground under the new spot.
-        let next = tf.translation + (c.velocity + c.knock) * dt;
+        // Trunks are solid: walk around them.
+        let next = terrain.clear_of_posts(tf.translation + (c.velocity + c.knock) * dt, BODY_RADIUS, 1.6);
         c.knock *= (-5.0 * dt).exp();
         match terrain.raycast(next + Vec3::Y * (STEP + 0.5), Vec3::NEG_Y, STEP + 3.0) {
             Some(hit) if hit.point.y - tf.translation.y <= STEP => tf.translation = hit.point,

@@ -62,6 +62,12 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
     };
     plugin.settings.voxel_size = arg("--voxel").unwrap_or(plugin.settings.voxel_size);
     plugin.settings.interpolation = arg("--interp").unwrap_or(plugin.settings.interpolation);
+    // Trees everywhere but a clearing around the spawn (where the demos'
+    // creatures and sparring partners stand). --trees D scales the density.
+    plugin.trees.seed = seed;
+    plugin.trees.density = arg("--trees").unwrap_or(1.0);
+    let spawn = Vec2::new(arg("--x").unwrap_or(0.0), arg("--z").unwrap_or(0.0));
+    plugin.trees.clearings.push((spawn, 7.0));
     plugin
 }
 

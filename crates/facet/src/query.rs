@@ -7,6 +7,24 @@ use crate::field::*;
 use crate::slash::Slash;
 use crate::terrain::Terrain;
 
+/// A solid rod standing in the world (a tree trunk): the capsule from `a`
+/// to `b` with `radius`. Posts live in [`Terrain::posts`], bucketed by
+/// [`post_region`], and block capsules like terrain does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Post {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub radius: f32,
+}
+
+/// Posts are bucketed in square regions this many meters across.
+pub const POST_REGION: f32 = 32.0;
+
+/// The region (x, z) bucket holding the point.
+pub fn post_region(p: Vec3) -> IVec2 {
+    (p.xz() / POST_REGION).floor().as_ivec2()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Brush {
     /// Union the shape into the terrain with this material.
@@ -230,6 +248,41 @@ impl Terrain {
                 }
             }
         }
+        for post in self.posts_near(lo, hi) {
+            let (ps, pp) = closest_segment_segment(a, b, post.a, post.b);
+            let (delta, reach) = (ps - pp, radius + post.radius);
+            let dist = delta.length();
+            if dist < reach {
+                let normal = if dist > 1e-5 { delta / dist } else { Vec3::X };
+                out.push(Contact { normal, depth: reach - dist });
+            }
+        }
+    }
+
+    /// Posts whose region overlaps the box `lo`..`hi` (a coarse filter).
+    pub fn posts_near(&self, lo: Vec3, hi: Vec3) -> impl Iterator<Item = &Post> {
+        let (r0, r1) = (post_region(lo), post_region(hi));
+        (r0.y..=r1.y)
+            .flat_map(move |z| (r0.x..=r1.x).map(move |x| IVec2::new(x, z)))
+            .filter_map(|r| self.posts.get(&r))
+            .flat_map(|posts| posts.iter())
+    }
+
+    /// Slide an upright body (feet at `feet`, `radius`, `height`) sideways
+    /// out of any post it stands in. For creatures, which follow the ground
+    /// by raycasts rather than full capsule collision.
+    pub fn clear_of_posts(&self, feet: Vec3, radius: f32, height: f32) -> Vec3 {
+        let mut p = feet;
+        let reach = Vec3::new(radius + 1.0, height, radius + 1.0);
+        for post in self.posts_near(feet - reach, feet + reach) {
+            let (ps, pp) = closest_segment_segment(p + Vec3::Y * radius, p + Vec3::Y * (height - radius), post.a, post.b);
+            let side = (ps - pp).with_y(0.0);
+            let (dist, min) = (side.length(), radius + post.radius);
+            if dist < min {
+                p += side.try_normalize().unwrap_or(Vec3::X) * (min - dist);
+            }
+        }
+        p
     }
 }
 

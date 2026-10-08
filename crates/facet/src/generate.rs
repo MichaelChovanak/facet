@@ -16,6 +16,13 @@ pub trait Generator: Send + Sync + 'static {
     /// Fill one chunk. `voxel` is the voxel edge in meters; densities are
     /// written in voxel units (meters / voxel).
     fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData;
+
+    /// Where scenery (trees) may root at world (x, z): the pristine surface
+    /// height (m) and its material, or `None` for nowhere (water, cave
+    /// mouths, or a generator that grows no scenery).
+    fn ground(&self, _x: f32, _z: f32) -> Option<(f32, MaterialId)> {
+        None
+    }
 }
 
 /// Rolling hills, terraced ridges, beaches at sea level (y = 0) and worm
@@ -102,19 +109,31 @@ impl Generator for Hills {
                     }
                     let i = sample_index(IVec3::new(lx as i32, ly as i32, lz as i32));
                     dense.density[i] = quantize(d / voxel);
-                    dense.material[i] = if depth > 4.0 {
-                        mat::STONE
-                    } else if h < 2.5 {
-                        mat::SAND
-                    } else if h > 72.0 {
-                        mat::SNOW
-                    } else {
-                        mat::SOIL
-                    };
+                    dense.material[i] = if depth > 4.0 { mat::STONE } else { surface_material(h) };
                 }
             }
         }
         ChunkData::Dense(Box::new(dense)).compact()
+    }
+
+    fn ground(&self, x: f32, z: f32) -> Option<(f32, MaterialId)> {
+        let h = self.height(x, z);
+        // Under the sea, or where a cave opens near the surface.
+        if h < 0.5 || self.cave(Vec3::new(x, h - 0.6, z)) < 1.0 {
+            return None;
+        }
+        Some((h, surface_material(h)))
+    }
+}
+
+/// The material of the top few meters of a column whose surface is at `h`.
+fn surface_material(h: f32) -> MaterialId {
+    if h < 2.5 {
+        mat::SAND
+    } else if h > 72.0 {
+        mat::SNOW
+    } else {
+        mat::SOIL
     }
 }
 
