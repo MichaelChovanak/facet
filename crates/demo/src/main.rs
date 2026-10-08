@@ -32,6 +32,12 @@ fn arg<T: std::str::FromStr>(name: &str) -> Option<T> {
 fn main() {
     let seed = arg("--seed").unwrap_or(7);
     let mut app = App::new();
+    // --bench SECS: fly straight ahead (streaming new terrain the whole
+    // way), then print frame-time stats and quit.
+    if let Some(secs) = arg::<f32>("--bench") {
+        app.insert_resource(Bench { secs, ..default() });
+        app.add_systems(Update, bench);
+    }
     if let Some(path) = arg::<String>("--shot") {
         app.insert_resource(AutoShot { path, timer: 0.0, taken: false, count: 0 });
         app.add_systems(Update, auto_shot);
@@ -40,7 +46,7 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "facet".into(),
-                present_mode: PresentMode::AutoVsync,
+                present_mode: if arg::<f32>("--bench").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
                 ..default()
             }),
             ..default()
@@ -131,6 +137,46 @@ struct Water;
 
 #[derive(Component)]
 struct HudText;
+
+#[derive(Resource, Default)]
+struct Bench {
+    secs: f32,
+    timer: f32,
+    /// Frame times (s) while standing still after loading, then while flying.
+    still: Vec<f32>,
+    flying: Vec<f32>,
+}
+
+/// Wait 4 s for the world to load, measure 3 s standing, then fly at 15 m/s.
+fn bench(time: Res<Time>, mut b: ResMut<Bench>, mut players: Query<(&mut FirstPerson, &mut Transform)>, mut exit: MessageWriter<AppExit>) {
+    let Some((mut fp, mut tf)) = players.iter_mut().find(|(p, _)| p.placed) else { return };
+    let dt = time.delta_secs();
+    b.timer += dt;
+    if b.timer < 4.0 {
+        return;
+    }
+    if b.timer < 7.0 {
+        b.still.push(dt);
+        return;
+    }
+    fp.flying = true;
+    fp.velocity = Vec3::ZERO;
+    let fwd = Quat::from_rotation_y(fp.yaw) * Vec3::NEG_Z;
+    tf.translation += fwd * 15.0 * dt;
+    b.flying.push(dt);
+    if b.timer > 7.0 + b.secs {
+        let stats = |name: &str, v: &[f32]| {
+            let mut v = v.to_vec();
+            v.sort_by(f32::total_cmp);
+            let avg = v.iter().sum::<f32>() / v.len() as f32;
+            let p99 = v[(v.len() as f32 * 0.99) as usize..].first().copied().unwrap_or(0.0);
+            println!("BENCH {name}: {} frames, avg {:.2} ms ({:.0} fps), p99 {:.2} ms, worst {:.2} ms", v.len(), avg * 1e3, 1.0 / avg, p99 * 1e3, v.last().unwrap() * 1e3);
+        };
+        stats("still", &b.still);
+        stats("flying", &b.flying);
+        exit.write(AppExit::Success);
+    }
+}
 
 #[derive(Resource)]
 struct AutoShot {

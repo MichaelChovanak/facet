@@ -218,9 +218,19 @@ impl Part {
         Self { form, material, lo, hi }
     }
 
+    /// A sphere holding the whole part (at full detail).
+    pub fn bounding_sphere(&self) -> (Vec3, f32) {
+        match self.form {
+            Form::Limb { a, b, ra, rb } => ((a + b) * 0.5, a.distance(b) * 0.5 + ra.max(rb).max(MIN_LIMB)),
+            Form::Blob { center, radii } => (center, radii.max_element() + LUMPS),
+            Form::Cone { base, apex, radius } => ((base + apex) * 0.5, (base.distance(apex) * 0.5).hypot(radius)),
+        }
+    }
+
     /// Signed distance (m, negative inside). Limbs are thickened to at least
     /// `min_r`.
-    pub fn distance(&self, p: Vec3, min_r: f32, lumps: &Perlin) -> f32 {
+    /// Exact only within `near` of the surface (beyond, the field clamps).
+    pub fn distance(&self, p: Vec3, min_r: f32, near: f32, lumps: &Perlin) -> f32 {
         match self.form {
             Form::Limb { a, b, ra, rb } => {
                 let ab = b - a;
@@ -228,9 +238,12 @@ impl Part {
                 p.distance(a + ab * t) - (ra + (rb - ra) * t).max(min_r)
             }
             Form::Blob { center, radii } => {
-                let k = ((p - center) / radii).length();
+                let smooth = (((p - center) / radii).length() - 1.0) * radii.min_element();
+                if smooth.abs() > LUMPS + near {
+                    return smooth;
+                }
                 let q = p * 0.9;
-                (k - 1.0) * radii.min_element() + LUMPS * lumps.get([q.x as f64, q.y as f64, q.z as f64]) as f32
+                smooth + LUMPS * lumps.get([q.x as f64, q.y as f64, q.z as f64]) as f32
             }
             Form::Cone { base, apex, radius } => {
                 let axis = apex - base;
@@ -440,9 +453,55 @@ fn palm(parts: &mut Vec<Part>, root: Vec3, rng: &mut Rng, light: Vec3) {
 const REGION: f32 = 32.0;
 /// How far (m) a tree's parts can reach horizontally from its root.
 const REACH: f32 = 10.0;
-/// Regions' grown parts kept around (generation asks for the same regions
-/// over and over, once per chunk in each column).
+/// Regions kept around (generation asks for the same regions over and over,
+/// once per chunk in each column).
 const CACHE_LIMIT: usize = 4096;
+/// Closest two trees may come (m): enough empty samples between them that
+/// their surfaces never merge, so each tree is its own piece of the field.
+const GAP: f32 = 0.6;
+
+/// A candidate tree, grown: its parts and a cover of bounding spheres used
+/// to keep trees apart.
+struct Grown {
+    plant: Plant,
+    parts: Vec<Part>,
+    spheres: Vec<(Vec3, f32)>,
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Grown {
+    fn new(plant: Plant) -> Self {
+        let mut parts = Vec::new();
+        grow(&mut parts, plant.species, plant.root, plant.seed, plant.light);
+        let spheres = parts.iter().map(Part::bounding_sphere).collect();
+        let lo = parts.iter().fold(Vec3::MAX, |lo, p| lo.min(p.lo));
+        let hi = parts.iter().fold(Vec3::MIN, |hi, p| hi.max(p.hi));
+        Self { plant, parts, spheres, lo, hi }
+    }
+
+    /// Do two trees come within `GAP` of each other anywhere?
+    fn touches(&self, other: &Grown) -> bool {
+        if (self.lo - GAP).cmpgt(other.hi).any() || (self.hi + GAP).cmplt(other.lo).any() {
+            return false;
+        }
+        self.spheres.iter().any(|(a, ra)| other.spheres.iter().any(|(b, rb)| a.distance_squared(*b) < (ra + rb + GAP).powi(2)))
+    }
+
+    /// Which of two touching trees grows: a fixed order (by seed), so every
+    /// region makes the same call.
+    fn outranks(&self, other: &Grown) -> bool {
+        (self.plant.seed, self.plant.root.x.to_bits()) > (other.plant.seed, other.plant.root.x.to_bits())
+    }
+}
+
+#[derive(Default)]
+struct Cache {
+    /// Every tree that could grow in a region.
+    candidates: HashMap<IVec2, Arc<Vec<Grown>>>,
+    /// The parts of the trees that do (in no one's way).
+    parts: HashMap<IVec2, Arc<Vec<Part>>>,
+}
 
 /// Wraps a generator and grows trees on its ground (see the module docs).
 pub struct Forest<G> {
@@ -450,7 +509,7 @@ pub struct Forest<G> {
     scatter: Scatter,
     config: TreeConfig,
     lumps: Perlin,
-    cache: Mutex<HashMap<IVec2, Arc<Vec<Part>>>>,
+    cache: Mutex<Cache>,
 }
 
 impl<G: Generator> Forest<G> {
@@ -460,30 +519,64 @@ impl<G: Generator> Forest<G> {
             lumps: Perlin::new(config.seed.wrapping_add(103)),
             inner,
             config,
-            cache: Mutex::new(HashMap::default()),
+            cache: Mutex::new(Cache::default()),
         }
     }
 
-    /// Where trees root in a region.
-    pub fn plants(&self, region: IVec2) -> Vec<Plant> {
-        self.scatter.plants(&self.inner, region, &self.config)
+    fn candidates(&self, region: IVec2) -> Arc<Vec<Grown>> {
+        if let Some(c) = self.cache.lock().unwrap().candidates.get(&region) {
+            return c.clone();
+        }
+        let grown = Arc::new(self.scatter.plants(&self.inner, region, &self.config).into_iter().map(Grown::new).collect::<Vec<_>>());
+        let mut cache = self.cache.lock().unwrap();
+        if cache.candidates.len() >= CACHE_LIMIT {
+            cache.candidates.clear();
+        }
+        cache.candidates.insert(region, grown.clone());
+        grown
     }
 
-    /// Every part of every tree rooted in a region (world space).
+    /// The candidates of a region and its 8 neighbours (the region itself is
+    /// [4]): every tree that could reach into it.
+    fn neighbourhood(&self, region: IVec2) -> Vec<Arc<Vec<Grown>>> {
+        let mut near = Vec::new();
+        for z in -1..=1 {
+            for x in -1..=1 {
+                near.push(self.candidates(region + IVec2::new(x, z)));
+            }
+        }
+        near
+    }
+
+    /// Where trees root in a region (only those that grow).
+    pub fn plants(&self, region: IVec2) -> Vec<Plant> {
+        self.growing(region, |g| g.plant)
+    }
+
+    /// The trees that grow in a region: every candidate that doesn't touch a
+    /// higher-ranked candidate. Ranking against all candidates (grown or not)
+    /// keeps this local: a region only looks at its neighbours, and every
+    /// region agrees.
+    fn growing<T>(&self, region: IVec2, f: impl Fn(&Grown) -> T) -> Vec<T> {
+        let near = self.neighbourhood(region);
+        near[4]
+            .iter()
+            .filter(|a| !near.iter().flat_map(|c| c.iter()).any(|b| !std::ptr::eq(*a, b) && b.outranks(a) && b.touches(a)))
+            .map(f)
+            .collect()
+    }
+
+    /// Every part of every tree growing in a region (world space).
     pub fn parts(&self, region: IVec2) -> Arc<Vec<Part>> {
-        if let Some(parts) = self.cache.lock().unwrap().get(&region) {
+        if let Some(parts) = self.cache.lock().unwrap().parts.get(&region) {
             return parts.clone();
         }
-        let mut parts = Vec::new();
-        for p in self.plants(region) {
-            grow(&mut parts, p.species, p.root, p.seed, p.light);
-        }
-        let parts = Arc::new(parts);
+        let parts = Arc::new(self.growing(region, |g| g.parts.clone()).concat());
         let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
+        if cache.parts.len() >= CACHE_LIMIT {
+            cache.parts.clear();
         }
-        cache.insert(region, parts.clone());
+        cache.parts.insert(region, parts.clone());
         parts
     }
 }
@@ -521,7 +614,7 @@ fn rasterize(data: &mut ChunkData, origin: Vec3, voxel: f32, part: &Part, min_r:
         for z in lo.z..=hi.z {
             for x in lo.x..=hi.x {
                 let l = IVec3::new(x, y, z);
-                let q = quantize(-part.distance(origin + l.as_vec3() * voxel, min_r, lumps) / voxel);
+                let q = quantize(-part.distance(origin + l.as_vec3() * voxel, min_r, margin, lumps) / voxel);
                 if q > data.get(l).0 {
                     data.set(l, q, part.material);
                 }
@@ -575,6 +668,23 @@ mod tests {
     }
 
     #[test]
+    fn neighbouring_trees_never_touch() {
+        let forest = Forest::new(Hills::new(7), TreeConfig { seed: 7, density: 3.0, ..default() });
+        let mut trees = Vec::new();
+        for z in -3..1 {
+            for x in -3..1 {
+                trees.extend(forest.plants(IVec2::new(x, z)).into_iter().map(Grown::new));
+            }
+        }
+        assert!(trees.len() > 50, "only {} trees", trees.len());
+        for (i, a) in trees.iter().enumerate() {
+            for b in &trees[i + 1..] {
+                assert!(!a.touches(b), "{:?} touches {:?}", a.plant.root, b.plant.root);
+            }
+        }
+    }
+
+    #[test]
     fn clearings_stay_clear() {
         let config = TreeConfig { seed: 7, clearings: vec![(Vec2::ZERO, 20.0)], density: 10.0, ..default() };
         let forest = Forest::new(Hills::new(7), config);
@@ -598,8 +708,8 @@ mod tests {
                 assert!(parts.len() > 5, "{species:?}");
                 assert!(parts.iter().all(|p| mat::is_tree(p.material)));
                 // Something solid runs from below the ground up the trunk.
-                assert!(parts.iter().any(|p| p.distance(root - Vec3::Y * 0.3, MIN_LIMB, &lumps) < 0.0), "{species:?} not rooted");
-                assert!(parts.iter().any(|p| p.distance(root + Vec3::Y * 0.4, MIN_LIMB, &lumps) < 0.0), "{species:?} no trunk");
+                assert!(parts.iter().any(|p| p.distance(root - Vec3::Y * 0.3, MIN_LIMB, 1.0, &lumps) < 0.0), "{species:?} not rooted");
+                assert!(parts.iter().any(|p| p.distance(root + Vec3::Y * 0.4, MIN_LIMB, 1.0, &lumps) < 0.0), "{species:?} no trunk");
                 let top = parts.iter().map(|p| p.hi.y).fold(f32::MIN, f32::max);
                 assert!(top > root.y + 5.0, "{species:?} only {} tall", top - root.y);
             }
@@ -664,6 +774,75 @@ mod tests {
         // Digging plain ground drops nothing.
         assert!(terrain.sculpt(Shape::Sphere { center: Vec3::new(3.0, ground, 3.0), radius: 1.0 }, Brush::Remove));
         assert_eq!(terrain.debris.len(), 1);
+    }
+
+    /// Triangles in a full view, by level of detail, with and without trees.
+    /// `cargo test --release -p facet view_triangles -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn view_triangles() {
+        let palette = Palette::default();
+        let config = crate::terrain::TerrainConfig::default();
+        let forest = Forest::new(Hills::new(7), TreeConfig { seed: 7, shore: 1.5, ..default() });
+        let hills = Hills::new(7);
+        let anchor = Vec3::new(-44.0, 15.0, -84.0);
+        let keys = crate::terrain::layout(anchor, 0.25, &config);
+        for (name, g) in [("hills", &hills as &dyn Generator), ("forest", &forest as &dyn Generator)] {
+            let mut by_lod = [0usize; 4];
+            let t = std::time::Instant::now();
+            for k in &keys {
+                let voxel = 0.25 * (1 << k.lod) as f32;
+                let d = g.generate(k.pos, voxel);
+                by_lod[k.lod as usize] += crate::mesher::mesh_chunk(&d, k.pos, &palette, MeshSettings { voxel_size: voxel, interpolation: 1.0 }).triangles.len();
+            }
+            println!("{name}: triangles by lod {by_lod:?} = {:.2}M ({:?})", by_lod.iter().sum::<usize>() as f32 / 1e6, t.elapsed());
+        }
+    }
+
+    /// `cargo test --release -p facet tree_perf -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn tree_perf() {
+        use std::time::Instant;
+        let palette = Palette::default();
+        let settings = MeshSettings { voxel_size: 0.25, interpolation: 1.0 };
+        let forest = Forest::new(Hills::new(7), TreeConfig { seed: 7, ..default() });
+        let hills = Hills::new(7);
+        // A wooded patch: chunks around a tree.
+        let tree = forest.plants(IVec2::new(-2, -3))[0];
+        let center = chunk_of((tree.root / 0.25).as_ivec3());
+        for (name, g) in [("hills", &hills as &dyn Generator), ("forest", &forest as &dyn Generator)] {
+            let (mut gen_t, mut mesh_t, mut tris, mut n) = (0.0, 0.0, 0, 0);
+            for y in -1..=2 {
+                for z in -2..=2 {
+                    for x in -2..=2 {
+                        let c = center + IVec3::new(x, y, z);
+                        let t = Instant::now();
+                        let d = g.generate(c, 0.25);
+                        gen_t += t.elapsed().as_secs_f32();
+                        let t = Instant::now();
+                        tris += crate::mesher::mesh_chunk(&d, c, &palette, settings).triangles.len();
+                        mesh_t += t.elapsed().as_secs_f32();
+                        n += 1;
+                    }
+                }
+            }
+            println!("{name}: {n} chunks, gen {:.2} ms/chunk, mesh {:.2} ms/chunk, {} tris/chunk", gen_t * 1e3 / n as f32, mesh_t * 1e3 / n as f32, tris / n);
+        }
+        // Cutting: a slash low on the trunk, and one up in the crown.
+        let mut terrain = Terrain::new(Arc::new(Forest::new(Hills::new(7), TreeConfig { seed: 7, ..default() })), settings);
+        for y in -1..=2 {
+            for z in -2..=2 {
+                for x in -2..=2 {
+                    terrain.load_now(center + IVec3::new(x, y, z), &palette);
+                }
+            }
+        }
+        for (name, at) in [("trunk", tree.root + Vec3::Y * 1.0), ("crown", tree.root + Vec3::Y * 7.0)] {
+            let t = Instant::now();
+            terrain.sculpt(Shape::Sphere { center: at, radius: 0.3 }, Brush::Remove);
+            println!("cut {name}: {:.2} ms", t.elapsed().as_secs_f32() * 1e3);
+        }
     }
 
     /// `cargo test --release -p facet tree_census -- --ignored --nocapture`

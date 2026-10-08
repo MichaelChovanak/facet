@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats).
 
 ## Layout
 
@@ -142,9 +142,17 @@ Because trees are terrain:
     stacked cones of needles.
   - *Palm* (6–9 m): a trunk that curves out toward open sky, with coconuts
     and arching, drooping fronds.
+- **Spacing:** no two trees touch, so chopping one trunk always fells a
+  whole tree.
+  - Every candidate is grown and covered by bounding spheres. A candidate that
+    comes within `GAP` (0.6 m) of a higher-ranked candidate (by seed) in its
+    own or a neighbouring region doesn't grow.
+  - Ranking against all candidates, grown or not, keeps the decision local
+    and identical in every region.
+  - Forests come out park-like, with a little sky between crowns.
 - **Parts:** each tree is a list of `Part`s (tapered limbs, Perlin-lumpy leaf
   ellipsoids, cones), each with bounds. A chunk rasterizes only the parts
-  overlapping it, about 1.5 ms for a chunk full of trees. Each region's
+  overlapping it, about 1.6 ms for a wooded chunk. Leaf lumps (Perlin) are only evaluated near the leaf surface. Each region's
   parts are grown once and cached.
 - **Thin limbs:** limbs are kept at least `MIN_LIMB` (0.18 m), or ¾ of a
   voxel at coarse LODs, so thin branches don't break up into beads.

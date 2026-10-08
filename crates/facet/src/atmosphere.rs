@@ -63,11 +63,13 @@ fn spawn_sun(mut commands: Commands, atmo: Res<Atmosphere>) {
             shadow_maps_enabled: true,
             ..default()
         },
+        // Every cascade redraws the shadow casters in its slice, so keep
+        // them few and short: past ~110 m the fog has taken over anyway.
         CascadeShadowConfigBuilder {
-            num_cascades: 4,
+            num_cascades: 3,
             minimum_distance: 0.1,
-            first_cascade_far_bound: 12.0,
-            maximum_distance: 160.0,
+            first_cascade_far_bound: 14.0,
+            maximum_distance: 110.0,
             ..default()
         }
         .build(),
