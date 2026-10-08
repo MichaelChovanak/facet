@@ -26,6 +26,7 @@
 //! - `armed`      humans wielding the same weapons, driven by a small brain
 //! - `trees`      procedural trees grown into the density field (`Forest` generator)
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
+//! - `stats`      STR / DEX / VIT and health
 
 pub mod armed;
 pub mod atmosphere;
@@ -42,6 +43,7 @@ pub mod player;
 pub mod query;
 pub mod slash;
 pub mod slime;
+pub mod stats;
 mod tables;
 pub mod terrain;
 pub mod trees;
@@ -92,6 +94,7 @@ impl Plugin for FacetPlugin {
             slime::SlimePlugin,
             combat::CombatPlugin,
             debris::DebrisPlugin,
+            stats::StatsPlugin,
         ));
     }
 }

@@ -20,6 +20,7 @@ use bevy::window::{CursorOptions, PresentMode};
 use facet::field::MaterialId;
 use facet::generate::Hills;
 use facet::player::cursor_locked;
+use facet::stats::{Died, Health, Stats};
 use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
 
 const SEA_LEVEL: f32 = 1.2;
@@ -55,6 +56,7 @@ fn main() {
         .init_resource::<Tool>()
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
         .add_systems(PostStartup, spawn_creatures)
+        .add_systems(Update, respawn)
         .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet))
         .run();
 }
@@ -286,6 +288,17 @@ fn auto_shot(
     }
 }
 
+/// Out of health: back to the spawn point (dropping in again), healed.
+fn respawn(mut died: MessageReader<Died>, mut players: Query<(&mut FirstPerson, &mut Transform, &mut Health)>) {
+    for d in died.read() {
+        let Ok((mut fp, mut tf, mut h)) = players.get_mut(d.entity) else { continue };
+        tf.translation = Vec3::new(arg("--x").unwrap_or(0.0), 120.0, arg("--z").unwrap_or(0.0));
+        fp.velocity = Vec3::ZERO;
+        fp.placed = false;
+        *h = Health::full(h.max);
+    }
+}
+
 fn spawn_player(mut commands: Commands) {
     let fp = FirstPerson {
         yaw: arg("--yaw").unwrap_or(0.0),
@@ -296,8 +309,10 @@ fn spawn_player(mut commands: Commands) {
     };
     let x = arg("--x").unwrap_or(0.0);
     let z = arg("--z").unwrap_or(0.0);
+    // --str / --dex / --vit N: the player's stats (10 is average).
+    let stats = Stats::new(arg("--str").unwrap_or(10), arg("--dex").unwrap_or(10), arg("--vit").unwrap_or(10));
     commands
-        .spawn((Name::new("player"), fp, Transform::from_xyz(x, 120.0, z)))
+        .spawn((Name::new("player"), fp, Transform::from_xyz(x, 120.0, z), stats, Health::full(stats.max_health())))
         .with_children(|p| {
             p.spawn((
                 FirstPersonCamera,
@@ -428,6 +443,9 @@ fn spawn_creatures(
         let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
         let weapon = if i % 2 == 0 { facet::combat::WeaponKind::Sword } else { facet::combat::WeaponKind::Spear };
         facet::human::arm_human(&mut commands, e, &humans, weapon, i as u32 + 1);
+        // Fighters: stronger and hardier than the average villager.
+        let fighter = Stats::new(13, 10, 12);
+        commands.entity(e).insert((fighter, Health::full(fighter.max_health())));
     }
     for (i, (x, z, size)) in [(-4.0, -15.0, 1.0), (5.0, -17.0, 0.8), (11.0, -11.0, 1.25)].into_iter().enumerate() {
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 + x, 60.0, z0 + z), size, i as u32 + 101);
@@ -493,6 +511,24 @@ fn spawn_hud(mut commands: Commands) {
             ..default()
         },
     ));
+    // Health bar, above the status text.
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(12),
+                bottom: px(76),
+                width: px(220),
+                height: px(12),
+                border: UiRect::all(px(1.5)),
+                ..default()
+            },
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.6)),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+        ))
+        .with_children(|bar| {
+            bar.spawn((HealthFill, Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(Color::srgb(0.85, 0.2, 0.2))));
+        });
     commands.spawn((
         HudText,
         Text::new(""),
@@ -505,6 +541,10 @@ fn spawn_hud(mut commands: Commands) {
         },
     ));
 }
+
+/// The red part of the health bar.
+#[derive(Component)]
+struct HealthFill;
 
 /// Crosshair ring; the hand dot moves inside it.
 #[derive(Component)]
@@ -731,17 +771,28 @@ fn update_hud(
     tool: Res<Tool>,
     palette: Res<Palette>,
     terrain: Res<Terrain>,
-    players: Query<(&FirstPerson, &Transform)>,
+    players: Query<(&FirstPerson, &Transform, Option<&Stats>, Option<&Health>)>,
     mut text: Query<&mut Text, With<HudText>>,
+    mut fill: Query<(&mut Node, &mut BackgroundColor), With<HealthFill>>,
 ) {
-    let Some((fp, tf)) = players.iter().next() else { return };
+    let Some((fp, tf, stats, health)) = players.iter().next() else { return };
+    let mut vitals = String::new();
+    if let (Some(s), Some(h)) = (stats, health) {
+        vitals = format!("HP {:.0}/{:.0}   STR {}  DEX {}  VIT {}\n", h.current, h.max, s.strength, s.dexterity, s.vitality);
+        if let Ok((mut node, mut color)) = fill.single_mut() {
+            node.width = percent(h.fraction() * 100.0);
+            // Flashes white when hit.
+            color.0 = Color::srgb(0.85, 0.2, 0.2).mix(&Color::WHITE, h.hurt * 0.8);
+        }
+    }
     let Ok(mut text) = text.single_mut() else { return };
     let names: Vec<String> = palette
         .buildable()
         .map(|(m, l)| if m == tool.material { format!("[{}]", l.name) } else { l.name.to_string() })
         .collect();
     let p = tf.translation;
-    **text = format!(
+    **text = vitals
+        + &format!(
         "{:.0} fps   pos {:.0} {:.0} {:.0}   chunks {} colliding {}{}\n{} {:.1}m   {}",
         1.0 / time.delta_secs().max(1e-4),
         p.x,

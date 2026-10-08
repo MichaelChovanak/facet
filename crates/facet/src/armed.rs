@@ -465,6 +465,53 @@ mod tests {
     /// Every slash starts with the blade pointing toward its ready side, cuts
     /// through the front, and ends pointing toward its end side, staying near
     /// the plane of its line (in the eye frame).
+    /// Play a strike with the given STR multipliers at a target standing in
+    /// front, over ground just below the blade's reach. Returns the damage
+    /// dealt and how many samples of ground it carved away.
+    fn strike_with(strike: StrikeDef, power: f32, carve: f32) -> (f32, usize) {
+        let palette = crate::palette::Palette::default();
+        let mut terrain = Terrain::new(Arc::new(Flat { height: -1.2 }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
+        for z in -1..=0 {
+            for y in -1..=0 {
+                for x in -1..=0 {
+                    terrain.load_now(IVec3::new(x, y, z), &palette);
+                }
+            }
+        }
+        let solid = |t: &Terrain| t.chunks.values().map(|s| (0..crate::field::SAMPLES3).filter(|&i| matches!(&*s.data, crate::field::ChunkData::Dense(d) if d.density[i] > 0)).count()).sum::<usize>();
+        let before = solid(&terrain);
+        let target = crate::combat::Target { entity: World::new().spawn_empty().id(), feet: Vec3::new(0.0, -1.2, -1.1), hittable: Hittable { radius: 0.3, height: 1.8 } };
+        let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
+        armed.combat.power = power;
+        armed.combat.carve = carve;
+        let view = GlobalTransform::IDENTITY;
+        let dt = 1.0 / 60.0;
+        let mut damage = 0.0;
+        for frame in 0..400 {
+            let brain = &mut armed.brain;
+            if frame == 60 {
+                brain.plan = Plan::Play { strike, key: 0, t: 0.0, from: armed.combat.hand_offset };
+            }
+            let input = brain.wield(WeaponKind::Sword, armed.combat.hand_offset, false, false, dt);
+            let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+            let mut world = Strikes { terrain: &mut terrain, targets: std::slice::from_ref(&target), owner: None, hits: &mut hits, arrows: &mut arrows };
+            armed.combat.step(input, dt, &view, &mut world);
+            damage += hits.iter().map(|h| h.damage).sum::<f32>();
+        }
+        (damage, before - solid(&terrain))
+    }
+
+    #[test]
+    fn strength_hits_harder_and_carves_deeper() {
+        let (damage, carved) = strike_with(OVERHEAD_SLASH, 1.0, 1.0);
+        assert!(damage > 0.0, "the overhead missed the target");
+        assert!(carved > 0, "the overhead never reached the ground");
+        let strong = crate::stats::Stats::new(20, 10, 10);
+        let (strong_damage, strong_carved) = strike_with(OVERHEAD_SLASH, strong.might(), strong.carve());
+        assert!((strong_damage / damage - strong.might()).abs() < 1e-3, "damage {damage} -> {strong_damage}");
+        assert!(strong_carved as f32 > carved as f32 * 1.5, "carved {carved} -> {strong_carved} samples");
+    }
+
     #[test]
     fn slashes_cut_along_their_line() {
         for strike in SWORD_STRIKES {

@@ -30,6 +30,9 @@ pub struct FirstPerson {
     pub view_eye: f32,
     /// Camera pulled back over the shoulder (V toggles) to see the body.
     pub third_person: bool,
+    /// Multipliers on movement speed and jump takeoff (DEX, see `stats`).
+    pub speed_scale: f32,
+    pub jump_scale: f32,
     pub tuning: Tuning,
 }
 
@@ -89,6 +92,8 @@ impl Default for FirstPerson {
             look_scale: 1.0,
             view_eye: f32::NAN,
             third_person: false,
+            speed_scale: 1.0,
+            jump_scale: 1.0,
             tuning: Tuning::default(),
         }
     }
@@ -138,7 +143,7 @@ impl Plugin for FirstPersonPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (grab_cursor, look, place_on_ground, toggle_fly, walk).chain().in_set(PlayerSet).after(TerrainSet),
+            (grab_cursor, look, place_on_ground, toggle_fly, knocked_back, walk).chain().in_set(PlayerSet).after(TerrainSet),
         );
     }
 }
@@ -215,6 +220,18 @@ fn place_on_ground(time: Res<Time>, terrain: Res<Terrain>, mut players: Query<(&
             }
         }
         tf.translation.y = (tf.translation.y - 40.0 * time.delta_secs()).max(-90.0);
+    }
+}
+
+/// Blows (a slime's bite) knock the player back and off their feet a little.
+fn knocked_back(mut hits: MessageReader<crate::combat::CombatHit>, mut players: Query<&mut FirstPerson>) {
+    for hit in hits.read() {
+        let Ok(mut fp) = players.get_mut(hit.target) else { continue };
+        if fp.flying {
+            continue;
+        }
+        fp.velocity += hit.push_dir() * 4.0 + Vec3::Y * 2.5;
+        fp.grounded = false;
     }
 }
 
@@ -322,7 +339,7 @@ pub fn step_walking(fp: &mut FirstPerson, feet: &mut Vec3, moves: Moves, dt: f32
         t.sprint_speed
     } else {
         t.walk_speed
-    };
+    } * fp.speed_scale;
     let wish = wish_dir * speed;
     let accel = if fp.grounded { t.ground_accel } else { t.air_accel };
     let horiz = fp.velocity.xz().lerp(wish.xz(), (accel * dt).min(1.0));
@@ -331,7 +348,7 @@ pub fn step_walking(fp: &mut FirstPerson, feet: &mut Vec3, moves: Moves, dt: f32
 
     // Vertical.
     if fp.grounded && jump {
-        fp.velocity.y = t.jump_speed;
+        fp.velocity.y = t.jump_speed * fp.jump_scale;
         fp.grounded = false;
     }
     fp.velocity.y -= t.gravity * dt;
@@ -443,6 +460,34 @@ mod tests {
         for _ in 0..frames {
             step_walking(fp, feet, Moves { input, ..default() }, 1.0 / 60.0, terrain, &mut contacts);
         }
+    }
+
+    #[test]
+    fn dexterity_runs_faster_and_jumps_higher() {
+        let (terrain, _) = flat_world();
+        // (distance walked in 1 s, highest point of a jump) at a speed and
+        // jump scale.
+        let trial = |speed: f32, jump: f32| {
+            let mut fp = FirstPerson { placed: true, speed_scale: speed, jump_scale: jump, ..default() };
+            let mut feet = Vec3::new(-8.0, GROUND + 0.5, 8.0);
+            run(&mut fp, &mut feet, &terrain, Vec2::ZERO, 60);
+            let start = feet;
+            run(&mut fp, &mut feet, &terrain, Vec2::Y, 60);
+            let walked = start.distance(feet);
+            let mut contacts = Vec::new();
+            let mut peak = feet.y;
+            step_walking(&mut fp, &mut feet, Moves { jump: true, ..default() }, 1.0 / 60.0, &terrain, &mut contacts);
+            for _ in 0..90 {
+                step_walking(&mut fp, &mut feet, Moves::default(), 1.0 / 60.0, &terrain, &mut contacts);
+                peak = peak.max(feet.y);
+            }
+            (walked, peak - GROUND)
+        };
+        let nimble = crate::stats::Stats::new(10, 20, 10);
+        let (walked, jumped) = trial(1.0, 1.0);
+        let (nimble_walked, nimble_jumped) = trial(nimble.speed(), nimble.jump());
+        assert!(nimble_walked > walked * 1.2, "walked {walked} -> {nimble_walked}");
+        assert!(nimble_jumped > jumped * 1.3, "jumped {jumped} -> {nimble_jumped}");
     }
 
     #[test]

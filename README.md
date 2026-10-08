@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--str/--dex/--vit N` (player stats, 10 = average).
 
 ## Layout
 
@@ -194,6 +194,47 @@ each solid piece next to the cut.
 own materials' colors. Bigger pieces get bigger cubes and a stronger burst.
 The cubes fall, bounce off the terrain and shrink away within about 2 s.
 Try it with `--fell` (chops the tree under the crosshair).
+
+## Stats and health
+
+`stats.rs` gives the player and creatures three stats (10 is average, where
+every multiplier is 1):
+
+| Stat | Effect | Per point |
+|---|---|---|
+| **STR** | damage dealt (`Stats::might`), size and depth of weapon marks in terrain and trees (`Stats::carve`) | +7% damage, +4% mark size |
+| **DEX** | movement speed (`Stats::speed`), jump takeoff (`Stats::jump`) | +3% speed, +2% takeoff (~4% height) |
+| **VIT** | max health (`Stats::max_health`) | 10 health |
+
+How stats reach the game:
+- **No special cases:** `apply_stats` feeds stats into what already exists
+  every frame:
+  - `Combat::power` and `Combat::carve` (the player's resource, and each
+    armed human's own)
+  - `FirstPerson::speed_scale` and `jump_scale`
+  - `Creature::agility`
+  - `Health::max`, which keeps the same share of health when VIT changes
+- **Damage:** every `CombatHit` on something with `Health` subtracts its
+  `damage` in `PostUpdate` (`DamageSet`), after every system that strikes
+  has run. At zero it sends `Died` once.
+- **Invulnerable things:** anything without `Health` (the training dummy)
+  can't be hurt.
+- **Dying:**
+  - Slimes burst into green particles and split if they're big enough.
+  - Humans burst into particles of their own boots, pants, shirt and skin
+    colors (`debris::Burst`).
+  - The demo respawns the player at the spawn point, healed.
+
+Who has what:
+- **Player:** the demo's `--str/--dex/--vit N` flags. The HUD shows a health
+  bar (flashing when hit) and the stats.
+- **Villagers:** average stats (100 health).
+- **Armed villagers:** STR 13, DEX 10, VIT 12.
+- **Slimes:** stats by size (`slime_stats`). Bigger slimes hit harder and
+  take more killing but slither slower. A size-1 slime is STR 10, DEX 10,
+  VIT 4: 40 health, three blows from an average fighter.
+- **Slime bites:** a slime right up against the player bites every 1.2 s
+  for 8 × its might, knocking them back.
 
 ## Characters
 

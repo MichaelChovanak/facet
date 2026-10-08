@@ -24,9 +24,11 @@ use bevy::prelude::*;
 
 use crate::combat::{CombatHit, Hittable};
 use crate::creature::{Creature, CreatureSet};
+use crate::debris::Burst;
 use crate::lowpoly::MeshBuilder;
 use crate::mesher::march;
 use crate::player::FirstPerson;
+use crate::stats::{DamageSet, Died, Health, Stats};
 use crate::terrain::Terrain;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,10 +66,10 @@ pub struct Slime {
     reach: f32,
     /// Where the tentacle's tip is pinned (world), once fully reached.
     tip: Vec3,
-    /// Hits left before it bursts (or splits).
-    pub hp: u32,
     /// 1 right after a hit, fading to 0: drives the squash.
     hurt: f32,
+    /// Seconds until it can bite again.
+    bite: f32,
     body: Handle<Mesh>,
     core: Entity,
 }
@@ -83,7 +85,9 @@ pub struct SlimePlugin;
 
 impl Plugin for SlimePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, slime_ai, ooze).chain().before(CreatureSet));
+        app.add_systems(PreStartup, setup_assets)
+            .add_systems(Update, (take_hits, slime_ai, bite, ooze).chain().before(CreatureSet))
+            .add_systems(PostUpdate, burst_dead.after(DamageSet));
     }
 }
 
@@ -126,14 +130,15 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
         dir: Vec3::NEG_Z,
         reach: 0.0,
         tip: at,
-        hp: (3.0 * size).ceil() as u32,
         hurt: 0.0,
+        bite: 0.0,
         body,
         core,
     };
     let hittable = Hittable { radius: 0.42 * size, height: 0.7 * size };
+    let stats = slime_stats(size);
     commands
-        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime, hittable, crate::combat::Foe))
+        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime, hittable, crate::combat::Foe, stats, Health::full(stats.max_health())))
         .add_children(&[jelly, core])
         .id()
 }
@@ -141,25 +146,66 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
 /// Smallest slime a split can make; smaller ones just burst.
 const MIN_SPLIT: f32 = 0.4;
 
-/// Hits squash and shove the slime; out of hits, it bursts, splitting into
-/// two smaller slimes if it's big enough.
-fn take_hits(
-    mut commands: Commands,
-    mut hits: MessageReader<CombatHit>,
-    mut slimes: Query<(&mut Slime, &mut Creature, &Transform)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    assets: Res<SlimeAssets>,
-) {
+/// A slime's stats by size: big ones hit harder and take more killing, but
+/// slither slower. A size-1 slime is STR 10, DEX 10, VIT 4 (40 health:
+/// three sword blows from an average fighter).
+pub fn slime_stats(size: f32) -> Stats {
+    let stat = |v: f32| v.round().max(1.0) as u32;
+    Stats::new(stat(6.0 + 4.0 * size), stat(13.0 - 3.0 * size), stat(4.0 * size))
+}
+
+/// Bite damage at average STR.
+const BITE: f32 = 8.0;
+/// Seconds between bites.
+const BITE_EVERY: f32 = 1.2;
+
+/// Hits squash and shove the slime (`stats` takes the health).
+fn take_hits(mut hits: MessageReader<CombatHit>, mut slimes: Query<(&mut Slime, &mut Creature)>) {
     for hit in hits.read() {
-        let Ok((mut slime, mut c, tf)) = slimes.get_mut(hit.target) else { continue };
-        let push = hit.push_dir();
-        c.knock += push * 3.0;
+        let Ok((mut slime, mut c)) = slimes.get_mut(hit.target) else { continue };
+        c.knock += hit.push_dir() * 3.0;
         slime.hurt = 1.0;
-        slime.hp = slime.hp.saturating_sub(1);
-        if slime.hp > 0 {
+    }
+}
+
+/// A slime right up against the player bites them now and then.
+fn bite(
+    time: Res<Time>,
+    mut slimes: Query<(&mut Slime, &Stats, &Transform)>,
+    players: Query<(Entity, &Transform, &FirstPerson), With<Health>>,
+    mut hits: MessageWriter<CombatHit>,
+) {
+    let dt = time.delta_secs();
+    let Some((player, ptf, fp)) = players.iter().next() else { return };
+    let p = ptf.translation;
+    for (mut slime, stats, tf) in &mut slimes {
+        slime.bite = (slime.bite - dt).max(0.0);
+        let to = p - tf.translation;
+        let reach = 0.75 + 0.5 * slime.size;
+        if slime.bite > 0.0 || to.with_y(0.0).length() > reach || to.y.abs() > 1.2 + 0.5 * slime.size || fp.flying {
             continue;
         }
-        commands.entity(hit.target).despawn();
+        slime.bite = BITE_EVERY;
+        let center = p + Vec3::Y * 0.9;
+        hits.write(CombatHit { target: player, dir: to.normalize_or_zero(), point: center, from: tf.translation, damage: BITE * stats.might(), crit: false, technique: false });
+    }
+}
+
+/// Out of health: the slime bursts, splitting into two smaller slimes if
+/// it's big enough.
+fn burst_dead(
+    mut commands: Commands,
+    mut died: MessageReader<Died>,
+    slimes: Query<(&Slime, &Creature, &Transform)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    assets: Res<SlimeAssets>,
+    mut bursts: MessageWriter<Burst>,
+) {
+    for d in died.read() {
+        let Ok((slime, c, tf)) = slimes.get(d.entity) else { continue };
+        let push = d.hit.push_dir();
+        bursts.write(slime_burst(tf.translation, slime.size));
+        commands.entity(d.entity).despawn();
         let child = slime.size * 0.62;
         if child >= MIN_SPLIT {
             let side = push.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -175,6 +221,27 @@ fn take_hits(
             }
         }
     }
+}
+
+/// Points filling a slime's ball of jelly (with its dark core), to burst.
+fn slime_burst(at: Vec3, size: f32) -> Burst {
+    let (jelly, core) = (Color::srgb(0.38, 0.86, 0.36), Color::srgb(0.10, 0.30, 0.12));
+    let step = 0.1 * size.max(0.5);
+    let r = 0.42 * size;
+    let center = at + Vec3::Y * 0.3 * size;
+    let n = (r / step).ceil() as i32;
+    let mut points = Vec::new();
+    for y in -n..=n {
+        for z in -n..=n {
+            for x in -n..=n {
+                let o = IVec3::new(x, y, z).as_vec3() * step;
+                if o.length() <= r {
+                    points.push((center + o * Vec3::new(1.0, 0.8, 1.0), if o.length() < r * 0.3 { core } else { jelly }));
+                }
+            }
+        }
+    }
+    Burst { points, size: step }
 }
 
 /// Creep toward the player when they're near; otherwise wander.

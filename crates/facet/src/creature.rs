@@ -17,6 +17,8 @@ pub struct Creature {
     pub speed: f32,
     /// Multiplier on speed this frame (a slime surges and pauses).
     pub pace: f32,
+    /// Lasting multiplier on speed (DEX, see `stats`).
+    pub agility: f32,
     /// Where it's walking to (picked by wandering).
     pub target: Option<Vec3>,
     /// Overrides wandering when set (e.g. chasing the player).
@@ -48,6 +50,7 @@ impl Creature {
             wander_radius,
             speed,
             pace: 1.0,
+            agility: 1.0,
             target: None,
             chase: None,
             pause: rng.range(0.0, 2.0),
@@ -116,7 +119,7 @@ fn move_creatures(time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(&mut Cre
                         c.pause = c.rng.range(1.0, 4.0);
                     }
                 } else {
-                    want = to.normalize() * c.speed * c.pace;
+                    want = to.normalize() * c.speed * c.pace * c.agility;
                 }
             }
             None => {

@@ -198,8 +198,8 @@ pub struct Strikes<'a> {
     pub targets: &'a [Target],
     pub owner: Option<Entity>,
     pub hits: &'a mut Vec<CombatHit>,
-    /// Arrows to spawn: (position, velocity, damage).
-    pub arrows: &'a mut Vec<(Vec3, Vec3, f32)>,
+    /// Arrows to spawn: (position, velocity, damage, drawn to full charge).
+    pub arrows: &'a mut Vec<(Vec3, Vec3, f32, bool)>,
 }
 
 /// Worth attacking: armed humans go after these (slimes, training dummies).
@@ -214,6 +214,10 @@ pub struct Combat {
     /// Weapon out (the demo toggles this; build tools are off while it's on).
     pub enabled: bool,
     pub weapon: WeaponKind,
+    /// Damage multiplier (the wielder's STR, see `stats`).
+    pub power: f32,
+    /// Size multiplier on the marks strikes carve (the wielder's STR).
+    pub carve: f32,
     /// The hand's (right, up) offset in camera space, meters.
     pub hand_offset: Vec2,
     pub elbow_angle: f32,
@@ -257,6 +261,8 @@ impl Default for Combat {
         Self {
             enabled: false,
             weapon: WeaponKind::Sword,
+            power: 1.0,
+            carve: 1.0,
             hand_offset: Vec2::ZERO,
             elbow_angle: 0.0,
             history: VecDeque::new(),
@@ -499,6 +505,8 @@ impl Hittable {
 pub struct Arrow {
     vel: Vec3,
     damage: f32,
+    /// Loosed at full draw (a technique hit).
+    full: bool,
     life: f32,
     hit: Vec<Entity>,
     stuck: bool,
@@ -681,15 +689,15 @@ fn update_combat(
     c.step(WieldInput { mouse: mouse_px, lmb, strafe }, dt, cam, &mut world);
     hits.write_batch(out_hits);
     if let Some(view) = &view {
-        for (at, vel, damage) in arrows {
-            spawn_arrow(&mut commands, view, at, vel, damage);
+        for (at, vel, damage, full) in arrows {
+            spawn_arrow(&mut commands, view, at, vel, damage, full);
         }
     }
 }
 
-fn spawn_arrow(commands: &mut Commands, view: &ViewAssets, at: Vec3, vel: Vec3, damage: f32) {
+fn spawn_arrow(commands: &mut Commands, view: &ViewAssets, at: Vec3, vel: Vec3, damage: f32, full: bool) {
     commands.spawn((
-        Arrow { vel, damage, life: ARROW_LIFETIME, hit: Vec::new(), stuck: false },
+        Arrow { vel, damage, full, life: ARROW_LIFETIME, hit: Vec::new(), stuck: false },
         Mesh3d(view.arrow.clone()),
         MeshMaterial3d(view.material.clone()),
         Transform::from_translation(at).with_rotation(Quat::from_rotation_arc(Vec3::Y, vel.normalize_or(Vec3::NEG_Z))),
@@ -799,7 +807,7 @@ impl Combat {
                             let wobble = (hand_velocity(&c.history, c.time) * BOW_WOBBLE).clamp_length_max(BOW_MAX_WOBBLE);
                             let fwd = view.rotation() * Vec3::new(wobble.x, wobble.y, -1.0).normalize();
                             let at = view.transform_point(hand) + fwd * 0.30;
-                            world.arrows.push((at, fwd * speed, BASE_ATTACK * c.charge));
+                            world.arrows.push((at, fwd * speed, BASE_ATTACK * c.charge * c.power, c.charge >= 0.8));
                         }
                         c.bow = BowPhase::Cooldown;
                         c.bow_cooldown = BOW_COOLDOWN;
@@ -921,7 +929,7 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         if center.distance(hand_w) < SWING_HIT_RADIUS || blade_dist < h.radius + BLADE_HIT_MARGIN {
             c.hit.push(e);
             let crit = c.roll_crit();
-            let damage = BASE_ATTACK * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
+            let damage = BASE_ATTACK * c.power * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
             world.hits.push(CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit });
         }
     }
@@ -929,7 +937,7 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     // The blade meets the ground or a wall: carve a mark along its motion and bounce back.
     if !c.struck_terrain && tip_motion.length_squared() > 1e-6 {
         if let Some(hit) = world.terrain.raycast(hand_w, blade, SWORD_LENGTH) {
-            let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, 0.4);
+            let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, 0.4 * c.carve);
             world.terrain.sculpt(Shape::Slash(mark), Brush::Remove);
             c.struck_terrain = true;
             bounce(c);
@@ -974,12 +982,12 @@ fn stab_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         let u = if ab.length_squared() > 1e-4 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
         if (a + ab * u).distance(p) < spec.hit_radius + h.radius * 0.5 {
             c.hit.push(e);
-            world.hits.push(CombatHit { target: e, dir, point: h.center(t.feet), from: cam_pos, damage: BASE_ATTACK * mult, crit: crit || technique, technique });
+            world.hits.push(CombatHit { target: e, dir, point: h.center(t.feet), from: cam_pos, damage: BASE_ATTACK * mult * c.power, crit: crit || technique, technique });
         }
     }
     if !c.struck_terrain {
         if let Some(hit) = world.terrain.raycast(hand_w, dir, spec.length) {
-            world.terrain.sculpt(Shape::Sphere { center: hit.point - hit.normal * 0.04, radius: 0.15 }, Brush::Remove);
+            world.terrain.sculpt(Shape::Sphere { center: hit.point - hit.normal * 0.04, radius: 0.15 * c.carve }, Brush::Remove);
             c.struck_terrain = true;
         }
     }
@@ -1092,8 +1100,7 @@ fn fly_arrows(
             let center = h.center(gt.translation());
             if tf.translation.distance(center) < ARROW_HIT_RADIUS + h.radius * 0.5 {
                 a.hit.push(t);
-                let charge = a.damage / BASE_ATTACK;
-                hits.write(CombatHit { target: t, dir: a.vel.normalize_or_zero(), point: center, from: shooter, damage: a.damage, crit: false, technique: charge >= 0.8 });
+                hits.write(CombatHit { target: t, dir: a.vel.normalize_or_zero(), point: center, from: shooter, damage: a.damage, crit: false, technique: a.full });
                 commands.entity(e).despawn();
                 break;
             }

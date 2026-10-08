@@ -15,6 +15,8 @@ use bevy::prelude::*;
 
 use crate::armed::Armed;
 use crate::combat::{CombatHit, Hittable, WeaponKind, weapon_pose};
+use crate::debris::Burst;
+use crate::stats::{DamageSet, Died, Health, Stats};
 use crate::creature::{Creature, CreatureSet};
 use crate::lowpoly::{Bulge, MeshBuilder, Rng, Tube};
 
@@ -149,7 +151,10 @@ pub struct HumanPlugin;
 
 impl Plugin for HumanPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, setup_assets).add_systems(Update, (take_hits, flee, drift_shroud)).add_systems(
+        app.add_systems(PreStartup, setup_assets)
+            .add_systems(Update, (take_hits, flee, drift_shroud))
+            .add_systems(PostUpdate, fall_apart.after(DamageSet))
+            .add_systems(
             Update,
             (attach_player_body, sync_player_body, animate_humans, crate::armed::think_and_strike, pose_armed)
                 .chain()
@@ -209,6 +214,55 @@ fn take_hits(mut commands: Commands, mut hits: MessageReader<CombatHit>, mut hum
         c.knock += hit.push_dir() * 2.5;
         commands.entity(hit.target).insert(Flee { from: hit.from, left: 4.0 });
     }
+}
+
+/// A human's colors from the feet up, for bursting it when it dies.
+#[derive(Component, Clone, Copy)]
+pub struct BodyColors {
+    pub boots: Color,
+    pub pants: Color,
+    pub shirt: Color,
+    pub skin: Color,
+}
+
+/// Out of health: the human bursts into particles of its own colors.
+fn fall_apart(mut commands: Commands, mut died: MessageReader<Died>, humans: Query<(&Transform, &Hittable, &BodyColors), With<Human>>, mut bursts: MessageWriter<Burst>) {
+    for d in died.read() {
+        let Ok((tf, h, colors)) = humans.get(d.entity) else { continue };
+        bursts.write(body_burst(tf, h, colors));
+        commands.entity(d.entity).despawn();
+    }
+}
+
+/// Points filling a standing human's shape, colored by height: boots,
+/// pants, shirt, then skin (the head).
+fn body_burst(tf: &Transform, h: &Hittable, c: &BodyColors) -> Burst {
+    let step = 0.07;
+    let mut points = Vec::new();
+    let (w, steps_y) = ((h.radius / step).ceil() as i32, (h.height / step).ceil() as i32);
+    for y in 0..=steps_y {
+        let t = y as f32 / steps_y as f32;
+        // Narrow at the head and legs, widest at the shoulders.
+        let r = h.radius * if t > 0.84 { 0.45 } else if t < 0.48 { 0.6 } else { 1.0 };
+        let color = if t < 0.06 {
+            c.boots
+        } else if t < 0.48 {
+            c.pants
+        } else if t < 0.84 {
+            c.shirt
+        } else {
+            c.skin
+        };
+        for z in -w..=w {
+            for x in -w..=w {
+                let o = Vec2::new(x as f32, z as f32) * step;
+                if o.length() <= r {
+                    points.push((tf.translation + tf.rotation * Vec3::new(o.x, t * h.height, o.y * 0.6), color));
+                }
+            }
+        }
+    }
+    Burst { points, size: step }
 }
 
 fn flee(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Flee, &mut Creature, &Transform)>) {
@@ -611,6 +665,9 @@ pub fn spawn_human(
             Visibility::Hidden,
             Creature::new(at, wander_radius, WALK, seed),
             Hittable { radius: 0.28, height: r.height * scale },
+            Stats::default(),
+            Health::full(Stats::default().max_health()),
+            BodyColors { boots: look.boots, pants: look.pants, shirt: look.shirt, skin: look.skin },
         ))
         .id();
     let pelvis = joint(commands, root, Vec3::Y * r.hip_height, hips_mesh);
@@ -824,7 +881,8 @@ fn attach_player_body(
         let body = spawn_human(&mut commands, &mut meshes, &assets, tf.translation, player_look(), 0.0, 0);
         // Not a creature (it goes where the player goes) and not a target
         // (the player's own strikes would hit it).
-        commands.entity(body).remove::<(Creature, Hittable)>().insert((PlayerBody { player, velocity: Vec3::ZERO, crouch: 0.0, head_shadow_only: None }, Visibility::Inherited));
+        // The player's stats and health live on the player, not the body.
+        commands.entity(body).remove::<(Creature, Hittable, Stats, Health)>().insert((PlayerBody { player, velocity: Vec3::ZERO, crouch: 0.0, head_shadow_only: None }, Visibility::Inherited));
         arm_human(&mut commands, body, &assets, combat.weapon, 0);
     }
 }
