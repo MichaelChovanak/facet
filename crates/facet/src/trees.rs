@@ -36,11 +36,13 @@ pub struct TreeConfig {
     pub density: f32,
     /// (center xz, radius): no tree grows inside these (spawns, arenas).
     pub clearings: Vec<(Vec2, f32)>,
+    /// No tree roots below this height (m): set it above the water line.
+    pub shore: f32,
 }
 
 impl Default for TreeConfig {
     fn default() -> Self {
-        Self { seed: 0, view_distance: 220.0, density: 1.0, clearings: Vec::new() }
+        Self { seed: 0, view_distance: 220.0, density: 1.0, clearings: Vec::new(), shore: 0.0 }
     }
 }
 
@@ -57,14 +59,19 @@ pub struct Plant {
     pub species: Species,
     pub root: Vec3,
     pub seed: u32,
+    /// Where it reaches: mostly up, leaning out toward open sky (away from
+    /// the thick of the forest, so edge trees lean into clearings).
+    pub light: Vec3,
 }
 
 /// Regions are the same squares posts are bucketed in.
 const REGION: f32 = POST_REGION;
 /// One candidate tree per cell this many meters across (jittered within it).
-const CELL: f32 = 4.0;
+const CELL: f32 = REGION / 6.0;
 /// Steepest ground (rise over run) a tree roots on: terrace risers stay bare.
 const MAX_SLOPE: f32 = 0.6;
+/// Chance of a palm per cell along the coast, even outside the forests.
+const PALM_CHANCE: f32 = 0.2;
 /// Regions grown at once on the task pool.
 const MAX_TASKS: usize = 8;
 
@@ -103,18 +110,30 @@ impl Scatter {
                 if config.clearings.iter().any(|(c, r)| c.distance(Vec2::new(x, z)) < *r) {
                     continue;
                 }
-                let Some((h, material)) = generator.ground(x, z) else { continue };
+                let Some((h, material)) = generator.ground(x, z).filter(|(h, _)| *h >= config.shore) else { continue };
                 let forest = self.forest(x, z);
                 let (species, chance) = match material {
                     // Palms line the beaches, a few even outside the forests.
-                    mat::SAND => (Species::Palm, 0.04 + 0.14 * smoothstep(0.0, 0.4, forest)),
+                    mat::SAND => (Species::Palm, PALM_CHANCE + 0.25 * smoothstep(0.0, 0.4, forest)),
                     mat::SOIL => {
                         // Pines take over with altitude, in groves lower down.
                         let pine = smoothstep(16.0, 42.0, h) + 0.5 * self.pines.get([x as f64 * 0.02, z as f64 * 0.02]) as f32;
-                        let species = if pick < pine { Species::Pine } else { Species::Broadleaf };
+                        // Palms fringe the coast, giving way to grass trees inland.
+                        let palm = 1.0 - smoothstep(config.shore + 2.0, config.shore + 6.0, h);
+                        let species = if pick < palm {
+                            Species::Palm
+                        } else if pick < palm + (1.0 - palm) * pine {
+                            Species::Pine
+                        } else {
+                            Species::Broadleaf
+                        };
                         // Lone trees in the open; woods where the noise is high;
                         // thinning out toward the snow line.
-                        let chance = (0.03 + 0.6 * smoothstep(-0.05, 0.35, forest)) * (1.0 - smoothstep(56.0, 72.0, h));
+                        let chance = if species == Species::Palm {
+                            PALM_CHANCE + 0.25 * smoothstep(0.0, 0.4, forest)
+                        } else {
+                            (0.03 + 0.6 * smoothstep(-0.05, 0.35, forest)) * (1.0 - smoothstep(56.0, 72.0, h))
+                        };
                         (species, chance)
                     }
                     _ => continue,
@@ -133,7 +152,12 @@ impl Scatter {
                     }
                 }
                 if ok {
-                    out.push(Plant { species, root: Vec3::new(x, low - 0.08, z), seed });
+                    // Lean down the forest's density slope, toward the open.
+                    let e = 3.0;
+                    let slope = Vec2::new(self.forest(x + e, z) - self.forest(x - e, z), self.forest(x, z + e) - self.forest(x, z - e)) / (2.0 * e);
+                    let open = -slope.normalize_or_zero() * (slope.length() / 0.012).min(1.0) * 0.45;
+                    let light = Vec3::new(open.x, 1.0, open.y).normalize();
+                    out.push(Plant { species, root: Vec3::new(x, low - 0.08, z), seed, light });
                 }
             }
         }
@@ -170,94 +194,172 @@ const NEEDLES: [Color; 3] = [Color::srgb(0.17, 0.39, 0.25), Color::srgb(0.20, 0.
 const FRONDS: [Color; 2] = [Color::srgb(0.33, 0.58, 0.20), Color::srgb(0.40, 0.62, 0.22)];
 const COCONUT: Color = Color::srgb(0.42, 0.36, 0.18);
 
-/// Grow one tree into `b` with its root at `root` (mesh space). Returns its
-/// trunk as a post (same space).
-pub fn grow(b: &mut MeshBuilder, species: Species, root: Vec3, seed: u32) -> Post {
+/// Grow one tree into `b` with its root at `root` (mesh space), reaching
+/// toward `light` (mostly up, leaning toward open sky). Its trunks are
+/// pushed onto `posts` (same space).
+pub fn grow(b: &mut MeshBuilder, species: Species, root: Vec3, seed: u32, light: Vec3, posts: &mut Vec<Post>) {
     let mut rng = Rng(seed | 1);
     rng.next();
     match species {
-        Species::Broadleaf => broadleaf(b, root, &mut rng),
-        Species::Pine => pine(b, root, &mut rng),
-        Species::Palm => palm(b, root, &mut rng),
+        Species::Broadleaf => broadleaf(b, root, &mut rng, light, posts),
+        Species::Pine => pine(b, root, &mut rng, light, posts),
+        Species::Palm => palm(b, root, &mut rng, light, posts),
     }
 }
 
-/// A round-crowned deciduous tree: a short trunk that forks into a few
-/// branches, each ending in a clump of foliage around a central crown.
-fn broadleaf(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng) -> Post {
-    let height = rng.range(3.4, 5.0);
-    let lean = Vec3::new(rng.range(-0.18, 0.18), 0.0, rng.range(-0.18, 0.18));
-    let r0 = rng.range(0.17, 0.25);
-    let fork = root + (Vec3::Y + lean * 0.5) * height * rng.range(0.45, 0.58);
-    let top = root + (Vec3::Y + lean) * height;
+/// How hard every limb bends toward the light per segment.
+const TROPISM: f32 = 0.22;
+/// How far each limb segment wanders off its course at random.
+const WANDER: f32 = 0.3;
+
+/// A deciduous tree grown as a branching system: a trunk that wanders up
+/// toward the light, then forks again and again into limbs that each bend
+/// back toward the light, ending in clumps of leaves. Some split into twin
+/// trunks right at the ground.
+fn broadleaf(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng, light: Vec3, posts: &mut Vec<Post>) {
     let bark = shade(BARK, rng.range(0.9, 1.1));
     let leaves = shade(rng.pick(&LEAVES), rng.range(0.93, 1.07));
+    let r0 = rng.range(0.28, 0.4);
+    let mut tree = Branching { b, rng, light, bark, clumps: Vec::new() };
 
-    // Root flare: a few buttresses sloping into the ground.
-    let spin = rng.range(0.0, TAU);
-    for i in 0..4 {
-        let a = spin + i as f32 * TAU / 4.0 + rng.range(-0.3, 0.3);
+    // Root flare: buttresses sloping into the ground.
+    let spin = tree.rng.range(0.0, TAU);
+    for i in 0..5 {
+        let a = spin + i as f32 * TAU / 5.0 + tree.rng.range(-0.3, 0.3);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
-        b.prism(root + Vec3::Y * 0.5 + out * r0 * 0.3, root + out * (r0 + 0.35) - Vec3::Y * 0.15, r0 * 0.5, 0.04, 4, 1.0, bark);
+        tree.b.prism(root + Vec3::Y * 0.7 + out * r0 * 0.3, root + out * (r0 + 0.5) - Vec3::Y * 0.2, r0 * 0.5, 0.05, 4, 1.0, bark);
     }
-    b.prism(root - Vec3::Y * 0.4, fork, r0, r0 * 0.72, 6, 1.0, bark);
-    b.prism(fork, top, r0 * 0.72, r0 * 0.35, 6, 1.0, bark);
+    let lean = tree.wander(Vec3::Y, 0.25);
+    let up = (lean + light * 0.6).normalize();
+    let trunk = tree.rng.range(3.2, 4.6);
+    if tree.rng.f() < 0.25 {
+        // Twin trunks: two stems parting just above the ground.
+        let side = tree.wander(Vec3::Y, 1.0).with_y(0.0).normalize_or(Vec3::X);
+        tree.b.prism(root - Vec3::Y * 0.4, root + up * 0.8, r0, r0 * 0.9, 7, 1.0, bark);
+        for s in [1.0, -1.0] {
+            let dir = (up + side * s * tree.rng.range(0.3, 0.5)).normalize();
+            let fork = tree.limb(root + up * 0.6, dir, trunk * 0.9, r0 * 0.72, 3);
+            posts.push(Post { a: root + up * 0.6, b: fork, radius: r0 * 0.72 });
+        }
+        posts.push(Post { a: root - Vec3::Y * 0.4, b: root + up * 0.8, radius: r0 });
+    } else {
+        tree.b.prism(root - Vec3::Y * 0.4, root, r0, r0, 7, 1.0, bark);
+        let fork = tree.limb(root, up, trunk, r0, 3);
+        posts.push(Post { a: root - Vec3::Y * 0.4, b: fork, radius: r0 * 0.9 });
+    }
 
-    // Branches, each holding a clump; clumps sit a little darker than the
-    // sunlit crown.
-    let branches = 2 + rng.next() % 3;
-    let az0 = rng.range(0.0, TAU);
-    let mut clumps = Vec::new();
-    for i in 0..branches {
-        let a = az0 + i as f32 * TAU / branches as f32 + rng.range(-0.4, 0.4);
-        let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let start = fork.lerp(top, rng.range(0.0, 0.45));
-        let tip = start + out * rng.range(1.0, 1.5) + Vec3::Y * rng.range(0.5, 1.0);
-        b.prism(start, tip, r0 * 0.42, r0 * 0.2, 5, 1.0, bark);
-        clumps.push((tip + Vec3::Y * 0.25, rng.range(0.95, 1.35), shade(leaves, rng.range(0.82, 0.94))));
-    }
-    let crown = rng.range(1.5, 2.0);
-    clumps.push((top + Vec3::Y * 0.35, crown, leaves));
-    for (center, r, color) in clumps {
+    // Leaves: lower clumps sit in the crown's shade, top ones catch the sun.
+    let Branching { b, rng, clumps, .. } = tree;
+    let (lo, hi) = clumps.iter().fold((f32::MAX, f32::MIN), |(lo, hi), (c, _)| (lo.min(c.y), hi.max(c.y)));
+    for (center, r) in clumps {
+        let t = (center.y - lo) / (hi - lo).max(0.1);
+        let color = shade(leaves, 0.82 + 0.2 * t + rng.range(-0.04, 0.04));
         let s = rng.next();
-        b.blob(center, Vec3::new(r, r * 0.8, r) * Vec3::new(rng.range(0.9, 1.1), 1.0, rng.range(0.9, 1.1)), 0.2, s, color, |_| true);
+        b.blob(center, Vec3::new(r * rng.range(0.9, 1.1), r * 0.75, r * rng.range(0.9, 1.1)), 0.2, s, color, |_| true);
     }
-    Post { a: root - Vec3::Y * 0.4, b: fork, radius: r0 }
 }
 
-/// A conifer: a tall thin trunk under stacked, drooping cones of needles.
-fn pine(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng) -> Post {
-    let height = rng.range(6.0, 9.5);
-    let r0 = rng.range(0.15, 0.21);
+/// A branching tree in progress: limbs go into the mesh, leaf clumps are
+/// collected and drawn last (shaded by height).
+struct Branching<'a> {
+    b: &'a mut MeshBuilder,
+    rng: &'a mut Rng,
+    light: Vec3,
+    bark: Color,
+    clumps: Vec<(Vec3, f32)>,
+}
+
+impl Branching<'_> {
+    /// `dir` turned a random amount (up to `amount`) to a random side.
+    fn wander(&mut self, dir: Vec3, amount: f32) -> Vec3 {
+        let (u, v) = dir.any_orthonormal_pair();
+        let a = self.rng.range(0.0, TAU);
+        (dir + (u * a.cos() + v * a.sin()) * self.rng.range(0.0, amount)).normalize()
+    }
+
+    /// One limb from `start` heading `dir`: a few segments that wander and
+    /// bend toward the light, tapering, then forking into 2-3 thinner limbs
+    /// (`depth` more times) or ending in a clump of leaves. Returns where the
+    /// limb ends (its fork).
+    fn limb(&mut self, start: Vec3, dir: Vec3, len: f32, radius: f32, depth: u32) -> Vec3 {
+        let segments = 3;
+        let tip = radius * 0.7;
+        let (mut p, mut d) = (start, dir);
+        for i in 0..segments {
+            let (t0, t1) = (i as f32 / segments as f32, (i + 1) as f32 / segments as f32);
+            d = (self.wander(d, WANDER) + self.light * TROPISM).normalize();
+            let next = p + d * len / segments as f32;
+            let sides = if radius > 0.15 { 7 } else { 5 };
+            self.b.prism(p, next, radius + (tip - radius) * t0, radius + (tip - radius) * t1, sides, 1.0, self.bark);
+            p = next;
+        }
+        if depth == 0 || tip < 0.04 {
+            self.clumps.push((p + d * 0.4, self.rng.range(1.35, 1.85)));
+            return p;
+        }
+        // Fork: children fan out around the limb's axis, then curve back up.
+        let k = if depth >= 2 && self.rng.f() < 0.3 { 3 } else { 2 };
+        let (u, v) = d.any_orthonormal_pair();
+        let az = self.rng.range(0.0, TAU);
+        for j in 0..k {
+            let a = az + j as f32 * TAU / k as f32 + self.rng.range(-0.4, 0.4);
+            let spread = self.rng.range(0.45, 0.85);
+            let child = (d * spread.cos() + (u * a.cos() + v * a.sin()) * spread.sin()).normalize();
+            let r = tip * (1.0 / k as f32).sqrt() * self.rng.range(0.95, 1.1);
+            let l = len * self.rng.range(0.6, 0.78);
+            self.limb(p, child, l, r, depth - 1);
+        }
+        // Fill the crown's middle so it doesn't read as a ring of clumps
+        // on bare sticks.
+        if depth <= 2 {
+            let r = if depth == 1 { self.rng.range(1.3, 1.7) } else { self.rng.range(1.1, 1.5) };
+            self.clumps.push((p + d * 0.5, r));
+        }
+        p
+    }
+}
+
+/// A conifer: a tall trunk that curves gently toward the light under
+/// stacked, drooping cones of needles.
+fn pine(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng, light: Vec3, posts: &mut Vec<Post>) {
+    let height = rng.range(10.0, 16.0);
+    let r0 = rng.range(0.22, 0.32);
     let bark = shade(PINE_BARK, rng.range(0.9, 1.1));
     let needles = shade(rng.pick(&NEEDLES), rng.range(0.92, 1.08));
-    let top = root + Vec3::Y * height;
-    b.prism(root - Vec3::Y * 0.4, top - Vec3::Y * 0.6, r0, 0.04, 5, 1.0, bark);
+    let lean = light.with_y(0.0) * 0.5 + Vec3::new(rng.range(-0.06, 0.06), 0.0, rng.range(-0.06, 0.06));
+    let at = |t: f32| root + Vec3::Y * height * t + lean * height * t * t * 0.5;
+    let segments = 4;
+    for i in 0..segments {
+        let (t0, t1) = (i as f32 / segments as f32, (i + 1) as f32 / segments as f32);
+        let from = if i == 0 { at(t0) - Vec3::Y * 0.4 } else { at(t0) };
+        b.prism(from, at(t1 * 0.95), r0 * (1.0 - 0.85 * t0), r0 * (1.0 - 0.85 * t1), 6, 1.0, bark);
+    }
 
-    let tiers = 4 + rng.next() % 3;
-    let skirt = rng.range(1.5, 2.1) * (height / 8.0).sqrt();
-    let base = height * rng.range(0.16, 0.26);
+    let tiers = 5 + rng.next() % 4;
+    let skirt = rng.range(2.2, 3.0) * (height / 13.0).sqrt();
+    let base = height * rng.range(0.2, 0.28);
     let step = (height - base) / tiers as f32;
     for i in 0..tiers {
         let t = i as f32 / tiers as f32;
-        let y = base + step * i as f32 * 0.9;
+        let y = base + step * i as f32 * 0.92;
         let apex = if i + 1 == tiers { height } else { y + step * 1.9 };
-        let r = skirt * (1.0 - t * 0.78);
+        let r = skirt * (1.0 - t * 0.8) * rng.range(0.9, 1.08);
         // Lighter toward the sunlit top.
-        cone(b, root + Vec3::Y * y, root + Vec3::Y * apex, r, 9, 0.25 * r, rng, shade(needles, 0.88 + 0.22 * t));
+        cone(b, at(y / height), at(apex / height), r, 9, 0.3 * r, rng, shade(needles, 0.88 + 0.22 * t));
     }
-    Post { a: root - Vec3::Y * 0.4, b: root + Vec3::Y * base, radius: r0 }
+    posts.push(Post { a: root - Vec3::Y * 0.4, b: at(base / height), radius: r0 });
 }
 
-/// A beach palm: a ringed trunk curving away from the wind, topped with
-/// drooping fronds around a few coconuts.
-fn palm(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng) -> Post {
-    let height = rng.range(4.0, 6.2);
-    let lean_az = rng.range(0.0, TAU);
-    let lean = Vec3::new(lean_az.cos(), 0.0, lean_az.sin()) * rng.range(0.6, 1.7);
+/// A beach palm: a ringed trunk curving out toward the open sky, topped
+/// with drooping fronds around a few coconuts.
+fn palm(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng, light: Vec3, posts: &mut Vec<Post>) {
+    let height = rng.range(6.0, 9.0);
+    let az = rng.range(0.0, TAU);
+    let toward = (light.with_y(0.0) * 3.0 + Vec3::new(az.cos(), 0.0, az.sin())).normalize_or(Vec3::X);
+    let lean = toward * rng.range(1.0, 2.6);
     let at = |t: f32| root + Vec3::Y * height * t + lean * t * t;
-    let radius = |t: f32| 0.19 - 0.07 * t;
-    let segments = 7;
+    let radius = |t: f32| 0.24 - 0.09 * t;
+    let segments = 9;
     for i in 0..segments {
         let (t0, t1) = (i as f32 / segments as f32, (i + 1) as f32 / segments as f32);
         let from = if i == 0 { at(t0) - Vec3::Y * 0.4 } else { at(t0) };
@@ -268,20 +370,20 @@ fn palm(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng) -> Post {
     for i in 0..3 {
         let a = i as f32 * TAU / 3.0 + rng.range(-0.3, 0.3);
         let s = rng.next();
-        b.blob(crown + Vec3::new(a.cos(), 0.0, a.sin()) * 0.13 - Vec3::Y * 0.12, Vec3::splat(0.12), 0.15, s, COCONUT, |_| true);
+        b.blob(crown + Vec3::new(a.cos(), 0.0, a.sin()) * 0.16 - Vec3::Y * 0.15, Vec3::splat(0.15), 0.15, s, COCONUT, |_| true);
     }
 
-    let fronds = 7 + rng.next() % 3;
+    let fronds = 8 + rng.next() % 3;
     let az0 = rng.range(0.0, TAU);
     let color = rng.pick(&FRONDS);
     for k in 0..fronds {
         let a = az0 + k as f32 * TAU / fronds as f32 + rng.range(-0.25, 0.25);
         let out = Vec3::new(a.cos(), 0.0, a.sin());
         let side = out.cross(Vec3::Y);
-        let (len, lift) = (rng.range(2.0, 2.8), rng.range(0.35, 0.8));
+        let (len, lift) = (rng.range(2.8, 3.8), rng.range(0.35, 0.8));
         // Rises a little, then arcs over and droops.
         let spine = |s: f32| crown + out * len * s + Vec3::Y * len * (lift * s - (lift + 0.6) * s * s);
-        let width = |s: f32| 0.5 * (PI * s).sin().powf(0.6) * (1.0 - 0.3 * s);
+        let width = |s: f32| 0.6 * (PI * s).sin().powf(0.6) * (1.0 - 0.3 * s);
         let n = 6;
         let mut prev: Option<[Vec3; 3]> = None;
         for i in 0..=n {
@@ -297,7 +399,7 @@ fn palm(b: &mut MeshBuilder, root: Vec3, rng: &mut Rng) -> Post {
             prev = Some(row);
         }
     }
-    Post { a: root - Vec3::Y * 0.4, b: at(0.45), radius: 0.19 }
+    posts.push(Post { a: root - Vec3::Y * 0.4, b: at(0.4), radius: 0.24 });
 }
 
 /// A cone of needles: a jittered, drooping rim of `sides` points up to the
@@ -357,13 +459,14 @@ pub fn grow_region(generator: &dyn Generator, scatter: &Scatter, region: IVec2, 
     let origin = region_origin(region);
     let plants = scatter.plants(generator, region, config);
     let mut b = MeshBuilder::new();
-    let posts = plants
-        .iter()
-        .map(|p| {
-            let post = grow(&mut b, p.species, p.root - origin, p.seed);
-            Post { a: post.a + origin, b: post.b + origin, ..post }
-        })
-        .collect();
+    let mut posts = Vec::new();
+    for p in &plants {
+        grow(&mut b, p.species, p.root - origin, p.seed, p.light, &mut posts);
+    }
+    for post in &mut posts {
+        post.a += origin;
+        post.b += origin;
+    }
     Grove { mesh: (!b.is_empty()).then(|| b.build()), posts, trees: plants.len() }
 }
 
@@ -518,7 +621,12 @@ mod tests {
                     let (h, m) = g.ground(p.root.x, p.root.z).expect("rooted on nothing");
                     assert!(h > 0.4, "{p:?} under water");
                     assert!(p.root.y <= h, "{p:?} floats above {h}");
-                    assert_eq!(p.species == Species::Palm, m == mat::SAND, "{p:?} on material {m}");
+                    if m == mat::SAND {
+                        assert_eq!(p.species, Species::Palm, "{p:?} on sand");
+                    }
+                    if p.species == Species::Palm {
+                        assert!(h < config.shore + 6.0, "{p:?}: a palm far from the shore");
+                    }
                 }
             }
         }
@@ -543,10 +651,14 @@ mod tests {
             for seed in 0..20 {
                 let mut b = MeshBuilder::new();
                 let root = Vec3::new(1.0, 2.0, 3.0);
-                let post = grow(&mut b, species, root, seed * 31 + i as u32);
+                let mut posts = Vec::new();
+                grow(&mut b, species, root, seed * 31 + i as u32, Vec3::Y, &mut posts);
                 assert!(!b.is_empty());
-                assert!(post.a.y < root.y && post.b.y > root.y + 1.0, "{species:?}: {post:?}");
-                assert!(post.radius > 0.1);
+                assert!(!posts.is_empty());
+                for post in posts {
+                    assert!(post.a.y < root.y + 1.0 && post.b.y > root.y + 0.5, "{species:?}: {post:?}");
+                    assert!(post.radius > 0.1);
+                }
             }
         }
     }
@@ -573,14 +685,19 @@ mod tests {
     #[test]
     #[ignore]
     fn tree_census() {
-        let (g, scatter, config) = (Hills::new(7), Scatter::new(7), TreeConfig::default());
+        let (g, scatter) = (Hills::new(7), Scatter::new(7));
+        let config = TreeConfig { shore: 1.5, ..default() };
         let reach = (config.view_distance / REGION).ceil() as i32;
         let (mut trees, mut tris, mut regions) = (0, 0, 0);
+        let mut species = [0; 3];
         for z in -reach..=reach {
             for x in -reach..=reach {
                 let r = IVec2::new(x, z);
                 if region_distance(r, Vec3::ZERO) > config.view_distance {
                     continue;
+                }
+                for p in scatter.plants(&g, r, &config) {
+                    species[p.species as usize] += 1;
                 }
                 let grove = grow_region(&g, &scatter, r, &config);
                 regions += 1;
@@ -588,6 +705,6 @@ mod tests {
                 tris += grove.mesh.map_or(0, |m| m.count_vertices() / 3);
             }
         }
-        println!("{regions} regions, {trees} trees, {:.2}M triangles", tris as f32 / 1e6);
+        println!("{regions} regions, {trees} trees (broadleaf, pine, palm: {species:?}), {:.2}M triangles", tris as f32 / 1e6);
     }
 }

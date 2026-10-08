@@ -108,26 +108,38 @@ Open terrain is left untouched. Tune it with `Palette::ao_strength` and
 which gives the pristine surface height and material, or `None` for water and
 cave mouths.
 
-- **Placement** (`Scatter`): one jittered candidate per 4 m cell. Its chance
-  to grow comes from a forest noise, so you get woods, clearings and lone
-  trees. Ground steeper than `MAX_SLOPE` stays bare, so terrace risers have
-  no trees. Each trunk sinks to the lowest ground under it.
-  `TreeConfig::clearings` keeps areas empty (the demo clears 7 m around the
-  spawn).
-- **Species:** palms grow on beach sand. On grass, broadleaf trees give way
-  to pines with altitude, with pine groves lower down, and trees thin out
-  toward the snow line.
-  - *Broadleaf:* a root flare, a forked trunk, and branches ending in faceted
-    leaf clumps around a crown.
-  - *Pine:* stacked, drooping cones of needles with hollow undersides.
-  - *Palm:* a ringed trunk that curves away, with coconuts and two-sided
-    fronds that arch and droop.
+- **Placement** (`Scatter`): one jittered candidate per 5.3 m cell. Its
+  chance to grow comes from a forest noise, so you get woods, clearings and
+  lone trees. Ground steeper than `MAX_SLOPE` stays bare, so terrace risers
+  have no trees. Each trunk sinks to the lowest ground under it.
+  - `TreeConfig::clearings` keeps areas empty (the demo clears 7 m around the
+    spawn).
+  - `TreeConfig::shore` keeps trees above the water line (the demo uses sea
+    level + 0.3 m).
+- **Light:** each tree gets a `light` direction: mostly up, leaning down the
+  forest noise's density slope. Trees at a forest edge lean out into the
+  clearing, and every limb bends toward that light (`TROPISM`).
+- **Species:** palms grow on the beaches and low coastal grass (up to about
+  6 m above the shore). Further inland, broadleaf trees give way to pines
+  with altitude, with pine groves lower down, and trees thin out toward the
+  snow line.
+  - *Broadleaf* (8–12 m) is grown as a branching system. The trunk wanders up
+    toward the light, then forks three more times into 2–3 thinner limbs.
+    Each limb wanders and curves back up toward the light, so the tree reads
+    as reaching for the sun. Leaf clumps sit at the tips and the inner forks,
+    shaded darker low in the crown and lighter on top. A quarter of them are
+    twin trunks parting just above a flared root.
+  - *Pine* (10–16 m): a trunk curving gently toward the light under 5–8
+    stacked, drooping cones of needles with hollow undersides.
+  - *Palm* (6–9 m): a ringed trunk that curves out toward open sky, with
+    coconuts and two-sided fronds that arch and droop.
 - **Streaming:** trees load in 32 m regions within `view_distance` (220 m).
   They are grown on the task pool and merged into one mesh per region.
   Placement is a pure function of (seed, region), so a dropped region regrows
   identically, the same way terrain chunks do. Every tree has its own seed, so
-  no two are alike. A full view is about 1,000 trees and 0.4M triangles.
-- **Collision:** each trunk becomes a `Post` (a capsule) in `Terrain::posts`.
+  no two are alike. A full view is about 540 trees and 1.2M triangles; the demo runs at about 160 fps.
+- **Collision:** each trunk (both stems of a twin) becomes a `Post` (a
+  capsule) in `Terrain::posts`.
   The player's capsule collision pushes off it, and creatures slide around it
   (`Terrain::clear_of_posts`). Raycasts, sword marks and sculpting ignore
   trees. Trees root on the pristine ground, so digging under one leaves it

@@ -68,6 +68,7 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
     plugin.trees.density = arg("--trees").unwrap_or(1.0);
     let spawn = Vec2::new(arg("--x").unwrap_or(0.0), arg("--z").unwrap_or(0.0));
     plugin.trees.clearings.push((spawn, 7.0));
+    plugin.trees.shore = SEA_LEVEL + 0.3;
     plugin
 }
 
