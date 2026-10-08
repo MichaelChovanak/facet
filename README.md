@@ -225,6 +225,19 @@ How stats reach the game:
     colors (`debris::Burst`).
   - The demo respawns the player at the spawn point, healed.
 
+**STR projects the slash.** A sword's reach is its length × `carve`
+(`Combat::reach`): 1 m at STR 10, 1.4 m at STR 20, 4.6 m at STR 100.
+- **Hits:** targets and terrain are both tested along that projected blade,
+  so a strong slash lands where its big mark is, not only where the steel
+  touches. Only the steel itself bounces off what it hits; a projected
+  slash cuts on.
+- **Trail:** `slash_trails` draws the swept stretch of air as short-lived
+  white motes (`debris::Streak`). It runs from near the steel's tip out to
+  the reach: faint sparks at average STR, a broad wave when strong.
+- **Spray:** every carve queues the material it cut away
+  (`Terrain::carved`). It bursts out as particles in its own colors, so a
+  big crater throws a spray of dirt and grass, and a dig does too.
+
 Who has what:
 - **Player:** the demo's `--str/--dex/--vit N` flags. The HUD shows a health
   bar (flashing when hit) and the stats.

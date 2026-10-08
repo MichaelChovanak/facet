@@ -51,6 +51,8 @@ pub struct Terrain {
     pub colliders: HashMap<IVec3, Triangles>,
     /// Pieces that came loose (see `query`), waiting for their effects.
     pub debris: Vec<Debris>,
+    /// Material just cut away by a carve (a slash, a dig), for effects.
+    pub carved: Vec<Debris>,
     pub settings: MeshSettings,
     pub(crate) generator: Arc<dyn Generator>,
     dirty: HashSet<IVec3>,
@@ -64,6 +66,7 @@ impl Terrain {
             chunks: HashMap::default(),
             colliders: HashMap::default(),
             debris: Vec::new(),
+            carved: Vec::new(),
             settings,
             generator,
             dirty: HashSet::default(),

@@ -184,13 +184,23 @@ impl Terrain {
                 }
             }
         }
+        let s = self.voxel_size();
+        let mut carved = Vec::new();
         for (g, nq, nm, owner) in writes {
-            if self.sample(g) != Some((nq, nm)) {
+            if let Some((q, m)) = self.sample(g)
+                && (q, m) != (nq, nm)
+            {
+                if q > 0 && nq <= 0 && m != AIR {
+                    carved.push((g.as_vec3() * s, m));
+                }
                 self.set_sample(g, nq, nm);
             }
             if let Some(owner) = owner {
                 self.set_stone(g, owner);
             }
+        }
+        if !carved.is_empty() {
+            self.carved.push(Debris { samples: carved });
         }
         if brush == Brush::Remove {
             self.drop_floating(min, max);

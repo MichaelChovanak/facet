@@ -469,6 +469,11 @@ mod tests {
     /// front, over ground just below the blade's reach. Returns the damage
     /// dealt and how many samples of ground it carved away.
     fn strike_with(strike: StrikeDef, power: f32, carve: f32) -> (f32, usize) {
+        strike_at(strike, power, carve, 1.1)
+    }
+
+    /// Like `strike_with`, the target standing `dist` m ahead.
+    fn strike_at(strike: StrikeDef, power: f32, carve: f32, dist: f32) -> (f32, usize) {
         let palette = crate::palette::Palette::default();
         let mut terrain = Terrain::new(Arc::new(Flat { height: -1.2 }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
         for z in -1..=0 {
@@ -480,7 +485,7 @@ mod tests {
         }
         let solid = |t: &Terrain| t.chunks.values().map(|s| (0..crate::field::SAMPLES3).filter(|&i| matches!(&*s.data, crate::field::ChunkData::Dense(d) if d.density[i] > 0)).count()).sum::<usize>();
         let before = solid(&terrain);
-        let target = crate::combat::Target { entity: World::new().spawn_empty().id(), feet: Vec3::new(0.0, -1.2, -1.1), hittable: Hittable { radius: 0.3, height: 1.8 } };
+        let target = crate::combat::Target { entity: World::new().spawn_empty().id(), feet: Vec3::new(0.0, -1.2, -dist), hittable: Hittable { radius: 0.3, height: 1.8 } };
         let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
         armed.combat.power = power;
         armed.combat.carve = carve;
@@ -499,6 +504,17 @@ mod tests {
             damage += hits.iter().map(|h| h.damage).sum::<f32>();
         }
         (damage, before - solid(&terrain))
+    }
+
+    #[test]
+    fn strength_projects_the_slash_past_the_blade() {
+        // A target 3 m off is out of an average sword's reach...
+        let (damage, _) = strike_at(HORIZONTAL_SLASH, 1.0, 1.0, 3.0);
+        assert_eq!(damage, 0.0);
+        // ...but a STR 100 slash reaches it.
+        let titan = crate::stats::Stats::new(100, 10, 10);
+        let (damage, _) = strike_at(HORIZONTAL_SLASH, titan.might(), titan.carve(), 3.0);
+        assert!(damage > 0.0, "the projected slash missed");
     }
 
     #[test]

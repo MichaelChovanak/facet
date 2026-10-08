@@ -24,6 +24,19 @@ pub struct Burst {
     pub size: f32,
 }
 
+/// A slash's trail: pale motes along the swept blade that drift on with
+/// the swing and vanish in a blink.
+#[derive(Message, Clone, Debug)]
+pub struct Streak {
+    pub points: Vec<Vec3>,
+    /// How fast the blade was moving (world): motes carry on a little.
+    pub drift: Vec3,
+    pub size: f32,
+}
+
+/// The color of slash trails.
+const STREAK: Color = Color::WHITE;
+
 #[derive(Component)]
 pub struct Particle {
     velocity: Vec3,
@@ -31,11 +44,14 @@ pub struct Particle {
     life: f32,
     max_life: f32,
     size: f32,
+    /// 1 for falling debris, 0 for trails that hang in the air.
+    gravity: f32,
 }
 
 #[derive(Resource, Default)]
 struct DebrisAssets {
     cube: Handle<Mesh>,
+    streak: Handle<StandardMaterial>,
     /// One material per color (keyed by its sRGB bytes).
     materials: HashMap<[u8; 4], Handle<StandardMaterial>>,
 }
@@ -46,21 +62,27 @@ impl Plugin for DebrisPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DebrisAssets>()
             .add_message::<Burst>()
+            .add_message::<Streak>()
             .add_systems(Startup, setup)
             // Bursts sent late in a frame (deaths, in `PostUpdate`) are
             // picked up at the start of the next.
-            .add_systems(Update, (loose_terrain, burst, fly).chain().after(TerrainSet));
+            .add_systems(Update, (loose_terrain, burst, streak, fly).chain().after(TerrainSet));
     }
 }
 
-fn setup(mut assets: ResMut<DebrisAssets>, mut meshes: ResMut<Assets<Mesh>>) {
+fn setup(mut assets: ResMut<DebrisAssets>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     assets.cube = meshes.add(Cuboid::from_length(1.0));
+    // Unlit: trails glow the same whichever way they face.
+    assets.streak = materials.add(StandardMaterial { base_color: STREAK, unlit: true, ..default() });
 }
 
-/// Pieces of terrain that came loose burst in their materials' colors.
+/// Pieces of terrain that came loose, and material cut away by a carve,
+/// burst in their materials' colors.
 fn loose_terrain(mut terrain: ResMut<Terrain>, palette: Res<Palette>, mut bursts: MessageWriter<Burst>) {
     let voxel = terrain.voxel_size();
-    for piece in std::mem::take(&mut terrain.debris) {
+    let mut pieces = std::mem::take(&mut terrain.debris);
+    pieces.append(&mut terrain.carved);
+    for piece in pieces {
         bursts.write(Burst { points: piece.samples.iter().map(|&(p, m)| (p, palette.look(m).top)).collect(), size: voxel });
     }
 }
@@ -94,12 +116,32 @@ fn burst(mut commands: Commands, mut bursts: MessageReader<Burst>, mut assets: R
                 Mesh3d(assets.cube.clone()),
                 MeshMaterial3d(material),
                 Transform::from_translation(p + jitter * b.size * 0.5).with_scale(Vec3::splat(size)),
-                Particle { velocity, spin: jitter * 6.0, life, max_life: life, size },
+                Particle { velocity, spin: jitter * 6.0, life, max_life: life, size, gravity: 1.0 },
                 NotShadowCaster,
             ));
         }
     }
 }
+/// Turn slash trails into short-lived motes.
+fn streak(mut commands: Commands, mut streaks: MessageReader<Streak>, assets: Res<DebrisAssets>) {
+    for s in streaks.read() {
+        let Some(&first) = s.points.first() else { continue };
+        let mut rng = Rng((hash(first) * 1e6) as u32 | 1);
+        for &p in &s.points {
+            let jitter = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
+            let life = rng.range(0.1, 0.2);
+            let size = s.size * rng.range(0.6, 1.2);
+            commands.spawn((
+                Mesh3d(assets.cube.clone()),
+                MeshMaterial3d(assets.streak.clone()),
+                Transform::from_translation(p + jitter * s.size).with_scale(Vec3::splat(size)),
+                Particle { velocity: s.drift * rng.range(0.05, 0.2) + jitter * 0.4, spin: jitter * 10.0, life, max_life: life, size, gravity: 0.0 },
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
 /// Fall, bounce off the terrain, tumble, and shrink away at the end.
 fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(Entity, &mut Particle, &mut Transform)>) {
     let dt = time.delta_secs().min(0.05);
@@ -109,9 +151,9 @@ fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Qu
             commands.entity(e).despawn();
             continue;
         }
-        p.velocity.y -= GRAVITY * dt;
+        p.velocity.y -= GRAVITY * p.gravity * dt;
         let next = tf.translation + p.velocity * dt;
-        if terrain.density(next) > 0.0 {
+        if p.gravity > 0.0 && terrain.density(next) > 0.0 {
             // Bounce off whatever it hit, losing most of its speed.
             let n = terrain.normal(next);
             let into = p.velocity.dot(n);

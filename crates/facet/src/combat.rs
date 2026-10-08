@@ -36,6 +36,7 @@ use bevy::window::{CursorGrabMode, CursorOptions};
 
 use crate::human::HumanAssets;
 use crate::lowpoly::{MeshBuilder, Rng};
+use crate::debris::Streak;
 use crate::player::{FirstPerson, FirstPersonCamera};
 use crate::query::{Brush, Shape};
 use crate::slash::{Slash, SlashKind};
@@ -252,6 +253,10 @@ pub struct Combat {
     hit: Vec<Entity>,
     struck_terrain: bool,
     prev_tip: Option<Vec3>,
+    /// The (projected) blade this frame and last, world (hand, tip), while
+    /// a slash is gripped: what effects draw the slash along.
+    pub swept: Option<(Vec3, Vec3)>,
+    pub prev_swept: Option<(Vec3, Vec3)>,
     lmb_prev: bool,
     rng: Rng,
 }
@@ -288,6 +293,8 @@ impl Default for Combat {
             hit: Vec::new(),
             struck_terrain: false,
             prev_tip: None,
+            swept: None,
+            prev_swept: None,
             lmb_prev: false,
             rng: Rng(0x9e37_79b9),
         }
@@ -301,6 +308,12 @@ impl Combat {
     }
 
     /// Is the weapon in use (gripped / charging / drawing)? The camera slows.
+    /// How far a slash reaches (m): the blade, projected further by STR
+    /// (`carve`), so a strong slash lands where its big mark is.
+    pub fn reach(&self) -> f32 {
+        SWORD_LENGTH * self.carve.max(1.0)
+    }
+
     pub fn engaged(&self) -> bool {
         match self.weapon {
             WeaponKind::Sword => self.swing == SwingPhase::Active,
@@ -544,7 +557,9 @@ impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Combat>()
             .add_message::<CombatHit>()
-            .add_systems(Update, (attach_viewmodel, update_combat, pose_viewmodel, fly_arrows).chain().in_set(CombatSet).after(TerrainSet));
+            .add_systems(Update, (attach_viewmodel, update_combat, pose_viewmodel, fly_arrows).chain().in_set(CombatSet).after(TerrainSet))
+            // After every wielder has stepped (armed humans, in Update).
+            .add_systems(PostUpdate, slash_trails);
     }
 }
 
@@ -709,6 +724,7 @@ impl Combat {
     /// `view` is the eye: the camera for the player, the head's eye frame
     /// for a human. Hits, terrain marks and arrows go through `world`.
     pub fn step(&mut self, input: WieldInput, dt: f32, view: &GlobalTransform, world: &mut Strikes) {
+        self.prev_swept = self.swept.take();
         let c = self;
         c.time += dt;
         let (mouse_px, lmb_held) = (input.mouse, input.lmb);
@@ -916,6 +932,11 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     let tip_motion = c.prev_tip.map_or(Vec3::ZERO, |p| tip - p);
     c.prev_tip = Some(tip);
     let technique_crit = technique(&c.history, c.time);
+    // The slash reaches past the steel with strength.
+    let reach = c.reach();
+    let far = hand_w + blade * reach;
+    c.swept = Some((hand_w, far));
+    let margin = BLADE_HIT_MARGIN * c.carve.max(1.0).sqrt();
 
     for t in world.targets {
         let (e, h) = (t.entity, t.hittable);
@@ -925,8 +946,8 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         let center = h.center(t.feet);
         // Anywhere along the blade counts, so a long sword reaches small
         // things at your feet.
-        let (blade_dist, _) = crate::query::segment_distance(hand_w, tip, center, center);
-        if center.distance(hand_w) < SWING_HIT_RADIUS || blade_dist < h.radius + BLADE_HIT_MARGIN {
+        let (blade_dist, _) = crate::query::segment_distance(hand_w, far, center, center);
+        if center.distance(hand_w) < SWING_HIT_RADIUS || blade_dist < h.radius + margin {
             c.hit.push(e);
             let crit = c.roll_crit();
             let damage = BASE_ATTACK * c.power * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
@@ -934,14 +955,46 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         }
     }
 
-    // The blade meets the ground or a wall: carve a mark along its motion and bounce back.
+    // The slash meets the ground or a wall: carve a mark along its motion.
+    // Only the steel itself bounces back; a slash projected past it cuts on.
     if !c.struck_terrain && tip_motion.length_squared() > 1e-6 {
-        if let Some(hit) = world.terrain.raycast(hand_w, blade, SWORD_LENGTH) {
+        if let Some(hit) = world.terrain.raycast(hand_w, blade, reach) {
             let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, 0.4 * c.carve);
             world.terrain.sculpt(Shape::Slash(mark), Brush::Remove);
             c.struck_terrain = true;
-            bounce(c);
+            if hit.distance <= SWORD_LENGTH + 0.05 {
+                bounce(c);
+            }
         }
+    }
+}
+
+/// Draw every gripped slash as a trail of motes over the stretch of air its
+/// (projected) blade swept this frame: from the steel's tip out, so a strong
+/// slash's long reach shows. Bigger with STR.
+fn slash_trails(time: Res<Time>, combat: Res<Combat>, armed: Query<&crate::armed::Armed, Without<crate::human::PlayerBody>>, mut streaks: MessageWriter<Streak>) {
+    let dt = time.delta_secs().max(1e-4);
+    for c in std::iter::once(&*combat).chain(armed.iter().map(|a| &a.combat)) {
+        let (Some((h1, t1)), Some((h0, t0))) = (c.swept, c.prev_swept) else { continue };
+        let carve = c.carve.max(1.0);
+        // From near the steel's tip out to the reach: an average sword
+        // trails its tip, a strong one a long wave (and nothing smears
+        // right in front of the eye).
+        let reach = c.reach();
+        let from = (SWORD_LENGTH * 0.75 / reach).min(0.9);
+        let spacing = 0.06 + 0.06 * carve;
+        let along = ((reach * (1.0 - from)) / spacing).ceil().max(1.0) as usize;
+        let across = (t1.distance(t0) / spacing).ceil().clamp(1.0, 2.0) as usize;
+        let mut points = Vec::with_capacity(along * across);
+        for i in 0..along {
+            let s = from + (1.0 - from) * (i as f32 + 0.5) / along as f32;
+            let (a, b) = (h0.lerp(t0, s), h1.lerp(t1, s));
+            for j in 0..across {
+                points.push(a.lerp(b, (j as f32 + 0.5) / across as f32));
+            }
+        }
+        // Faint sparks at average STR; a broad wave when strong.
+        streaks.write(Streak { points, drift: (t1 - t0) / dt, size: 0.015 + 0.022 * (carve - 1.0) });
     }
 }
 
