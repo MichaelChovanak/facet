@@ -776,6 +776,43 @@ mod tests {
         assert_eq!(terrain.debris.len(), 1);
     }
 
+    #[test]
+    fn felled_trees_leave_nothing_floating() {
+        let palette = Palette::default();
+        let settings = MeshSettings { voxel_size: 0.25, interpolation: 1.0 };
+        let mut terrain = Terrain::new(Arc::new(Forest::new(Hills::new(7), TreeConfig { seed: 7, ..default() })), settings);
+        let forest = Forest::new(Hills::new(7), TreeConfig { seed: 7, ..default() });
+        let mut felled = 0;
+        let mut leftovers = Vec::new();
+        for region in [IVec2::new(-2, -3), IVec2::new(-1, -3), IVec2::new(-4, -6), IVec2::new(3, 4), IVec2::new(-5, -6)] {
+            for plant in forest.plants(region).into_iter().take(6) {
+                let tree = Grown::new(plant);
+                let (lo, hi) = ((tree.lo / 0.25).floor().as_ivec3() - 4, (tree.hi / 0.25).ceil().as_ivec3() + 4);
+                let (c0, c1) = (chunk_of(lo) - 1, chunk_of(hi) + 1);
+                for y in c0.y..=c1.y {
+                    for z in c0.z..=c1.z {
+                        for x in c0.x..=c1.x {
+                            terrain.load_now(IVec3::new(x, y, z), &palette);
+                        }
+                    }
+                }
+                let before = terrain.debris.len();
+                let cut = Shape::Box { center: plant.root + Vec3::Y * 1.2, half: Vec3::new(1.2, 0.3, 1.2), rotation: Quat::IDENTITY };
+                assert!(terrain.sculpt(cut, Brush::Remove));
+                if terrain.debris.len() > before {
+                    felled += 1;
+                }
+                // Sweep the whole tree: nothing loose may be left.
+                let left = terrain.drop_floating(lo, hi);
+                if left > 0 {
+                    leftovers.push((plant.species, plant.root, left));
+                }
+            }
+        }
+        assert!(felled >= 10, "only {felled} felled");
+        assert!(leftovers.is_empty(), "pieces left floating: {leftovers:?}");
+    }
+
     /// Triangles in a full view, by level of detail, with and without trees.
     /// `cargo test --release -p facet view_triangles -- --ignored --nocapture`
     #[test]

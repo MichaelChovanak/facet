@@ -2,10 +2,12 @@
 //! capsule collision.
 //!
 //! FLOATING PIECES: after every carve, each solid piece next to the cut is
-//! flood-filled (6-connected samples). A piece that never reaches natural
+//! flood-filled (samples sharing a marching cube count as touching, as the
+//! mesher draws them). A piece that never reaches natural
 //! ground (soil, stone, sand, snow) is floating: a felled treetop, the top of
 //! a wall cut through. It is removed from the field and queued on
-//! `Terrain::debris` for effects (see `debris`). A flood that reaches ground,
+//! `Terrain::debris` for effects (see `debris`), and the box it fell from is
+//! swept again for crumbs only it held up. A flood that reaches ground,
 //! unloaded terrain or [`MAX_PIECE`] samples counts as anchored.
 
 use std::collections::VecDeque;
@@ -97,7 +99,25 @@ pub struct Debris {
 /// anchored, which bounds the cost of a check.
 pub const MAX_PIECE: usize = 100_000;
 
-const NEIGHBORS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+/// Samples sharing a marching cube with a sample: anything the mesher can
+/// draw as touching it counts as connected.
+const NEIGHBORS: [IVec3; 26] = {
+    let mut out = [IVec3::ZERO; 26];
+    let mut i = 0;
+    let mut n = 0;
+    while i < 27 {
+        let d = IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1);
+        if i != 13 {
+            out[n] = d;
+            n += 1;
+        }
+        i += 1;
+    }
+    out
+};
+/// Around a piece that fell, look this many samples further for crumbs it
+/// leaves behind (bits only it held up).
+const CRUMB_MARGIN: i32 = 3;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RayHit {
@@ -176,6 +196,17 @@ impl Terrain {
     pub fn drop_floating(&mut self, min: IVec3, max: IVec3) -> usize {
         let mut anchored = HashSet::<IVec3>::default();
         let mut dropped = 0;
+        // Every box a piece fell from is swept again: whatever only that
+        // piece held up (a crumb of leaves, a twig) falls with it.
+        let mut boxes = vec![(min, max)];
+        while let Some((min, max)) = boxes.pop() {
+            dropped += self.drop_floating_in(min, max, &mut anchored, &mut boxes);
+        }
+        dropped
+    }
+
+    fn drop_floating_in(&mut self, min: IVec3, max: IVec3, anchored: &mut HashSet<IVec3>, boxes: &mut Vec<(IVec3, IVec3)>) -> usize {
+        let mut dropped = 0;
         for y in min.y..=max.y {
             for z in min.z..=max.z {
                 for x in min.x..=max.x {
@@ -190,6 +221,8 @@ impl Terrain {
                     match self.flood_piece(g) {
                         Ok(piece) => {
                             let s = self.voxel_size();
+                            let (lo, hi) = piece.iter().fold((g, g), |(lo, hi), (p, _)| (lo.min(*p), hi.max(*p)));
+                            boxes.push((lo - CRUMB_MARGIN, hi + CRUMB_MARGIN));
                             for &(p, m) in &piece {
                                 self.set_sample(p, quantize(-1.0), m);
                             }

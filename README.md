@@ -160,7 +160,10 @@ Because trees are terrain:
 ## Floating pieces and debris
 
 After every carve (`Brush::Remove`), `Terrain::drop_floating` flood-fills
-each solid piece next to the cut (6-connected samples).
+each solid piece next to the cut. Samples that share a marching cube count
+as touching, matching what the mesher draws. After a piece falls, its
+bounding box (plus 3 samples) is swept again, so crumbs that only it held up
+(a twig, a lump of leaves) fall with it.
 
 - A piece that never reaches natural ground (`mat::is_ground`: soil, stone,
   sand, snow) is floating. Examples: the top of a chopped tree, the upper
