@@ -2,8 +2,9 @@
 //! capsule collision.
 //!
 //! FLOATING PIECES: after every carve, each solid piece next to the cut is
-//! flood-filled (samples sharing a marching cube count as touching, as the
-//! mesher draws them). A piece that never reaches natural
+//! flood-filled through face-sharing samples (what the mesher draws as
+//! joined), ignoring slivers too thin to hold anything. A piece that never
+//! reaches natural
 //! ground (soil, stone, sand, snow) is floating: a felled treetop, the top of
 //! a wall cut through. It is removed from the field and queued on
 //! `Terrain::debris` for effects (see `debris`), and the box it fell from is
@@ -99,22 +100,13 @@ pub struct Debris {
 /// anchored, which bounds the cost of a check.
 pub const MAX_PIECE: usize = 100_000;
 
-/// Samples sharing a marching cube with a sample: anything the mesher can
-/// draw as touching it counts as connected.
-const NEIGHBORS: [IVec3; 26] = {
-    let mut out = [IVec3::ZERO; 26];
-    let mut i = 0;
-    let mut n = 0;
-    while i < 27 {
-        let d = IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1);
-        if i != 13 {
-            out[n] = d;
-            n += 1;
-        }
-        i += 1;
-    }
-    out
-};
+/// Samples sharing a face. The mesher's (Bourke) table draws solid samples
+/// that only meet at an edge or corner as separate blobs, so these are the
+/// only neighbours a piece is visibly joined to.
+const NEIGHBORS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+/// Samples this solid or less (density, quantized) are a sliver: drawn only
+/// a few centimeters thick, too thin to hold anything up. ~0.1 voxels.
+pub const SLIVER: i8 = 6;
 /// Around a piece that fell, look this many samples further for crumbs it
 /// leaves behind (bits only it held up).
 const CRUMB_MARGIN: i32 = 3;
@@ -215,7 +207,7 @@ impl Terrain {
                         continue;
                     }
                     match self.sample(g) {
-                        Some((q, m)) if q > 0 && !mat::is_ground(m) => {}
+                        Some((q, m)) if q > SLIVER && !mat::is_ground(m) => {}
                         _ => continue,
                     }
                     match self.flood_piece(g) {
@@ -238,7 +230,9 @@ impl Terrain {
     }
 
     /// The solid piece holding `start`: all its samples, or `Err` with what
-    /// was visited once it proved anchored.
+    /// was visited once it proved anchored. Only samples thicker than a
+    /// sliver carry the connection; the slivers fringing a floating piece
+    /// go with it.
     fn flood_piece(&self, start: IVec3) -> Result<Vec<(IVec3, MaterialId)>, HashSet<IVec3>> {
         let mut seen = HashSet::<IVec3>::default();
         seen.insert(start);
@@ -258,11 +252,27 @@ impl Terrain {
                 match self.sample(n) {
                     // Unloaded: can't tell, so assume it's held up.
                     None => return Err(seen),
-                    Some((q, _)) if q > 0 => queue.push_back(n),
+                    Some((q, _)) if q > SLIVER => queue.push_back(n),
                     _ => {}
                 }
             }
         }
+        // The fringe: slivers clinging to the piece (but not ground).
+        let mut fringe = Vec::new();
+        for &(g, _) in &piece {
+            for d in NEIGHBORS {
+                let n = g + d;
+                if let Some((q, m)) = self.sample(n)
+                    && q > 0
+                    && q <= SLIVER
+                    && !mat::is_ground(m)
+                    && seen.insert(n)
+                {
+                    fringe.push((n, m));
+                }
+            }
+        }
+        piece.extend(fringe);
         Ok(piece)
     }
 

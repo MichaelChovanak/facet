@@ -30,6 +30,7 @@ use crate::field::*;
 use crate::generate::Generator;
 use crate::lowpoly::Rng;
 use crate::palette::mat;
+use crate::query::SLIVER;
 
 #[derive(Clone)]
 pub struct TreeConfig {
@@ -185,7 +186,7 @@ pub fn region_of(p: Vec3) -> IVec2 {
 
 /// Thinnest limb the field is asked to hold (m): thinner ones would break
 /// up into beads between samples.
-const MIN_LIMB: f32 = 0.18;
+const MIN_LIMB: f32 = 0.24;
 /// How lumpy leaf clumps are (m), so they read as foliage, not balls.
 const LUMPS: f32 = 0.28;
 
@@ -252,8 +253,11 @@ impl Part {
                 let v = p - base;
                 let h = v.dot(up);
                 let out = (v - up * h).length();
-                let side = (out * height + h * radius - radius * height) / (height * height + radius * radius).sqrt();
-                side.max(-h)
+                // Never thinner than a limb, so the tip doesn't break into
+                // specks between samples.
+                let width = (radius * (1.0 - h / height)).max(min_r);
+                let side = (out - width) * height / height.hypot(radius);
+                side.max(-h).max(h - height)
             }
         }
     }
@@ -587,13 +591,30 @@ impl<G: Generator> Generator for Forest<G> {
         let origin = chunk_origin(chunk).as_vec3() * voxel;
         let min_r = MIN_LIMB.max(voxel * 0.75);
         let margin = DENSITY_RANGE * voxel + min_r;
-        let (lo, hi) = (origin - margin, origin + CHUNK as f32 * voxel + margin);
+        // The trees are rasterized one sample past the chunk on every side,
+        // so each sample's neighbours are known (see `isolated`).
+        let grid_origin = origin - Vec3::splat(voxel);
+        let (lo, hi) = (grid_origin - margin, grid_origin + (GRID - 1) as f32 * voxel + margin);
         let (r0, r1) = (region_of(lo - REACH), region_of(hi + REACH));
+        let mut grid: Option<Vec<(i8, MaterialId)>> = None;
         for rz in r0.y..=r1.y {
             for rx in r0.x..=r1.x {
                 for part in self.parts(IVec2::new(rx, rz)).iter() {
                     if part.lo.cmple(hi).all() && part.hi.cmpge(lo).all() {
-                        rasterize(&mut data, origin, voxel, part, min_r, margin, &self.lumps);
+                        let grid = grid.get_or_insert_with(|| vec![(i8::MIN, AIR); GRID * GRID * GRID]);
+                        rasterize(grid, grid_origin, voxel, part, min_r, margin, &self.lumps);
+                    }
+                }
+            }
+        }
+        let Some(grid) = grid else { return data };
+        for y in 0..SAMPLES as i32 {
+            for z in 0..SAMPLES as i32 {
+                for x in 0..SAMPLES as i32 {
+                    let l = IVec3::new(x, y, z);
+                    let (q, m) = grid[grid_index(l + 1)];
+                    if q > data.get(l).0 && !(q > 0 && isolated(&grid, l + 1)) {
+                        data.set(l, q, m);
                     }
                 }
             }
@@ -606,17 +627,38 @@ impl<G: Generator> Generator for Forest<G> {
     }
 }
 
-/// Union one part into a chunk's samples (where it's denser, it wins).
-fn rasterize(data: &mut ChunkData, origin: Vec3, voxel: f32, part: &Part, min_r: f32, margin: f32, lumps: &Perlin) {
+/// Samples per side of the grid trees are rasterized into: the chunk's,
+/// plus one more on each side.
+const GRID: usize = SAMPLES + 2;
+
+fn grid_index(g: IVec3) -> usize {
+    g.x as usize + g.z as usize * GRID + g.y as usize * GRID * GRID
+}
+
+/// A solid tree sample with no face neighbour more than a sliver: it would
+/// be drawn as a speck floating free of its tree (where a thin rim or limb
+/// slips between samples), so it isn't written at all. Only the trees decide
+/// this, so the chunks sharing a border sample always agree.
+fn isolated(grid: &[(i8, MaterialId)], g: IVec3) -> bool {
+    const FACES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+    FACES.iter().all(|d| {
+        let n = g + *d;
+        n.cmplt(IVec3::ZERO).any() || n.cmpge(IVec3::splat(GRID as i32)).any() || grid[grid_index(n)].0 <= SLIVER
+    })
+}
+
+/// Union one part into the grid (where it's denser, it wins).
+fn rasterize(grid: &mut [(i8, MaterialId)], origin: Vec3, voxel: f32, part: &Part, min_r: f32, margin: f32, lumps: &Perlin) {
     let lo = ((part.lo - margin - origin) / voxel).ceil().as_ivec3().max(IVec3::ZERO);
-    let hi = ((part.hi + margin - origin) / voxel).floor().as_ivec3().min(IVec3::splat(CHUNK));
+    let hi = ((part.hi + margin - origin) / voxel).floor().as_ivec3().min(IVec3::splat(GRID as i32 - 1));
     for y in lo.y..=hi.y {
         for z in lo.z..=hi.z {
             for x in lo.x..=hi.x {
                 let l = IVec3::new(x, y, z);
                 let q = quantize(-part.distance(origin + l.as_vec3() * voxel, min_r, margin, lumps) / voxel);
-                if q > data.get(l).0 {
-                    data.set(l, q, part.material);
+                let cell = &mut grid[grid_index(l)];
+                if q > cell.0 {
+                    *cell = (q, part.material);
                 }
             }
         }
@@ -796,6 +838,9 @@ mod tests {
                         }
                     }
                 }
+                // Specks already loose in an untouched tree (or a neighbour)
+                // aren't the felling's doing.
+                terrain.drop_floating(lo, hi);
                 let before = terrain.debris.len();
                 let cut = Shape::Box { center: plant.root + Vec3::Y * 1.2, half: Vec3::new(1.2, 0.3, 1.2), rotation: Quat::IDENTITY };
                 assert!(terrain.sculpt(cut, Brush::Remove));
@@ -811,6 +856,38 @@ mod tests {
         }
         assert!(felled >= 10, "only {felled} felled");
         assert!(leftovers.is_empty(), "pieces left floating: {leftovers:?}");
+    }
+
+    /// Untouched trees are all one piece: no limb or leaf comes out of
+    /// generation already floating.
+    #[test]
+    fn untouched_trees_have_no_loose_pieces() {
+        let palette = Palette::default();
+        let settings = MeshSettings { voxel_size: 0.25, interpolation: 1.0 };
+        let mut terrain = Terrain::new(Arc::new(Forest::new(Hills::new(7), TreeConfig { seed: 7, ..default() })), settings);
+        let forest = Forest::new(Hills::new(7), TreeConfig { seed: 7, ..default() });
+        let (mut trees, mut loose) = (0, 0);
+        for z in -6..-2 {
+            for x in -3..1 {
+                for plant in forest.plants(IVec2::new(x, z)).into_iter().take(3) {
+                    let tree = Grown::new(plant);
+                    let (lo, hi) = ((tree.lo / 0.25).floor().as_ivec3() - 4, (tree.hi / 0.25).ceil().as_ivec3() + 4);
+                    let (c0, c1) = (chunk_of(lo) - 1, chunk_of(hi) + 1);
+                    for y in c0.y..=c1.y {
+                        for z in c0.z..=c1.z {
+                            for x in c0.x..=c1.x {
+                                terrain.load_now(IVec3::new(x, y, z), &palette);
+                            }
+                        }
+                    }
+                    trees += 1;
+                    loose += terrain.drop_floating(lo, hi);
+                }
+            }
+        }
+        assert!(trees > 20);
+        let found: Vec<_> = terrain.debris.iter().map(|d| (d.samples.len(), d.samples[0])).collect();
+        assert_eq!(loose, 0, "{trees} trees, loose pieces (size, first sample): {found:?}");
     }
 
     /// Triangles in a full view, by level of detail, with and without trees.
@@ -880,6 +957,48 @@ mod tests {
             terrain.sculpt(Shape::Sphere { center: at, radius: 0.3 }, Brush::Remove);
             println!("cut {name}: {:.2} ms", t.elapsed().as_secs_f32() * 1e3);
         }
+    }
+
+    /// A 3x3 bark column standing in the ground, cut through at `layer`
+    /// (sample height) except for what `keep` puts back there.
+    fn column(keep: impl Fn(&mut Terrain, IVec3)) -> Terrain {
+        let mut terrain = flat_world(2.0);
+        let (layer, base) = (14, IVec3::new(8, 0, 8));
+        for y in 6..=24 {
+            for z in 0..3 {
+                for x in 0..3 {
+                    terrain.set_sample(base + IVec3::new(x, y, z), quantize(2.0), mat::BARK);
+                }
+            }
+        }
+        for z in 0..3 {
+            for x in 0..3 {
+                terrain.set_sample(base + IVec3::new(x, layer, z), quantize(-1.0), mat::BARK);
+            }
+        }
+        keep(&mut terrain, base + IVec3::new(1, layer, 1));
+        terrain.drop_floating(base + IVec3::new(-1, layer - 1, -1), base + IVec3::new(3, layer + 1, 3));
+        terrain
+    }
+
+    #[test]
+    fn a_tree_falls_once_it_visibly_parts() {
+        // Cut clean through: falls.
+        assert_eq!(column(|_, _| {}).debris.len(), 1);
+        // A full sample left in the cut: a visible neck, so it stands.
+        assert_eq!(column(|t, g| t.set_sample(g, quantize(2.0), mat::BARK)).debris.len(), 0);
+        // A sliver of a sample: drawn a few cm thick, it can't hold the tree.
+        let t = column(|t, g| t.set_sample(g, 5, mat::BARK));
+        assert_eq!(t.debris.len(), 1);
+        assert!(t.debris[0].samples.len() > 9 * 9, "the top fell");
+        // A full sample in the cut that only meets the trunk above and below
+        // at its edges: drawn as a separate blob, so the tree falls.
+        let t = column(|t, g| {
+            t.set_sample(g, quantize(2.0), mat::BARK);
+            t.set_sample(g + IVec3::Y, quantize(-1.0), mat::BARK);
+            t.set_sample(g - IVec3::Y, quantize(-1.0), mat::BARK);
+        });
+        assert!(!t.debris.is_empty(), "held up by an edge contact");
     }
 
     /// `cargo test --release -p facet tree_census -- --ignored --nocapture`

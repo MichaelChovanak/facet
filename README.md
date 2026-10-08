@@ -154,16 +154,28 @@ Because trees are terrain:
   ellipsoids, cones), each with bounds. A chunk rasterizes only the parts
   overlapping it, about 1.6 ms for a wooded chunk. Leaf lumps (Perlin) are only evaluated near the leaf surface. Each region's
   parts are grown once and cached.
-- **Thin limbs:** limbs are kept at least `MIN_LIMB` (0.18 m), or ¾ of a
-  voxel at coarse LODs, so thin branches don't break up into beads.
+- **Thin limbs:** every tree comes out of generation as one piece.
+  - Limbs (and cone tips) are kept at least `MIN_LIMB` (0.24 m), or ¾ of a
+    voxel at coarse LODs. That keeps even diagonal twigs a face-connected
+    chain of samples, so they never break into beads.
+  - Trees are rasterized one sample past the chunk, and any tree sample with
+    no solid face neighbour (a speck slipping off a thin cone rim) isn't
+    written at all.
+  - A test checks that untouched trees have no loose pieces.
 
 ## Floating pieces and debris
 
 After every carve (`Brush::Remove`), `Terrain::drop_floating` flood-fills
-each solid piece next to the cut. Samples that share a marching cube count
-as touching, matching what the mesher draws. After a piece falls, its
-bounding box (plus 3 samples) is swept again, so crumbs that only it held up
-(a twig, a lump of leaves) fall with it.
+each solid piece next to the cut.
+- **Connection rule:** pieces connect only through face-sharing samples.
+  That matches what the mesher draws: its Bourke table draws samples that
+  meet only at an edge or corner as separate blobs.
+- **Slivers:** samples with density up to `SLIVER` (~0.1 voxel) can't hold
+  anything up. They're drawn only a few centimetres thick, so a tree falls as
+  soon as it visibly parts, and the slivers fringing a falling piece go with
+  it.
+- **Crumbs:** after a piece falls, its bounding box (plus 3 samples) is
+  swept again, so crumbs that only it held up fall with it.
 
 - A piece that never reaches natural ground (`mat::is_ground`: soil, stone,
   sand, snow) is floating. Examples: the top of a chopped tree, the upper
