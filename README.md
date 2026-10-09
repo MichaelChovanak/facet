@@ -227,13 +227,21 @@ How stats reach the game:
 
 **STR projects the slash.** A sword's reach is its length × `carve`
 (`Combat::reach`): 1 m at STR 10, 1.4 m at STR 20, 4.6 m at STR 100.
-- **Hits:** targets and terrain are both tested along that projected blade,
-  so a strong slash lands where its big mark is, not only where the steel
-  touches. Only the steel itself bounces off what it hits; a projected
-  slash cuts on.
-- **Trail:** `slash_trails` draws the swept stretch of air as short-lived
-  white motes (`debris::Streak`). It runs from near the steel's tip out to
-  the reach: faint sparks at average STR, a broad wave when strong.
+- **Falloff:** the slash's force flies on along the blade at `WAVE_SPEED`
+  (30 m/s): full strength out to the reach, then weakening linearly to
+  nothing over `Combat::fade` (0.5 m + half the reach; 1 m past the blade
+  at STR 10, 2.8 m at STR 100). Hits and marks out there scale with that
+  strength (`strength_at`), and land once the force has flown that far.
+- **Terrain:** each grip cuts once. Sweeping in, the slash touches far and
+  weak first, so it keeps the strongest contact and cuts there once the
+  slash stops getting stronger (or the grip ends). The steel itself cuts at
+  once and bounces back; anything past it cuts on.
+- **Aim ring:** `aim_marker` draws a ring where the blade line meets a
+  surface within range, sized like the mark a slash would leave there.
+- **Force:** `slash_trails` throws white motes (`debris::Streak`) from the
+  outer blade that fly outward along it, shrink as the force fades, and stop
+  at the first surface: faint sparks at average STR, a broad wave when
+  strong.
 - **Spray:** every carve queues the material it cut away
   (`Terrain::carved`). It bursts out as particles in its own colors, so a
   big crater throws a spray of dirt and grass, and a dig does too.

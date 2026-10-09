@@ -26,6 +26,13 @@
 //! Strikes also reach the world: a sword blade that meets terrain carves a
 //! mark along its motion and bounces back; a spear punctures it; arrows
 //! stick in it.
+//!
+//! - **Slash force.** A slash's force flies on past the steel along the
+//!   blade (`WAVE_SPEED`): at full strength out to `Combat::reach` (longer
+//!   with STR), then weakening to nothing over `Combat::fade`. What it meets
+//!   out there is hit and cut in proportion, once it has flown that far.
+//!   Each grip cuts the terrain once, where the slash meets it strongest; a
+//!   ring on the ground (`aim_marker`) shows where and how big.
 
 use std::collections::VecDeque;
 
@@ -67,6 +74,12 @@ const SWORD_RETURN_TIME: f32 = 0.18;
 const SWING_HIT_RADIUS: f32 = 0.90;
 /// Reach around the blade itself (beyond the target's own radius).
 const BLADE_HIT_MARGIN: f32 = 0.25;
+/// How fast a slash's force flies out past the steel (m/s).
+const WAVE_SPEED: f32 = 30.0;
+/// Weaker than this, a slash's force does nothing.
+const MIN_STRENGTH: f32 = 0.08;
+/// A sword mark's size at full strength and average STR (see `Slash::new`).
+const SWORD_MARK: f32 = 0.4;
 /// Seconds of hand history kept for the technique crit.
 pub const TECHNIQUE_WINDOW: f32 = 0.40;
 const TECHNIQUE_SWING_THRESHOLD: f32 = 0.16;
@@ -207,6 +220,13 @@ pub struct Strikes<'a> {
 #[derive(Component, Clone, Copy, Default)]
 pub struct Foe;
 
+/// What a slash's force carries out to where it lands.
+#[derive(Clone, Copy, Debug)]
+enum Landing {
+    Hit(CombatHit),
+    Cut(Slash),
+}
+
 /// One wielder's weapon state: the player's is the `Combat` resource; armed
 /// humans each carry one (`armed::Armed`). Both advance it with
 /// [`Combat::step`], so a swing is the same motion whoever makes it.
@@ -257,6 +277,12 @@ pub struct Combat {
     /// a slash is gripped: what effects draw the slash along.
     pub swept: Option<(Vec3, Vec3)>,
     pub prev_swept: Option<(Vec3, Vec3)>,
+    /// The strongest terrain contact this grip, not yet cut: (strength,
+    /// distance along the blade, the mark).
+    best_cut: Option<(f32, f32, Slash)>,
+    /// Blows and cuts the slash's force is still carrying out: (seconds
+    /// until it gets there, what lands).
+    in_flight: Vec<(f32, Landing)>,
     lmb_prev: bool,
     rng: Rng,
 }
@@ -295,6 +321,8 @@ impl Default for Combat {
             prev_tip: None,
             swept: None,
             prev_swept: None,
+            best_cut: None,
+            in_flight: Vec::new(),
             lmb_prev: false,
             rng: Rng(0x9e37_79b9),
         }
@@ -312,6 +340,44 @@ impl Combat {
     /// (`carve`), so a strong slash lands where its big mark is.
     pub fn reach(&self) -> f32 {
         SWORD_LENGTH * self.carve.max(1.0)
+    }
+
+    /// How far past `reach` a slash's force carries on, weakening to nothing.
+    pub fn fade(&self) -> f32 {
+        0.5 + 0.5 * self.reach()
+    }
+
+    /// The furthest a slash does anything.
+    pub fn range(&self) -> f32 {
+        self.reach() + self.fade()
+    }
+
+    /// A slash's strength `d` m along the blade: 1 out to `reach`, falling
+    /// to 0 at `range`.
+    pub fn strength_at(&self, d: f32) -> f32 {
+        (1.0 - (d - self.reach()).max(0.0) / self.fade()).clamp(0.0, 1.0)
+    }
+
+    /// The sword's blade as a line in the world: (hand, direction).
+    fn blade_line(&self, view: &GlobalTransform) -> (Vec3, Vec3) {
+        let (_, _, hand) = arm_positions(self.elbow_angle, self.hand_offset);
+        let blade = self.locked_sword.unwrap_or_else(|| idle_sword_dir(self.hand_offset));
+        (view.transform_point(hand), view.rotation() * blade)
+    }
+
+    /// Send something out with the slash's force: it lands once the force
+    /// has flown from the steel's tip to `d` m along the blade.
+    fn launch(&mut self, d: f32, landing: Landing) {
+        self.in_flight.push(((d - SWORD_LENGTH).max(0.0) / WAVE_SPEED, landing));
+    }
+
+    /// Cut the strongest terrain contact so far (the grip is done with the
+    /// terrain after that).
+    fn land_best_cut(&mut self) {
+        if let Some((_, d, mark)) = self.best_cut.take() {
+            self.struck_terrain = true;
+            self.launch(d, Landing::Cut(mark));
+        }
     }
 
     pub fn engaged(&self) -> bool {
@@ -557,7 +623,7 @@ impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Combat>()
             .add_message::<CombatHit>()
-            .add_systems(Update, (attach_viewmodel, update_combat, pose_viewmodel, fly_arrows).chain().in_set(CombatSet).after(TerrainSet))
+            .add_systems(Update, (attach_viewmodel, update_combat, aim_marker, pose_viewmodel, fly_arrows).chain().in_set(CombatSet).after(TerrainSet))
             // After every wielder has stepped (armed humans, in Update).
             .add_systems(PostUpdate, slash_trails);
     }
@@ -781,9 +847,11 @@ impl Combat {
                     c.history.clear();
                     c.hit.clear();
                     c.struck_terrain = false;
+                    c.best_cut = None;
                     c.prev_tip = None;
                 }
                 if !lmb_held && c.swing == SwingPhase::Active {
+                    c.land_best_cut();
                     if let Some(blade) = c.locked_sword {
                         c.return_rot = Quat::from_rotation_arc(Vec3::Y, blade);
                         c.return_blend = 1.0;
@@ -846,6 +914,21 @@ impl Combat {
                 }
             },
         }
+
+        // The slash's force lands wherever it has flown to by now.
+        c.in_flight.retain_mut(|(t, landing)| {
+            *t -= dt;
+            if *t > 0.0 {
+                return true;
+            }
+            match *landing {
+                Landing::Hit(hit) => world.hits.push(hit),
+                Landing::Cut(mark) => {
+                    world.terrain.sculpt(Shape::Slash(mark), Brush::Remove);
+                }
+            }
+            false
+        });
     }
 }
 
@@ -922,20 +1005,19 @@ fn stab_step(c: &mut Combat, lmb_held: bool, lmb_pressed: bool, dt: f32, world: 
 }
 
 /// Sword hits while gripped: anything the hand or blade passes close to,
-/// once per grip, plus the terrain (carve a mark, bounce the blade back).
+/// once per grip, plus the terrain. The steel itself cuts at once (and
+/// bounces back off terrain); past it the slash's force carries on, weaker
+/// with distance, and lands a moment later (`launch`).
 fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     let cam_pos = view.translation();
-    let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
-    let blade = view.rotation() * c.locked_sword.unwrap_or(Vec3::NEG_Z);
-    let hand_w = view.transform_point(hand);
+    let (hand_w, blade) = c.blade_line(view);
     let tip = hand_w + blade * SWORD_LENGTH;
     let tip_motion = c.prev_tip.map_or(Vec3::ZERO, |p| tip - p);
     c.prev_tip = Some(tip);
     let technique_crit = technique(&c.history, c.time);
-    // The slash reaches past the steel with strength.
-    let reach = c.reach();
-    let far = hand_w + blade * reach;
-    c.swept = Some((hand_w, far));
+    let range = c.range();
+    c.swept = Some((hand_w, hand_w + blade * c.reach()));
+    let far = hand_w + blade * range;
     let margin = BLADE_HIT_MARGIN * c.carve.max(1.0).sqrt();
 
     for t in world.targets {
@@ -947,40 +1029,68 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         // Anywhere along the blade counts, so a long sword reaches small
         // things at your feet.
         let (blade_dist, _) = crate::query::segment_distance(hand_w, far, center, center);
-        if center.distance(hand_w) < SWING_HIT_RADIUS || blade_dist < h.radius + margin {
-            c.hit.push(e);
-            let crit = c.roll_crit();
-            let damage = BASE_ATTACK * c.power * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
-            world.hits.push(CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit });
+        let close = center.distance(hand_w) < SWING_HIT_RADIUS;
+        if !close && blade_dist >= h.radius + margin {
+            continue;
         }
+        let d = if close { 0.0 } else { (center - hand_w).dot(blade).clamp(0.0, range) };
+        let strength = c.strength_at(d);
+        if strength < MIN_STRENGTH {
+            continue;
+        }
+        c.hit.push(e);
+        let crit = c.roll_crit();
+        let damage = BASE_ATTACK * c.power * strength * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
+        let hit = CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit };
+        c.launch(d, Landing::Hit(hit));
     }
 
-    // The slash meets the ground or a wall: carve a mark along its motion.
-    // Only the steel itself bounces back; a slash projected past it cuts on.
-    if !c.struck_terrain && tip_motion.length_squared() > 1e-6 {
-        if let Some(hit) = world.terrain.raycast(hand_w, blade, reach) {
-            let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, 0.4 * c.carve);
-            world.terrain.sculpt(Shape::Slash(mark), Brush::Remove);
-            c.struck_terrain = true;
-            if hit.distance <= SWORD_LENGTH + 0.05 {
-                bounce(c);
-            }
+    // The slash meets the ground or a wall. Sweeping in, it touches far
+    // and weak first, so keep the strongest contact and cut it once the
+    // slash stops getting stronger; the steel itself cuts right away and
+    // bounces back.
+    if c.struck_terrain || tip_motion.length_squared() <= 1e-6 {
+        return;
+    }
+    let Some(hit) = world.terrain.raycast(hand_w, blade, range) else {
+        c.land_best_cut();
+        return;
+    };
+    if hit.distance <= SWORD_LENGTH + 0.05 {
+        let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, SWORD_MARK * c.carve);
+        world.terrain.sculpt(Shape::Slash(mark), Brush::Remove);
+        c.struck_terrain = true;
+        c.best_cut = None;
+        bounce(c);
+        return;
+    }
+    let strength = c.strength_at(hit.distance);
+    if c.best_cut.is_some_and(|(best, ..)| strength <= best + 0.01) {
+        c.land_best_cut();
+    } else if strength >= MIN_STRENGTH {
+        let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, SWORD_MARK * c.carve * strength);
+        c.best_cut = Some((strength, hit.distance, mark));
+        if strength >= 1.0 {
+            c.land_best_cut();
         }
     }
 }
 
-/// Draw every gripped slash as a trail of motes over the stretch of air its
-/// (projected) blade swept this frame: from the steel's tip out, so a strong
-/// slash's long reach shows. Bigger with STR.
+/// Send every gripped slash's force flying: motes along the outer blade
+/// (near the steel's tip out to the reach) fly on along it and shrink away
+/// as the force fades, gone at `range`. Bigger with STR.
 fn slash_trails(time: Res<Time>, combat: Res<Combat>, armed: Query<&crate::armed::Armed, Without<crate::human::PlayerBody>>, mut streaks: MessageWriter<Streak>) {
     let dt = time.delta_secs().max(1e-4);
     for c in std::iter::once(&*combat).chain(armed.iter().map(|a| &a.combat)) {
         let (Some((h1, t1)), Some((h0, t0))) = (c.swept, c.prev_swept) else { continue };
         let carve = c.carve.max(1.0);
-        // From near the steel's tip out to the reach: an average sword
-        // trails its tip, a strong one a long wave (and nothing smears
-        // right in front of the eye).
-        let reach = c.reach();
+        let (reach, range) = (c.reach(), c.range());
+        // Only a moving blade throws its force (the steel's tip, m/s).
+        let steel = SWORD_LENGTH / reach;
+        if h1.lerp(t1, steel).distance(h0.lerp(t0, steel)) / dt < 2.0 {
+            continue;
+        }
+        // Nothing smears right in front of the eye.
         let from = (SWORD_LENGTH * 0.75 / reach).min(0.9);
         let spacing = 0.06 + 0.06 * carve;
         let along = ((reach * (1.0 - from)) / spacing).ceil().max(1.0) as usize;
@@ -989,13 +1099,36 @@ fn slash_trails(time: Res<Time>, combat: Res<Combat>, armed: Query<&crate::armed
         for i in 0..along {
             let s = from + (1.0 - from) * (i as f32 + 0.5) / along as f32;
             let (a, b) = (h0.lerp(t0, s), h1.lerp(t1, s));
+            let life = (range - s * reach) / WAVE_SPEED;
             for j in 0..across {
-                points.push(a.lerp(b, (j as f32 + 0.5) / across as f32));
+                points.push((a.lerp(b, (j as f32 + 0.5) / across as f32), life));
             }
         }
+        let out = (t1 - h1).normalize_or_zero();
         // Faint sparks at average STR; a broad wave when strong.
-        streaks.write(Streak { points, drift: (t1 - t0) / dt, size: 0.015 + 0.022 * (carve - 1.0) });
+        streaks.write(Streak { points, velocity: out * WAVE_SPEED + (t1 - t0) / dt * 0.15, fade: c.fade() / WAVE_SPEED, size: 0.015 + 0.022 * (carve - 1.0) });
     }
+}
+
+/// Where the sword would cut: a ring on the surface its blade points at
+/// (within `range`), sized like the mark a slash would leave there.
+fn aim_marker(combat: Res<Combat>, terrain: Res<Terrain>, players: Query<(&FirstPerson, &Transform)>, mut gizmos: Gizmos) {
+    let c = &*combat;
+    let done = c.swing == SwingPhase::ParryRecovery || (c.swing == SwingPhase::Active && c.struck_terrain);
+    if !c.enabled || c.weapon != WeaponKind::Sword || done {
+        return;
+    }
+    let Ok((fp, feet)) = players.single() else { return };
+    let (hand, blade) = c.blade_line(&fp.eye(feet));
+    let Some(hit) = terrain.raycast(hand, blade, c.range()) else { return };
+    let strength = if hit.distance <= SWORD_LENGTH + 0.05 { 1.0 } else { c.strength_at(hit.distance) };
+    if strength < MIN_STRENGTH {
+        return;
+    }
+    // Half the mark's width (`Slash::new`).
+    let radius = (0.375 * SWORD_MARK * c.carve * strength).max(0.06);
+    let at = Isometry3d::new(hit.point + hit.normal * 0.03, Quat::from_rotation_arc(Vec3::Z, hit.normal));
+    gizmos.circle(at, radius, Color::srgba(1.0, 1.0, 1.0, 0.3 + 0.5 * strength));
 }
 
 /// Knock the gripped blade back: the hand is pushed against its recent motion.

@@ -24,13 +24,14 @@ pub struct Burst {
     pub size: f32,
 }
 
-/// A slash's trail: pale motes along the swept blade that drift on with
-/// the swing and vanish in a blink.
+/// A slash's force: pale motes that fly out from the swept blade, shrink
+/// away over their last `fade` seconds, and stop at any surface they meet.
 #[derive(Message, Clone, Debug)]
 pub struct Streak {
-    pub points: Vec<Vec3>,
-    /// How fast the blade was moving (world): motes carry on a little.
-    pub drift: Vec3,
+    /// Where each mote starts, and how long (s) it flies.
+    pub points: Vec<(Vec3, f32)>,
+    pub velocity: Vec3,
+    pub fade: f32,
     pub size: f32,
 }
 
@@ -42,9 +43,11 @@ pub struct Particle {
     velocity: Vec3,
     spin: Vec3,
     life: f32,
-    max_life: f32,
     size: f32,
-    /// 1 for falling debris, 0 for trails that hang in the air.
+    /// Shrinks away over its last this many seconds.
+    fade: f32,
+    /// 1 for falling debris, 0 for a slash's force (which flies straight
+    /// and stops at the first surface).
     gravity: f32,
 }
 
@@ -116,26 +119,25 @@ fn burst(mut commands: Commands, mut bursts: MessageReader<Burst>, mut assets: R
                 Mesh3d(assets.cube.clone()),
                 MeshMaterial3d(material),
                 Transform::from_translation(p + jitter * b.size * 0.5).with_scale(Vec3::splat(size)),
-                Particle { velocity, spin: jitter * 6.0, life, max_life: life, size, gravity: 1.0 },
+                Particle { velocity, spin: jitter * 6.0, life, size, fade: life * 0.35, gravity: 1.0 },
                 NotShadowCaster,
             ));
         }
     }
 }
-/// Turn slash trails into short-lived motes.
+/// Send a slash's force flying out as motes.
 fn streak(mut commands: Commands, mut streaks: MessageReader<Streak>, assets: Res<DebrisAssets>) {
     for s in streaks.read() {
-        let Some(&first) = s.points.first() else { continue };
+        let Some(&(first, _)) = s.points.first() else { continue };
         let mut rng = Rng((hash(first) * 1e6) as u32 | 1);
-        for &p in &s.points {
+        for &(p, life) in &s.points {
             let jitter = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
-            let life = rng.range(0.1, 0.2);
             let size = s.size * rng.range(0.6, 1.2);
             commands.spawn((
                 Mesh3d(assets.cube.clone()),
                 MeshMaterial3d(assets.streak.clone()),
                 Transform::from_translation(p + jitter * s.size).with_scale(Vec3::splat(size)),
-                Particle { velocity: s.drift * rng.range(0.05, 0.2) + jitter * 0.4, spin: jitter * 10.0, life, max_life: life, size, gravity: 0.0 },
+                Particle { velocity: s.velocity * rng.range(0.9, 1.1) + jitter * 0.5, spin: jitter * 10.0, life, size, fade: s.fade, gravity: 0.0 },
                 NotShadowCaster,
             ));
         }
@@ -153,7 +155,12 @@ fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Qu
         }
         p.velocity.y -= GRAVITY * p.gravity * dt;
         let next = tf.translation + p.velocity * dt;
-        if p.gravity > 0.0 && terrain.density(next) > 0.0 {
+        let inside = terrain.density(next) > 0.0;
+        if inside && p.gravity == 0.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        if inside {
             // Bounce off whatever it hit, losing most of its speed.
             let n = terrain.normal(next);
             let into = p.velocity.dot(n);
@@ -167,7 +174,7 @@ fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Qu
         }
         let spin = p.spin * dt;
         tf.rotate(Quat::from_scaled_axis(spin));
-        let fade = (p.life / (p.max_life * 0.35)).min(1.0);
+        let fade = (p.life / p.fade).min(1.0);
         tf.scale = Vec3::splat(p.size * fade);
     }
 }

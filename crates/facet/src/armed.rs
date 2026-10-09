@@ -518,6 +518,18 @@ mod tests {
     }
 
     #[test]
+    fn the_slash_fades_past_its_reach() {
+        // Full strength within reach, weaker just past it, nothing once the
+        // force has died away.
+        let (near, _) = strike_at(HORIZONTAL_SLASH, 1.0, 1.0, 1.4);
+        let (past, _) = strike_at(HORIZONTAL_SLASH, 1.0, 1.0, 2.0);
+        let (gone, _) = strike_at(HORIZONTAL_SLASH, 1.0, 1.0, 2.6);
+        assert!(near > 0.0 && past > 0.0, "near {near}, past {past}");
+        assert!(past < near * 0.6, "past the reach should hit weaker: near {near}, past {past}");
+        assert_eq!(gone, 0.0);
+    }
+
+    #[test]
     fn strength_hits_harder_and_carves_deeper() {
         let (damage, carved) = strike_with(OVERHEAD_SLASH, 1.0, 1.0);
         assert!(damage > 0.0, "the overhead missed the target");
