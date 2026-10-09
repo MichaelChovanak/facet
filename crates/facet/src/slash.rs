@@ -111,14 +111,20 @@ impl Slash {
 }
 
 /// One stretch of the groove a slash ploughs along a surface: from `a` to
-/// `b` (both on the surface), `normal` out of it, with an elliptical
-/// cross-section whose half-width and depth change evenly from end to end
-/// (so stretches chain into a groove that swells and tapers).
+/// `b` (both on the surface), `normal` out of it. The slash's force drives
+/// in along `into` (its flight, pointing into the surface), so the groove
+/// is cut in that direction: straight down when struck from above, a long
+/// shallow scoop when struck at a glancing angle, its entry face toward
+/// where the force came from. Its cross-section is half an ellipse (only
+/// the side the force went into), whose half-width and depth change evenly
+/// from end to end (so stretches chain into a groove that swells and
+/// tapers).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Groove {
     pub a: Vec3,
     pub b: Vec3,
     pub normal: Vec3,
+    pub into: Vec3,
     /// Half-width at `a`, at `b`.
     pub half_width: [f32; 2],
     /// Depth at `a`, at `b`.
@@ -142,11 +148,17 @@ impl Groove {
         let w = (self.half_width[0] + (self.half_width[1] - self.half_width[0]) * t).max(1e-3);
         let dep = (self.depth[0] + (self.depth[1] - self.depth[0]) * t).max(1e-3);
         let d = p - (self.a + ab * t);
-        let up = d.dot(self.normal);
-        let side = d - self.normal * up;
+        // The cross-section's frame: along the groove, the drive (the
+        // force's flight square to the groove), and across.
+        let along = ab.normalize_or(self.normal.any_orthonormal_vector());
+        let drive = (self.into - along * self.into.dot(along)).normalize_or(-self.normal);
+        let across = along.cross(drive);
+        let (x, u, v) = (d.dot(along), d.dot(drive), d.dot(across));
         // Elliptical cross-section: squash depth to width, measure, rescale.
-        let e = (side.length_squared() + (up * w / dep).powi(2)).sqrt();
-        (e - w) * (dep / w).min(1.0)
+        let e = (x * x + v * v + (u * w / dep).powi(2)).sqrt();
+        let ellipse = (e - w) * (dep / w).min(1.0);
+        // Only the half the force drove into.
+        ellipse.max(-u)
     }
 }
 
@@ -164,6 +176,19 @@ mod tests {
         assert!(s.distance(Vec3::new(s.length, -0.1, 0.0)) > 0.0);
         // Deeper than the gash: untouched.
         assert!(s.distance(Vec3::new(0.0, -s.depth - 0.3, s.length * 0.12)) > 0.0);
+    }
+
+    #[test]
+    fn a_glancing_groove_scoops_forward_along_the_force_not_straight_down() {
+        // A groove along x, the force flying in low toward -z.
+        let into = Vec3::new(0.0, -0.3, -1.0).normalize();
+        let g = Groove { a: Vec3::new(-1.0, 0.0, 0.0), b: Vec3::new(1.0, 0.0, 0.0), normal: Vec3::Y, into, half_width: [0.3; 2], depth: [1.0; 2] };
+        assert!(g.distance(Vec3::new(0.0, -0.1, -0.6)) < 0.0, "scoops on ahead, just under the surface");
+        assert!(g.distance(Vec3::new(0.0, -0.1, 0.6)) > 0.0, "cut back the way the force came");
+        assert!(g.distance(Vec3::new(0.0, -0.6, 0.0)) > 0.0, "dug straight down");
+        // Struck from straight above, the same groove goes down.
+        let down = Groove { into: Vec3::NEG_Y, ..g };
+        assert!(down.distance(Vec3::new(0.0, -0.6, 0.0)) < 0.0);
     }
 
     #[test]

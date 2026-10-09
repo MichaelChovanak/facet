@@ -247,6 +247,8 @@ enum Landing {
 struct Furrow {
     at: Vec3,
     normal: Vec3,
+    /// Which way the force flew in (into the surface).
+    into: Vec3,
     half_width: f32,
     depth: f32,
     /// How far the force flies to get here (m from the hand).
@@ -432,6 +434,7 @@ impl Combat {
             a: from.at,
             b: to.at,
             normal: (from.normal + to.normal).normalize_or(to.normal),
+            into: (from.into + to.into).normalize_or(to.into),
             half_width: [from.half_width, to.half_width],
             depth: [from.depth, to.depth],
         };
@@ -461,7 +464,7 @@ impl Combat {
             let lift = last.half_width * 2.0;
             let at = terrain.raycast(flat + last.normal * lift, -last.normal, lift * 2.0).map_or(flat, |h| h.point);
             let taper = 1.0 - f;
-            self.plough(Furrow { at, normal: last.normal, half_width: (last.half_width * taper).max(0.01), depth: last.depth * taper, d: last.d + tail * f });
+            self.plough(Furrow { at, normal: last.normal, into: last.into, half_width: (last.half_width * taper).max(0.01), depth: last.depth * taper, d: last.d + tail * f });
         }
         self.stroke = Stroke::default();
     }
@@ -1172,7 +1175,9 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     // Narrow at first, swelling to full width.
     let u = (c.stroke.length / (GROOVE_RAMP * full)).clamp(0.0, 1.0);
     let swell = 0.2 + 0.8 * u * u * (3.0 - 2.0 * u);
-    let here = Furrow { at: hit.point, normal: hit.normal, half_width: full * swell, depth: GROOVE_DEPTH * c.carve.max(1.0) * strength * swell, d };
+    // The force flies from the steel's tip to here: the groove is cut that way.
+    let into = (hit.point - tip).normalize_or(-hit.normal);
+    let here = Furrow { at: hit.point, normal: hit.normal, into, half_width: full * swell, depth: GROOVE_DEPTH * c.carve.max(1.0) * strength * swell, d };
     // Cut in stretches of about a half-width (not every frame's sliver).
     match c.stroke.last {
         Some(last) if last.at.distance(here.at) < (here.half_width * 0.75).max(0.08) => {}
@@ -1437,7 +1442,7 @@ mod tests {
 
     #[test]
     fn a_slash_ploughs_a_groove_where_the_dot_sweeps() {
-        let groove = plough(1.4, 0.6);
+        let groove = plough(2.0, 0.6);
         assert!(!groove.is_empty(), "nothing carved");
         // Out ahead, where the dot looked, never behind.
         assert!(groove.iter().all(|p| p.z < -0.5), "carved behind the eye");
@@ -1445,7 +1450,7 @@ mod tests {
         let (lo, hi) = groove.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)));
         assert!(hi - lo > 0.75, "groove only {:.2} m across", hi - lo);
         // Stronger cuts more; out of range cuts nothing.
-        assert!(plough(2.0, 0.6).len() > groove.len());
+        assert!(plough(3.0, 0.6).len() > groove.len());
         assert!(plough(1.0, 0.25).is_empty(), "cut beyond range");
     }
 

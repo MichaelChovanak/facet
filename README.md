@@ -243,6 +243,11 @@ How stats reach the game:
   width (`GROOVE_HALF_WIDTH` × carve). Its depth follows the strength at
   that distance. On release, or when the ray leaves the terrain or its
   range, it runs on `GROOVE_TAIL` half-widths, tapering to a point.
+- **Cut angle:** the groove is driven in along the force's flight (from
+  the steel's tip to the hit), not straight down: struck from above it
+  digs down, swept low across the ground it scoops a long shallow slit,
+  its entry face toward you. Only the half of the cross-section the force
+  drove into is cut.
 - **Hits:** what the aim ray sweeps across is hit, weaker with distance.
   The steel itself still hits what it passes at full strength.
 - **Bounce:** the steel bounces off terrain only when no groove is under
