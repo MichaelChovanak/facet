@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--str/--dex/--vit N` (player stats, 10 = average).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
 
 ## Layout
 
@@ -265,6 +265,20 @@ How stats reach the game:
 - **Spray:** every carve queues the material it cut away
   (`Terrain::carved`). It bursts out as particles in its own colors, so a
   big crater throws a spray of dirt and grass, and a dig does too.
+
+**Built for high STR.** A STR 1000 groove stretch is about a million
+samples, so the carve path is built for it:
+- `sculpt` works chunk by chunk on the chunks' own arrays (no lookup per
+  sample), skips chunks of plain air and air that can't get emptier, uses
+  a tight box around a groove, and spreads big edits over all cores.
+- The floating check pre-scans chunk arrays for candidate samples (solid,
+  not ground) instead of probing every sample in the box.
+- At most `CUTS_PER_FRAME` (2) slash cuts land per frame; a groove's tail
+  spreads over the next frames.
+- Particles share a budget (`MAX_LIVE`, 2500): as it fills, bursts thin
+  into fewer, bigger cubes. Landing checks read one sample, not eight.
+- `profile` scopes (`let _t = profile::scope("name")`) time the main
+  systems for `--bench-slash`; they cost one atomic load when off.
 
 Who has what:
 - **Player:** the demo's `--str/--dex/--vit N` flags. The HUD shows a health

@@ -81,6 +81,8 @@ const SWING_HIT_RADIUS: f32 = 0.90;
 const BLADE_HIT_MARGIN: f32 = 0.25;
 /// How fast a slash's force flies out past the steel (m/s).
 const WAVE_SPEED: f32 = 30.0;
+/// At most this many slash cuts land in one frame (each can be a big edit).
+const CUTS_PER_FRAME: usize = 2;
 /// Weaker than this, a slash's force does nothing.
 const MIN_STRENGTH: f32 = 0.08;
 /// A slash groove's half-width and depth (m) at full width and strength
@@ -1020,7 +1022,10 @@ impl Combat {
             },
         }
 
-        // The slash's force lands wherever it has flown to by now.
+        // The slash's force lands wherever it has flown to by now. Only a
+        // couple of cuts a frame (a groove's tail arrives all at once); the
+        // rest land next frame.
+        let mut cuts = 0;
         c.in_flight.retain_mut(|(t, landing)| {
             *t -= dt;
             if *t > 0.0 {
@@ -1028,7 +1033,9 @@ impl Combat {
             }
             match *landing {
                 Landing::Hit(hit) => world.hits.push(hit),
+                Landing::Cut(_) if cuts >= CUTS_PER_FRAME => return true,
                 Landing::Cut(shape) => {
+                    cuts += 1;
                     world.terrain.sculpt(shape, Brush::Remove);
                 }
             }

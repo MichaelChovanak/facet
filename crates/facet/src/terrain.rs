@@ -689,6 +689,7 @@ fn finish_mesh(
             terrain.colliders.remove(&c);
             continue;
         }
+        let _m = crate::profile::scope("terrain: chunk uploaded");
         let ChunkMesh { positions, normals, colors, triangles } = chunk_mesh;
         let e = spawn_chunk(&mut commands, &mut meshes, &material, key, positions, normals, colors);
         jobs.entities.insert(key, e);

@@ -41,9 +41,23 @@ impl Drop for Scope {
     }
 }
 
+static LAST: Mutex<String> = Mutex::new(String::new());
+
+/// The scopes that took time in the last closed frame (ms), for logging spikes.
+pub fn last_frame() -> String {
+    LAST.lock().unwrap().clone()
+}
+
 /// Close the frame: fold each scope's frame time into its totals.
 pub fn end_frame() {
     let mut stats = STATS.lock().unwrap();
+    let mut last = String::new();
+    for (name, s) in stats.get_or_insert_with(HashMap::new).iter() {
+        if s.frame > 0.0005 {
+            last += &format!("{name} {:.1}, ", s.frame * 1e3);
+        }
+    }
+    *LAST.lock().unwrap() = last;
     for s in stats.get_or_insert_with(HashMap::new).values_mut() {
         s.total += s.frame;
         s.worst = s.worst.max(s.frame);

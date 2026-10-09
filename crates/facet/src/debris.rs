@@ -13,6 +13,11 @@ use crate::terrain::{Terrain, TerrainSet};
 
 /// At most this many particles per piece; bigger pieces get bigger cubes.
 const MAX_PARTICLES: usize = 900;
+/// At most about this many particles alive at once: as it fills, bursts
+/// thin out into fewer, bigger cubes (a strong slash's spray stays cheap).
+const MAX_LIVE: usize = 2500;
+/// Even a thinned burst gets at least this many.
+const MIN_PER_BURST: usize = 24;
 const GRAVITY: f32 = 9.8;
 
 /// Burst these points into particles (each its own color): a dead creature,
@@ -92,17 +97,26 @@ fn loose_terrain(mut terrain: ResMut<Terrain>, palette: Res<Palette>, mut bursts
 }
 
 /// Turn every burst into particles.
-fn burst(mut commands: Commands, mut bursts: MessageReader<Burst>, mut assets: ResMut<DebrisAssets>, mut materials: ResMut<Assets<StandardMaterial>>) {
+fn burst(
+    mut commands: Commands,
+    mut bursts: MessageReader<Burst>,
+    mut assets: ResMut<DebrisAssets>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    live: Query<(), With<Particle>>,
+) {
     let _t = crate::profile::scope("debris: burst");
+    let mut room = MAX_LIVE.saturating_sub(live.iter().len());
     for b in bursts.read() {
         let n = b.points.len();
         if n == 0 {
             continue;
         }
         let center = b.points.iter().map(|(p, _)| *p).sum::<Vec3>() / n as f32;
-        let stride = n.div_ceil(MAX_PARTICLES);
+        let wanted = MAX_PARTICLES.min(room).max(MIN_PER_BURST);
+        let stride = n.div_ceil(wanted);
+        room = room.saturating_sub(n.div_ceil(stride));
         // Each particle stands for `stride` points' worth of material.
-        let size = b.size * (stride as f32).cbrt().min(1.6);
+        let size = b.size * (stride as f32).cbrt().min(3.0);
         let mut rng = Rng((hash(center) * 1e6) as u32 | 1);
         // Small pieces pop; big ones (a whole treetop) burst outward harder.
         let force = 1.0 + 0.6 * (n as f32).log10();
@@ -151,6 +165,7 @@ fn streak(mut commands: Commands, mut streaks: MessageReader<Streak>, assets: Re
 fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(Entity, &mut Particle, &mut Transform)>) {
     let _t = crate::profile::scope("debris: fly");
     let dt = time.delta_secs().min(0.05);
+    let voxel = terrain.voxel_size();
     for (e, mut p, mut tf) in &mut q {
         p.life -= dt;
         if p.life <= 0.0 {
@@ -159,7 +174,8 @@ fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Qu
         }
         p.velocity.y -= GRAVITY * p.gravity * dt;
         let next = tf.translation + p.velocity * dt;
-        let inside = terrain.density(next) > 0.0;
+        // The nearest sample is plenty to tell when a cube lands.
+        let inside = terrain.sample((next / voxel).round().as_ivec3()).is_some_and(|(q, _)| q > 0);
         if inside && p.gravity == 0.0 {
             commands.entity(e).despawn();
             continue;

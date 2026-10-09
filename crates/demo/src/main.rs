@@ -222,6 +222,9 @@ fn bench_slash(
         combat.equip(WeaponKind::Sword);
     }
     b.frames.push(dt);
+    if dt > 0.025 {
+        println!("SPIKE {:.1} ms at {:.2} s; last frame: {}", dt * 1e3, b.timer - 4.0, facet::profile::last_frame());
+    }
     b.particles = b.particles.max(particles.iter().count());
     let t = b.timer - 4.0;
     let (n, f) = (t.floor(), t.fract());
