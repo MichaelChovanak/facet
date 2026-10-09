@@ -194,14 +194,14 @@ fn auto_shot(
     mut commands: Commands,
     time: Res<Time>,
     mut shot: ResMut<AutoShot>,
-    players: Query<(&FirstPerson, &Transform)>,
+    mut players: Query<(&mut FirstPerson, &Transform)>,
     mut terrain: ResMut<Terrain>,
     mut exit: MessageWriter<AppExit>,
     mut stamped: Local<bool>,
     mut felled: Local<bool>,
     mut combat: ResMut<facet::combat::Combat>,
 ) {
-    let Some((fp, body)) = players.iter().find(|(p, _)| p.placed) else { return };
+    let Some((mut fp, body)) = players.iter_mut().find(|(p, _)| p.placed) else { return };
     shot.timer += time.delta_secs();
     // --stamp: build a few cubes ahead of the camera to eyeball the brush.
     if !*stamped && shot.timer > 1.0 && std::env::args().any(|a| a == "--stamp") {
@@ -255,7 +255,7 @@ fn auto_shot(
     }
     // --swing / --thrust / --draw: scripted sword / spear / bow use, for screenshots.
     let scripted = |flag: &str| std::env::args().any(|a| a == flag);
-    if scripted("--swing") || scripted("--thrust") || scripted("--draw") {
+    if scripted("--swing") || scripted("--sweep") || scripted("--thrust") || scripted("--draw") {
         use facet::combat::{ScriptedInput, WeaponKind};
         let weapon = if scripted("--thrust") { WeaponKind::Spear } else if scripted("--draw") { WeaponKind::Bow } else { WeaponKind::Sword };
         if !combat.enabled || combat.weapon != weapon {
@@ -267,6 +267,8 @@ fn auto_shot(
         let speed = 0.55 / facet::combat::HAND_SENSITIVITY * time.delta_secs();
         combat.script = Some(match weapon {
             // Move the hand up-right, grip, then sweep down-left.
+            // --sweep: out to the left, then a level cut across to the right.
+            WeaponKind::Sword if scripted("--sweep") => ScriptedInput { mouse: Vec2::new(if t < 0.0 { -1.0 } else { 1.5 }, 0.0) * speed, lmb: (0.0..0.8).contains(&t) },
             WeaponKind::Sword if t < 0.0 => ScriptedInput { mouse: Vec2::new(1.0, -1.0) * speed, lmb: false },
             WeaponKind::Sword => ScriptedInput { mouse: Vec2::new(-1.0, 1.0) * speed * 0.8, lmb: t < 1.2 },
             // Pull the spear back down-right, then let go.
@@ -274,6 +276,15 @@ fn auto_shot(
             // Flick the hand down-right while drawing, release at the peak.
             WeaponKind::Bow => ScriptedInput { mouse: if t > 0.0 && t < 0.25 { Vec2::new(0.5, 1.0) * speed * 3.0 } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.3 },
         });
+        // The camera turns with the mouse too (slowed while engaged), as it
+        // would under a real hand.
+        if let Some(s) = combat.script
+            && combat.engaged()
+        {
+            let k = fp.tuning.mouse_sensitivity * facet::combat::ENGAGED_LOOK_SCALE;
+            fp.yaw -= s.mouse.x * k;
+            fp.pitch = (fp.pitch - s.mouse.y * k).clamp(-1.5, 1.5);
+        }
     }
     let burst: u32 = arg("--burst").unwrap_or(1);
     if !shot.taken && shot.timer > 6.0 + shot.count as f32 * 0.2 {
@@ -318,7 +329,7 @@ fn spawn_player(mut commands: Commands) {
                 FirstPersonCamera,
                 Camera3d::default(),
                 Projection::Perspective(PerspectiveProjection {
-                    fov: 75f32.to_radians(),
+                    fov: FOV.to_radians(),
                     near: 0.05,
                     ..default()
                 }),
@@ -556,10 +567,12 @@ struct HandDot;
 struct ChargeBar;
 
 const RING_R: f32 = 16.0;
+/// The camera's vertical field of view (degrees).
+const FOV: f32 = 75.0;
 const DOT_R: f32 = 4.0;
 
 fn place_crosshair(
-    combat: Res<facet::combat::Combat>,
+    mut combat: ResMut<facet::combat::Combat>,
     windows: Query<&Window>,
     mut ring: Query<(&mut Node, &mut Visibility, &mut BorderColor), (With<Ring>, Without<HandDot>, Without<ChargeBar>)>,
     mut dot: Query<(&mut Node, &mut Visibility, &mut BackgroundColor), (With<HandDot>, Without<ChargeBar>)>,
@@ -571,6 +584,10 @@ fn place_crosshair(
     let shown = if combat.enabled { Visibility::Inherited } else { Visibility::Hidden };
     // Meters → pixels, so the idle dot stays inside the ring.
     let scale = (RING_R - DOT_R) / facet::combat::HAND_MAX_RADIUS;
+    // The slash flies out through the dot: match its aim ray to where the
+    // dot is drawn (pixels per m of hand offset over the focal length).
+    let focal = window.height() * 0.5 / (FOV.to_radians() * 0.5).tan();
+    combat.dot_scale = scale / focal;
     if let Ok((mut node, mut vis, mut color)) = ring.single_mut() {
         *vis = shown;
         node.left = px(center.x - RING_R);
@@ -735,7 +752,7 @@ fn sculpt(
             let color = if dig { Color::srgb(1.0, 0.4, 0.3) } else { Color::srgb(0.9, 0.9, 0.3) };
             gizmos.sphere(Isometry3d::from_translation(center), radius, color).resolution(12);
         }
-        Shape::Slash(_) => {}
+        Shape::Slash(_) | Shape::Groove(_) => {}
     }
 
     let building = building && place;

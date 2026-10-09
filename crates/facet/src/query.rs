@@ -18,7 +18,7 @@ use bevy::prelude::*;
 
 use crate::field::*;
 use crate::palette::mat;
-use crate::slash::Slash;
+use crate::slash::{Groove, Slash};
 use crate::terrain::Terrain;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +43,8 @@ pub enum Shape {
     Box { center: Vec3, half: Vec3, rotation: Quat },
     /// Sword or claw marks laid along a struck surface.
     Slash(Slash),
+    /// A stretch of the groove a slash ploughs along a surface.
+    Groove(Groove),
 }
 
 impl Shape {
@@ -58,6 +60,7 @@ impl Shape {
         match *self {
             Shape::Sphere { center, .. } | Shape::Box { center, .. } => center,
             Shape::Slash(s) => s.origin,
+            Shape::Groove(g) => g.center(),
         }
     }
 
@@ -67,6 +70,7 @@ impl Shape {
             Shape::Sphere { radius, .. } => radius,
             Shape::Box { half, .. } => half.length(),
             Shape::Slash(s) => s.bound_radius(),
+            Shape::Groove(g) => g.bound_radius(),
         }
     }
 
@@ -79,6 +83,7 @@ impl Shape {
                 q.max(Vec3::ZERO).length() + q.max_element().min(0.0)
             }
             Shape::Slash(s) => s.distance(p),
+            Shape::Groove(g) => g.distance(p),
         }
     }
 

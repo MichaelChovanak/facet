@@ -1,5 +1,6 @@
 //! Slash marks: tapered gouges carved into whatever surface a strike hits.
-//! Used with `Brush::Remove` via `Shape::Slash`.
+//! Used with `Brush::Remove` via `Shape::Slash`; a slash's continuous
+//! groove is chained from `Groove` stretches (`Shape::Groove`).
 //!
 //! Every mark lives in a local frame laid on the struck surface:
 //!   x = along the swing, y = out of the surface, z = across the swing.
@@ -106,6 +107,46 @@ impl Slash {
         // Elliptical cross-section: squash depth to width, measure, rescale.
         let e = Vec3::new(d.x, d.y * w / dep, d.z);
         (e.length() - w) * (dep / w).min(1.0)
+    }
+}
+
+/// One stretch of the groove a slash ploughs along a surface: from `a` to
+/// `b` (both on the surface), `normal` out of it, with an elliptical
+/// cross-section whose half-width and depth change evenly from end to end
+/// (so stretches chain into a groove that swells and tapers).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Groove {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub normal: Vec3,
+    /// Half-width at `a`, at `b`.
+    pub half_width: [f32; 2],
+    /// Depth at `a`, at `b`.
+    pub depth: [f32; 2],
+}
+
+impl Groove {
+    pub fn center(&self) -> Vec3 {
+        (self.a + self.b) * 0.5
+    }
+
+    pub fn bound_radius(&self) -> f32 {
+        let size = self.half_width[0].max(self.half_width[1]).max(self.depth[0]).max(self.depth[1]);
+        self.a.distance(self.b) * 0.5 + size
+    }
+
+    /// Approximate signed distance (negative inside the cut).
+    pub fn distance(&self, p: Vec3) -> f32 {
+        let ab = self.b - self.a;
+        let t = ((p - self.a).dot(ab) / ab.length_squared().max(1e-8)).clamp(0.0, 1.0);
+        let w = (self.half_width[0] + (self.half_width[1] - self.half_width[0]) * t).max(1e-3);
+        let dep = (self.depth[0] + (self.depth[1] - self.depth[0]) * t).max(1e-3);
+        let d = p - (self.a + ab * t);
+        let up = d.dot(self.normal);
+        let side = d - self.normal * up;
+        // Elliptical cross-section: squash depth to width, measure, rescale.
+        let e = (side.length_squared() + (up * w / dep).powi(2)).sqrt();
+        (e - w) * (dep / w).min(1.0)
     }
 }
 

@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--str/--dex/--vit N` (player stats, 10 = average).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--str/--dex/--vit N` (player stats, 10 = average).
 
 ## Layout
 
@@ -227,25 +227,32 @@ How stats reach the game:
 
 **STR projects the slash.** A sword's reach is its length × `carve`
 (`Combat::reach`): 1 m at STR 10, 1.4 m at STR 20, 4.6 m at STR 100.
-- **Falloff:** the slash's force flies on along the blade at `WAVE_SPEED`
-  (30 m/s): full strength out to the reach, then weakening linearly to
-  nothing over `Combat::fade` (0.5 m + half the reach; 1 m past the blade
-  at STR 10, 2.8 m at STR 100). Hits and marks out there scale with that
-  strength (`strength_at`), and land once the force has flown that far.
-- **Terrain:** each grip cuts once. Sweeping in, the slash touches far and
-  weak first, so it keeps the strongest contact and cuts there once the
-  slash stops getting stronger (or the grip ends). The steel itself cuts at
-  once and bounces back; anything past it cuts on.
-- **Mark placement:** a mark is centered on its stroke, so it's slid along
-  its length away from the wielder (`sword_mark`): a slash into the ground
-  ahead runs out from the contact instead of back past your feet. A swing
-  across the line to you (along a wall) stays centered.
-- **Aim ring:** `aim_marker` draws a ring where the blade line meets a
-  surface within range, sized like the mark a slash would leave there.
+- **Aim ray:** while gripped, the slash's force flies out along the line
+  from the eye through the hand dot (`Combat::aim_ray`), so it lands where
+  the dot is on screen. The demo keeps `Combat::dot_scale` matched to
+  where it draws the dot. While engaged the camera still turns at 0.35×,
+  so most of a swing's sweep across the world comes from the view turning
+  with the dot.
+- **Falloff:** full strength out to the reach (measured from the hand),
+  then weakening linearly to nothing over `Combat::fade` (0.5 m + half the
+  reach). The force flies at `WAVE_SPEED` (30 m/s); hits and cuts land
+  once it has got there.
+- **Groove:** where the aim ray meets terrain in range, the slash ploughs a
+  groove that follows the dot (`Stroke`, chained `Shape::Groove`
+  stretches). Its width ramps from narrow at the start up to the full STR
+  width (`GROOVE_HALF_WIDTH` × carve). Its depth follows the strength at
+  that distance. On release, or when the ray leaves the terrain or its
+  range, it runs on `GROOVE_TAIL` half-widths, tapering to a point.
+- **Hits:** what the aim ray sweeps across is hit, weaker with distance.
+  The steel itself still hits what it passes at full strength.
+- **Bounce:** the steel bounces off terrain only when no groove is under
+  way; while the force ploughs, the blade cuts on through.
+- **Aim ring:** `aim_marker` draws a ring where the aim ray meets a
+  surface within range, at the groove's full width, fainter as the force
+  weakens.
 - **Force:** `slash_trails` throws white motes (`debris::Streak`) from the
-  outer blade that fly outward along it, shrink as the force fades, and stop
-  at the first surface: faint sparks at average STR, a broad wave when
-  strong.
+  steel's tip out along the aim ray; they stop at the first surface: faint
+  sparks at average STR, a broad wave when strong.
 - **Spray:** every carve queues the material it cut away
   (`Terrain::carved`). It bursts out as particles in its own colors, so a
   big crater throws a spray of dirt and grass, and a dig does too.
