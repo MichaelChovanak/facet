@@ -1057,7 +1057,7 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         return;
     };
     if hit.distance <= SWORD_LENGTH + 0.05 {
-        let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, SWORD_MARK * c.carve);
+        let mark = sword_mark(hand_w, hit.point, hit.normal, tip_motion, SWORD_MARK * c.carve);
         world.terrain.sculpt(Shape::Slash(mark), Brush::Remove);
         c.struck_terrain = true;
         c.best_cut = None;
@@ -1068,12 +1068,25 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     if c.best_cut.is_some_and(|(best, ..)| strength <= best + 0.01) {
         c.land_best_cut();
     } else if strength >= MIN_STRENGTH {
-        let mark = Slash::new(SlashKind::Sword, hit.point, hit.normal, tip_motion, SWORD_MARK * c.carve * strength);
+        let mark = sword_mark(hand_w, hit.point, hit.normal, tip_motion, SWORD_MARK * c.carve * strength);
         c.best_cut = Some((strength, hit.distance, mark));
         if strength >= 1.0 {
             c.land_best_cut();
         }
     }
+}
+
+/// A sword's mark where its slash meets a surface. A mark is centered on
+/// its stroke, so laid on the contact it would reach back toward (and, when
+/// huge, past) the wielder; slide it along its length away from them, so it
+/// runs out from the contact the way the force flies. A swing across the
+/// line to the wielder (along a wall) stays centered.
+fn sword_mark(wielder: Vec3, point: Vec3, normal: Vec3, swing: Vec3, size: f32) -> Slash {
+    let mut mark = Slash::new(SlashKind::Sword, point, normal, swing, size);
+    let along = mark.rotation * Vec3::X;
+    let away = (point - wielder).normalize_or_zero().dot(along);
+    mark.origin += along * away * mark.length * 0.5;
+    mark
 }
 
 /// Send every gripped slash's force flying: motes along the outer blade
@@ -1316,6 +1329,17 @@ mod tests {
             let tip = hand + spear_tip_dir(off) * SPEAR_LENGTH;
             assert!(tip.x.abs() < 1e-4 && tip.y.abs() < 1e-4, "tip {tip} off the view axis");
         }
+    }
+
+    #[test]
+    fn a_huge_mark_runs_out_from_the_contact_not_back_past_the_wielder() {
+        // A huge overhead slash meets the ground 3 m ahead (swinging back
+        // toward the wielder, as a downward cut does).
+        let wielder = Vec3::new(0.0, 1.5, 0.0);
+        let mark = sword_mark(wielder, Vec3::new(0.0, 0.0, -3.0), Vec3::Y, Vec3::new(0.0, -1.0, 1.0), 8.0);
+        let cut = |z: f32| (-40..=40).any(|x| mark.distance(Vec3::new(x as f32 * 0.25, -0.3, z)) < 0.0);
+        assert!(!cut(1.0), "gouged behind the wielder");
+        assert!(cut(-8.0), "no trench out ahead");
     }
 
     #[test]

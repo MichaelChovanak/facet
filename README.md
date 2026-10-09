@@ -236,6 +236,10 @@ How stats reach the game:
   weak first, so it keeps the strongest contact and cuts there once the
   slash stops getting stronger (or the grip ends). The steel itself cuts at
   once and bounces back; anything past it cuts on.
+- **Mark placement:** a mark is centered on its stroke, so it's slid along
+  its length away from the wielder (`sword_mark`): a slash into the ground
+  ahead runs out from the contact instead of back past your feet. A swing
+  across the line to you (along a wall) stays centered.
 - **Aim ring:** `aim_marker` draws a ring where the blade line meets a
   surface within range, sized like the mark a slash would leave there.
 - **Force:** `slash_trails` throws white motes (`debris::Streak`) from the
