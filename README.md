@@ -239,15 +239,19 @@ How stats reach the game:
   once it has got there.
 - **Groove:** where the aim ray meets terrain in range, the slash ploughs a
   groove that follows the dot (`Stroke`, chained `Shape::Groove`
-  stretches). Its width ramps from narrow at the start up to the full STR
-  width (`GROOVE_HALF_WIDTH` × carve). Its depth follows the strength at
+  stretches). Its width ramps from narrow as the swing sets off (over the
+  first `GROOVE_RAMP` radians the aim turns after the grip) up to the full
+  STR width (`GROOVE_HALF_WIDTH` × carve), so whatever the swing reaches
+  mid-way is cut full width. Its depth follows the strength at
   that distance. On release, or when the ray leaves the terrain or its
   range, it runs on `GROOVE_TAIL` half-widths, tapering to a point.
 - **Cut angle:** the groove is driven in along the force's flight (from
   the steel's tip to the hit), not straight down: struck from above it
   digs down, swept low across the ground it scoops a long shallow slit,
   its entry face toward you. Only the half of the cross-section the force
-  drove into is cut.
+  drove into is cut. Up close, where the tip is beside the hit or already
+  past it (standing against a trunk), the cut leans on the aim direction
+  instead, which always enters the surface. There's no minimum range.
 - **Hits:** what the aim ray sweeps across is hit, weaker with distance.
   The steel itself still hits what it passes at full strength.
 - **Bounce:** the steel bounces off terrain only when no groove is under

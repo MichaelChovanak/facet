@@ -87,9 +87,12 @@ const MIN_STRENGTH: f32 = 0.08;
 /// and average STR; both scale with `carve`.
 const GROOVE_HALF_WIDTH: f32 = 0.15;
 const GROOVE_DEPTH: f32 = 0.28;
-/// A groove swells to full width over this many full half-widths of
-/// length, and runs on past the swing's end for as many, tapering away.
-const GROOVE_RAMP: f32 = 3.0;
+/// A slash swells to full width over the first this-many radians its aim
+/// turns through after the grip (so whatever it reaches mid-swing is cut
+/// full width)...
+const GROOVE_RAMP: f32 = 0.12;
+/// ...and its groove runs on past the swing's end for this many half-widths,
+/// tapering away.
 const GROOVE_TAIL: f32 = 3.0;
 /// Hand-dot offset (m) → aim ray slope (camera space). The demo sets it to
 /// match where it draws the dot; this is the dot at 75° FOV, 1080p.
@@ -260,8 +263,8 @@ struct Furrow {
 struct Stroke {
     /// Where it was last cut to.
     last: Option<Furrow>,
-    /// Groove length so far (m).
-    length: f32,
+    /// The latest point it reached, not yet cut to (cuts go in stretches).
+    pending: Option<Furrow>,
     /// Which way it was last running (along the surface).
     along: Vec3,
 }
@@ -321,6 +324,9 @@ pub struct Combat {
     pub dot_scale: f32,
     /// The groove this grip is ploughing.
     stroke: Stroke,
+    /// How far (rad) the aim has turned since the grip, and its last direction.
+    turned: f32,
+    prev_aim: Option<Vec3>,
     /// Blows and cuts the slash's force is still carrying out: (seconds
     /// until it gets there, what lands).
     in_flight: Vec<(f32, Landing)>,
@@ -364,6 +370,8 @@ impl Default for Combat {
             prev_swept: None,
             dot_scale: DOT_SCALE,
             stroke: Stroke::default(),
+            turned: 0.0,
+            prev_aim: None,
             in_flight: Vec::new(),
             lmb_prev: false,
             rng: Rng(0x9e37_79b9),
@@ -439,7 +447,7 @@ impl Combat {
             depth: [from.depth, to.depth],
         };
         let step = from.at.distance(to.at);
-        self.stroke.length += step;
+        self.stroke.pending = None;
         if step > 1e-4 {
             self.stroke.along = (to.at - from.at) / step;
         }
@@ -450,6 +458,11 @@ impl Combat {
     /// End the groove: it runs on a little past where the slash left it
     /// (hugging the surface), tapering to a point.
     fn finish_stroke(&mut self, terrain: &Terrain) {
+        // Cut on to wherever it got to (a narrow trunk can be crossed
+        // between stretches).
+        if let Some(p) = self.stroke.pending {
+            self.plough(p);
+        }
         let (Some(last), along) = (self.stroke.last, self.stroke.along) else { return };
         if along == Vec3::ZERO {
             self.stroke = Stroke::default();
@@ -937,6 +950,8 @@ impl Combat {
                     c.hit.clear();
                     c.struck_terrain = false;
                     c.stroke = Stroke::default();
+                    c.turned = 0.0;
+                    c.prev_aim = None;
                     c.prev_tip = None;
                 }
                 if !lmb_held && c.swing == SwingPhase::Active {
@@ -1108,6 +1123,8 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     let range = c.range();
     // The aim ray, measured from the hand (where the force sets out).
     let (eye, aim) = c.aim_ray(view);
+    c.turned += c.prev_aim.map_or(0.0, |p| p.angle_between(aim));
+    c.prev_aim = Some(aim);
     let behind = (hand_w - eye).dot(aim).max(0.0);
     let ray_end = eye + aim * (behind + range);
     let ground = world.terrain.raycast(eye, aim, behind + range);
@@ -1172,15 +1189,20 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     if c.stroke.last.is_some_and(|l| l.at.distance(hit.point) > full * 6.0 + 1.0) {
         c.finish_stroke(world.terrain);
     }
-    // Narrow at first, swelling to full width.
-    let u = (c.stroke.length / (GROOVE_RAMP * full)).clamp(0.0, 1.0);
+    // Narrow as the swing sets off, swelling to full width.
+    let u = (c.turned / GROOVE_RAMP).clamp(0.0, 1.0);
     let swell = 0.2 + 0.8 * u * u * (3.0 - 2.0 * u);
-    // The force flies from the steel's tip to here: the groove is cut that way.
-    let into = (hit.point - tip).normalize_or(-hit.normal);
+    // The force flies from the steel's tip to here: the groove is cut that
+    // way. Up close the tip can be beside the hit or past it (already in
+    // the trunk), so lean on the aim ray (which always enters the surface)
+    // the less the tip lies back along it.
+    let flight = (hit.point - tip).normalize_or(aim);
+    let w = ((flight.dot(aim) - 0.3) / 0.5).clamp(0.0, 1.0);
+    let into = aim.lerp(flight, w * w * (3.0 - 2.0 * w)).normalize_or(aim);
     let here = Furrow { at: hit.point, normal: hit.normal, into, half_width: full * swell, depth: GROOVE_DEPTH * c.carve.max(1.0) * strength * swell, d };
     // Cut in stretches of about a half-width (not every frame's sliver).
     match c.stroke.last {
-        Some(last) if last.at.distance(here.at) < (here.half_width * 0.75).max(0.08) => {}
+        Some(last) if last.at.distance(here.at) < (here.half_width * 0.75).max(0.08) => c.stroke.pending = Some(here),
         _ => c.plough(here),
     }
 }
@@ -1409,6 +1431,11 @@ mod tests {
     /// turning with it, as it does while engaged), and let go. Returns the
     /// world positions of everything carved away.
     fn plough(carve: f32, pitch: f32) -> Vec<Vec3> {
+        plough_with(carve, pitch, false)
+    }
+
+    /// `plough`, with a post (a trunk) standing just ahead of the eye.
+    fn plough_with(carve: f32, pitch: f32, post: bool) -> Vec<Vec3> {
         use crate::generate::Flat;
         use crate::mesher::MeshSettings;
         let palette = crate::palette::Palette::default();
@@ -1419,6 +1446,11 @@ mod tests {
                     terrain.load_now(IVec3::new(x, y, z), &palette);
                 }
             }
+        }
+        if post {
+            let post = Shape::Box { center: Vec3::new(0.0, 0.0, -1.3), half: Vec3::new(0.3, 1.5, 0.3), rotation: Quat::IDENTITY };
+            terrain.sculpt(post, Brush::Add(crate::palette::mat::STONE));
+            terrain.carved.clear();
         }
         let mut c = Combat { enabled: true, carve, ..default() };
         let (dt, mut yaw) = (1.0 / 60.0, 0.0f32);
@@ -1452,6 +1484,20 @@ mod tests {
         // Stronger cuts more; out of range cuts nothing.
         assert!(plough(3.0, 0.6).len() > groove.len());
         assert!(plough(1.0, 0.25).is_empty(), "cut beyond range");
+    }
+
+    #[test]
+    fn a_strong_slash_cuts_what_is_right_in_front() {
+        // Looking steeply down at ground closer than the sword's tip (as
+        // with a trunk you stand against): it still cuts.
+        assert!(!plough(4.6, 1.2).is_empty(), "nothing carved up close");
+        assert!(!plough(1.0, 1.2).is_empty(), "nothing carved up close at average STR");
+        // Swept across a trunk right in front: cut into it, at full width
+        // (the swing is under way by the time it gets there).
+        for carve in [1.0, 4.6] {
+            let cut = plough_with(carve, 0.0, true).iter().filter(|p| p.y > -1.0).count();
+            assert!(cut > 0, "STR carve {carve}: nothing cut from the trunk");
+        }
     }
 
     #[test]
