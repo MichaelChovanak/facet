@@ -846,6 +846,7 @@ fn update_combat(
     view: Option<Res<ViewAssets>>,
     mut hits: MessageWriter<CombatHit>,
 ) {
+    let _t = crate::profile::scope("combat: update_combat");
     let Ok((fp, feet)) = players.single() else { return };
     // Wield from the eye (the first-person camera; in third person the
     // camera is elsewhere but the weapon is still held from the eye).
@@ -1211,6 +1212,7 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
 /// along the aim ray to where it meets a surface (or dies away at range).
 /// Bigger with STR.
 fn slash_trails(time: Res<Time>, combat: Res<Combat>, armed: Query<&crate::armed::Armed, Without<crate::human::PlayerBody>>, mut streaks: MessageWriter<Streak>) {
+    let _t = crate::profile::scope("combat: slash_trails");
     let dt = time.delta_secs().max(1e-4);
     for c in std::iter::once(&*combat).chain(armed.iter().map(|a| &a.combat)) {
         let (Some((tip1, end1)), Some((tip0, end0))) = (c.swept, c.prev_swept) else { continue };
@@ -1240,6 +1242,7 @@ fn slash_trails(time: Res<Time>, combat: Res<Combat>, armed: Query<&crate::armed
 /// Where a slash would plough: a ring where the aim ray meets a surface
 /// within range, the groove's full width, fainter as the force weakens.
 fn aim_marker(combat: Res<Combat>, terrain: Res<Terrain>, players: Query<(&FirstPerson, &Transform)>, mut gizmos: Gizmos) {
+    let _t = crate::profile::scope("combat: aim_marker");
     let c = &*combat;
     if !c.enabled || c.weapon != WeaponKind::Sword || c.swing == SwingPhase::ParryRecovery {
         return;

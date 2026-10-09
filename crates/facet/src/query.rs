@@ -64,6 +64,25 @@ impl Shape {
         }
     }
 
+    /// An axis-aligned box (world min, max) containing the whole shape.
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        match *self {
+            Shape::Box { center, half, rotation } => {
+                let m = bevy::math::Mat3::from_quat(rotation);
+                let ext = m.x_axis.abs() * half.x + m.y_axis.abs() * half.y + m.z_axis.abs() * half.z;
+                (center - ext, center + ext)
+            }
+            Shape::Groove(g) => {
+                let size = g.half_width[0].max(g.half_width[1]).max(g.depth[0]).max(g.depth[1]);
+                (g.a.min(g.b) - size, g.a.max(g.b) + size)
+            }
+            _ => {
+                let r = self.bound_radius();
+                (self.center() - r, self.center() + r)
+            }
+        }
+    }
+
     /// Radius of a sphere that contains the whole shape.
     pub fn bound_radius(&self) -> f32 {
         match *self {
@@ -139,6 +158,63 @@ pub struct RayHit {
     pub distance: f32,
 }
 
+/// One chunk's part of a `sculpt`: apply the brush to its local samples
+/// `l0..=l1`. Material carved away from the samples this chunk owns (its
+/// interior, so each is counted once) goes on `carved`. Returns whether
+/// anything changed.
+#[allow(clippy::too_many_arguments)]
+fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, l1: IVec3, shape: &Shape, brush: Brush, stone: StoneId, s: f32, carved: &mut Vec<(Vec3, MaterialId)>) -> bool {
+    const EMPTIEST: i8 = -127;
+    // Nothing in an all-air chunk can be carved further or painted.
+    if let ChunkData::Uniform { density, material: AIR } = **data
+        && density <= EMPTIEST
+        && matches!(brush, Brush::Remove | Brush::Paint(_))
+    {
+        return false;
+    }
+    let mut changed = false;
+    for y in l0.y..=l1.y {
+        for z in l0.z..=l1.z {
+            for x in l0.x..=l1.x {
+                let l = IVec3::new(x, y, z);
+                let (q, m) = data.get(l);
+                match brush {
+                    Brush::Remove if q <= EMPTIEST => continue,
+                    Brush::Paint(_) if m == AIR => continue,
+                    _ => {}
+                }
+                let world = (origin + l).as_vec3() * s;
+                let dist = shape.distance(world); // meters, <0 inside
+                let inside = -dist / s; // voxels, >0 inside
+                let d = dequantize(q);
+                let (nd, nm) = match brush {
+                    // Only recolor samples the shape actually covers; neighbours outside
+                    // it keep their material so color doesn't bleed onto the ground.
+                    Brush::Add(mat) | Brush::Block { material: mat } => (d.max(inside), if inside > 0.0 { mat } else { m }),
+                    Brush::Remove => (d.min(-inside), m),
+                    Brush::Paint(mat) => (d, if inside > 0.0 && m != AIR { mat } else { m }),
+                };
+                let nq = quantize(nd);
+                if (nq, nm) != (q, m) {
+                    let home = l.cmplt(IVec3::splat(CHUNK)).all();
+                    if home && q > 0 && nq <= 0 && m != AIR {
+                        carved.push((world, m));
+                    }
+                    std::sync::Arc::make_mut(data).set(l, nq, nm);
+                    changed = true;
+                }
+                // Space the shape covers becomes this stone (or, for a plain
+                // fill, stops being masonry).
+                if matches!(brush, Brush::Block { .. } | Brush::Add(_)) && dist < 0.0 && data.stone(l) != stone {
+                    std::sync::Arc::make_mut(data).set_stone(l, stone);
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Contact {
     /// Unit vector pushing the capsule out of the surface.
@@ -149,12 +225,18 @@ pub struct Contact {
 impl Terrain {
     /// Apply a brush over a shape. Returns false (and changes nothing) if
     /// part of the shape is in unloaded terrain.
+    ///
+    /// Works chunk by chunk over the shape's bounds (every chunk holding a
+    /// copy of a sample there edits its own copy the same way, big edits on
+    /// all cores), skipping what the brush can't change without evaluating
+    /// the shape: air that's already as empty as it gets, for a carve.
     pub fn sculpt(&mut self, shape: Shape, brush: Brush) -> bool {
+        let _t = crate::profile::scope("sculpt");
         let s = self.voxel_size();
-        let c = shape.center() / s;
-        let reach = shape.bound_radius() / s + DENSITY_RANGE + 1.0;
-        let min = (c - reach).floor().as_ivec3();
-        let max = (c + reach).ceil().as_ivec3();
+        let (lo, hi) = shape.bounds();
+        let pad = DENSITY_RANGE + 1.0;
+        let min = (lo / s - pad).floor().as_ivec3();
+        let max = (hi / s + pad).ceil().as_ivec3();
         if !self.is_loaded(min, max) {
             return false;
         }
@@ -162,52 +244,52 @@ impl Terrain {
             Brush::Block { .. } => self.new_stone(),
             _ => NO_STONE,
         };
-        let mut writes = Vec::new();
-        for y in min.y..=max.y {
-            for z in min.z..=max.z {
-                for x in min.x..=max.x {
-                    let g = IVec3::new(x, y, z);
-                    let Some((q, m)) = self.sample(g) else { continue };
-                    let world = g.as_vec3() * s;
-                    let dist = shape.distance(world); // meters, <0 inside
-                    let inside = -dist / s; // voxels, >0 inside
-                    let d = dequantize(q);
-                    let (nd, nm) = match brush {
-                        // Only recolor samples the shape actually covers; neighbours outside
-                        // it keep their material so color doesn't bleed onto the ground.
-                        Brush::Add(mat) | Brush::Block { material: mat } => (d.max(inside), if inside > 0.0 { mat } else { m }),
-                        Brush::Remove => (d.min(-inside), m),
-                        Brush::Paint(mat) => (d, if inside > 0.0 && m != AIR { mat } else { m }),
-                    };
-                    // Space the shape covers becomes this stone (or, for a plain
-                    // fill, stops being masonry).
-                    let owner = match brush {
-                        Brush::Block { .. } | Brush::Add(_) if dist < 0.0 => Some(stone),
-                        _ => None,
-                    };
-                    writes.push((g, quantize(nd), nm, owner));
+        // A chunk stores local samples 0..=CHUNK, so the one below a box edge
+        // can hold a copy too.
+        let (c0, c1) = (chunk_of(min - IVec3::ONE), chunk_of(max));
+        let mut jobs: Vec<(IVec3, &mut crate::terrain::Slot, IVec3, IVec3)> = self
+            .chunks
+            .iter_mut()
+            .filter(|(c, _)| c.cmpge(c0).all() && c.cmple(c1).all())
+            .filter_map(|(&c, slot)| {
+                let origin = chunk_origin(c);
+                let (l0, l1) = ((min - origin).max(IVec3::ZERO), (max - origin).min(IVec3::splat(CHUNK)));
+                (!l0.cmpgt(l1).any()).then_some((c, slot, l0, l1))
+            })
+            .collect();
+        let run = |(c, slot, l0, l1): &mut (IVec3, &mut crate::terrain::Slot, IVec3, IVec3)| {
+            let mut carved = Vec::new();
+            let changed = sculpt_chunk(&mut slot.data, chunk_origin(*c), *l0, *l1, &shape, brush, stone, s, &mut carved);
+            (*c, changed, carved)
+        };
+        // Big edits (a strong slash's groove) spread over the cores, a chunk each.
+        let volume = (max - min + IVec3::ONE).as_vec3().element_product();
+        let results: Vec<(IVec3, bool, Vec<(Vec3, MaterialId)>)> = if jobs.len() > 1 && volume > 40_000.0 {
+            let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+            pool.scope(|scope| {
+                for job in jobs.iter_mut() {
+                    scope.spawn(async move { run(job) });
                 }
-            }
-        }
-        let s = self.voxel_size();
+            })
+        } else {
+            jobs.iter_mut().map(run).collect()
+        };
+        drop(jobs);
         let mut carved = Vec::new();
-        for (g, nq, nm, owner) in writes {
-            if let Some((q, m)) = self.sample(g)
-                && (q, m) != (nq, nm)
-            {
-                if q > 0 && nq <= 0 && m != AIR {
-                    carved.push((g.as_vec3() * s, m));
-                }
-                self.set_sample(g, nq, nm);
-            }
-            if let Some(owner) = owner {
-                self.set_stone(g, owner);
+        for (c, changed, mut cut) in results {
+            carved.append(&mut cut);
+            if changed && let Some(slot) = self.chunks.get_mut(&c) {
+                slot.edited = true;
+                slot.version = self.next_version;
+                self.next_version += 1;
+                self.dirty.insert(c);
             }
         }
         if !carved.is_empty() {
             self.carved.push(Debris { samples: carved });
         }
         if brush == Brush::Remove {
+            let _t = crate::profile::scope("sculpt: floating");
             self.drop_floating(min, max);
         }
         true
@@ -230,34 +312,67 @@ impl Terrain {
 
     fn drop_floating_in(&mut self, min: IVec3, max: IVec3, anchored: &mut HashSet<IVec3>, boxes: &mut Vec<(IVec3, IVec3)>) -> usize {
         let mut dropped = 0;
-        for y in min.y..=max.y {
-            for z in min.z..=max.z {
-                for x in min.x..=max.x {
-                    let g = IVec3::new(x, y, z);
-                    if anchored.contains(&g) {
+        for g in self.loose_candidates(min, max) {
+            if anchored.contains(&g) {
+                continue;
+            }
+            // (An earlier piece may have taken it.)
+            match self.sample(g) {
+                Some((q, m)) if q > SLIVER && !mat::is_ground(m) => {}
+                _ => continue,
+            }
+            match self.flood_piece(g) {
+                Ok(piece) => {
+                    let s = self.voxel_size();
+                    let (lo, hi) = piece.iter().fold((g, g), |(lo, hi), (p, _)| (lo.min(*p), hi.max(*p)));
+                    boxes.push((lo - CRUMB_MARGIN, hi + CRUMB_MARGIN));
+                    for &(p, m) in &piece {
+                        self.set_sample(p, quantize(-1.0), m);
+                    }
+                    self.debris.push(Debris { samples: piece.into_iter().map(|(p, m)| (p.as_vec3() * s, m)).collect() });
+                    dropped += 1;
+                }
+                Err(seen) => anchored.extend(seen),
+            }
+        }
+        dropped
+    }
+
+    /// Samples in the box that could belong to a floating piece: solid (past
+    /// a sliver) and not ground. Scans each chunk's own samples directly;
+    /// chunks of nothing but air or ground are skipped whole.
+    fn loose_candidates(&self, min: IVec3, max: IVec3) -> Vec<IVec3> {
+        let loose = |q: i8, m: MaterialId| q > SLIVER && !mat::is_ground(m);
+        let mut out = Vec::new();
+        let (c0, c1) = (chunk_of(min), chunk_of(max));
+        for cy in c0.y..=c1.y {
+            for cz in c0.z..=c1.z {
+                for cx in c0.x..=c1.x {
+                    let c = IVec3::new(cx, cy, cz);
+                    let Some(slot) = self.chunks.get(&c) else { continue };
+                    if let ChunkData::Uniform { density, material } = *slot.data
+                        && !loose(density, material)
+                    {
                         continue;
                     }
-                    match self.sample(g) {
-                        Some((q, m)) if q > SLIVER && !mat::is_ground(m) => {}
-                        _ => continue,
-                    }
-                    match self.flood_piece(g) {
-                        Ok(piece) => {
-                            let s = self.voxel_size();
-                            let (lo, hi) = piece.iter().fold((g, g), |(lo, hi), (p, _)| (lo.min(*p), hi.max(*p)));
-                            boxes.push((lo - CRUMB_MARGIN, hi + CRUMB_MARGIN));
-                            for &(p, m) in &piece {
-                                self.set_sample(p, quantize(-1.0), m);
+                    // This chunk's own samples (its interior) in the box.
+                    let origin = chunk_origin(c);
+                    let (l0, l1) = ((min - origin).max(IVec3::ZERO), (max - origin).min(IVec3::splat(CHUNK - 1)));
+                    for y in l0.y..=l1.y {
+                        for z in l0.z..=l1.z {
+                            for x in l0.x..=l1.x {
+                                let l = IVec3::new(x, y, z);
+                                let (q, m) = slot.data.get(l);
+                                if loose(q, m) {
+                                    out.push(origin + l);
+                                }
                             }
-                            self.debris.push(Debris { samples: piece.into_iter().map(|(p, m)| (p.as_vec3() * s, m)).collect() });
-                            dropped += 1;
                         }
-                        Err(seen) => anchored.extend(seen),
                     }
                 }
             }
         }
-        dropped
+        out
     }
 
     /// The solid piece holding `start`: all its samples, or `Err` with what

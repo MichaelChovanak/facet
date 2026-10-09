@@ -55,8 +55,8 @@ pub struct Terrain {
     pub carved: Vec<Debris>,
     pub settings: MeshSettings,
     pub(crate) generator: Arc<dyn Generator>,
-    dirty: HashSet<IVec3>,
-    next_version: u64,
+    pub(crate) dirty: HashSet<IVec3>,
+    pub(crate) next_version: u64,
     next_stone: StoneId,
 }
 
@@ -393,6 +393,7 @@ fn stream(
     palette: Res<Palette>,
     anchors: Query<&GlobalTransform, With<StreamAnchor>>,
 ) {
+    let _t = crate::profile::scope("terrain: stream");
     let Some(anchor) = anchors.iter().next() else { return };
     let anchor = anchor.translation();
     let center = terrain.chunk_at(anchor);
@@ -589,6 +590,7 @@ pub fn add_skirts(mesh: &mut ChunkMesh, chunk: IVec3, voxel: f32) {
 }
 
 fn finish_gen(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
+    let _t = crate::profile::scope("terrain: finish_gen");
     let mut done = Vec::new();
     for (c, task) in jobs.generating.iter_mut() {
         if let Some(data) = block_on(poll_once(task)) {
@@ -605,6 +607,7 @@ fn finish_gen(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
 }
 
 fn start_meshing(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: Res<TerrainConfig>, palette: Res<Palette>) {
+    let _t = crate::profile::scope("terrain: start_meshing");
     if terrain.dirty.is_empty() {
         return;
     }
@@ -663,6 +666,7 @@ fn finish_mesh(
     material: Res<TerrainMaterial>,
     config: Res<TerrainConfig>,
 ) {
+    let _t = crate::profile::scope("terrain: finish_mesh");
     let center = jobs.anchor.unwrap_or_default();
     let cr = config.collision_radius(terrain.voxel_size());
     let mut done = Vec::new();
@@ -697,6 +701,7 @@ fn finish_mesh(
 }
 
 fn finish_coarse(mut commands: Commands, mut jobs: ResMut<Jobs>, mut meshes: ResMut<Assets<Mesh>>, material: Res<TerrainMaterial>) {
+    let _t = crate::profile::scope("terrain: finish_coarse");
     let mut done = Vec::new();
     for (key, task) in jobs.coarse.iter_mut() {
         if let Some(mesh) = block_on(poll_once(task)) {
@@ -717,6 +722,7 @@ fn finish_coarse(mut commands: Commands, mut jobs: ResMut<Jobs>, mut meshes: Res
 }
 
 fn finish_colliders(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
+    let _t = crate::profile::scope("terrain: finish_colliders");
     let mut done = Vec::new();
     for (c, (version, task)) in jobs.colliders.iter_mut() {
         if let Some(tris) = block_on(poll_once(task)) {

@@ -27,6 +27,7 @@
 //! - `trees`      procedural trees grown into the density field (`Forest` generator)
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
 //! - `stats`      STR / DEX / VIT and health
+//! - `profile`    wall-clock scopes for benchmarks
 
 pub mod armed;
 pub mod atmosphere;
@@ -38,6 +39,7 @@ pub mod generate;
 pub mod human;
 pub mod lowpoly;
 pub mod mesher;
+pub mod profile;
 pub mod palette;
 pub mod player;
 pub mod query;

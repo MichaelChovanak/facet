@@ -82,6 +82,7 @@ fn setup(mut assets: ResMut<DebrisAssets>, mut meshes: ResMut<Assets<Mesh>>, mut
 /// Pieces of terrain that came loose, and material cut away by a carve,
 /// burst in their materials' colors.
 fn loose_terrain(mut terrain: ResMut<Terrain>, palette: Res<Palette>, mut bursts: MessageWriter<Burst>) {
+    let _t = crate::profile::scope("debris: loose_terrain");
     let voxel = terrain.voxel_size();
     let mut pieces = std::mem::take(&mut terrain.debris);
     pieces.append(&mut terrain.carved);
@@ -92,6 +93,7 @@ fn loose_terrain(mut terrain: ResMut<Terrain>, palette: Res<Palette>, mut bursts
 
 /// Turn every burst into particles.
 fn burst(mut commands: Commands, mut bursts: MessageReader<Burst>, mut assets: ResMut<DebrisAssets>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let _t = crate::profile::scope("debris: burst");
     for b in bursts.read() {
         let n = b.points.len();
         if n == 0 {
@@ -127,6 +129,7 @@ fn burst(mut commands: Commands, mut bursts: MessageReader<Burst>, mut assets: R
 }
 /// Send a slash's force flying out as motes.
 fn streak(mut commands: Commands, mut streaks: MessageReader<Streak>, assets: Res<DebrisAssets>) {
+    let _t = crate::profile::scope("debris: streak");
     for s in streaks.read() {
         let Some(&(first, _)) = s.points.first() else { continue };
         let mut rng = Rng((hash(first) * 1e6) as u32 | 1);
@@ -146,6 +149,7 @@ fn streak(mut commands: Commands, mut streaks: MessageReader<Streak>, assets: Re
 
 /// Fall, bounce off the terrain, tumble, and shrink away at the end.
 fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Query<(Entity, &mut Particle, &mut Transform)>) {
+    let _t = crate::profile::scope("debris: fly");
     let dt = time.delta_secs().min(0.05);
     for (e, mut p, mut tf) in &mut q {
         p.life -= dt;

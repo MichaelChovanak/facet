@@ -39,6 +39,13 @@ fn main() {
         app.insert_resource(Bench { secs, ..default() });
         app.add_systems(Update, bench);
     }
+    // --bench-slash SECS: slash back and forth across fresh ground (at the
+    // --str given), then print frame-time stats and where the time went.
+    if let Some(secs) = arg::<f32>("--bench-slash") {
+        app.insert_resource(SlashBench { secs, ..default() });
+        app.add_systems(Update, bench_slash);
+        app.add_systems(Last, |_: Option<Res<SlashBench>>| facet::profile::end_frame());
+    }
     if let Some(path) = arg::<String>("--shot") {
         app.insert_resource(AutoShot { path, timer: 0.0, taken: false, count: 0 });
         app.add_systems(Update, auto_shot);
@@ -47,7 +54,7 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "facet".into(),
-                present_mode: if arg::<f32>("--bench").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
+                present_mode: if arg::<f32>("--bench").is_some() || arg::<f32>("--bench-slash").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
                 ..default()
             }),
             ..default()
@@ -176,6 +183,77 @@ fn bench(time: Res<Time>, mut b: ResMut<Bench>, mut players: Query<(&mut FirstPe
         };
         stats("still", &b.still);
         stats("flying", &b.flying);
+        exit.write(AppExit::Success);
+    }
+}
+
+#[derive(Resource, Default)]
+struct SlashBench {
+    secs: f32,
+    timer: f32,
+    frames: Vec<f32>,
+    /// Most particles alive at once.
+    particles: usize,
+}
+
+/// Wait 4 s for the world to load, then slash for `secs`: each second, wind
+/// the hand out to one side and sweep a gripped slash across to the other
+/// (the camera turning with it), alternating sides and turning a little
+/// each time so it keeps finding fresh ground.
+fn bench_slash(
+    time: Res<Time>,
+    mut b: ResMut<SlashBench>,
+    mut combat: ResMut<facet::combat::Combat>,
+    mut players: Query<&mut FirstPerson>,
+    particles: Query<(), With<facet::debris::Particle>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use facet::combat::{ENGAGED_LOOK_SCALE, HAND_SENSITIVITY, ScriptedInput, WeaponKind};
+    let Some(mut fp) = players.iter_mut().find(|p| p.placed) else { return };
+    let dt = time.delta_secs();
+    b.timer += dt;
+    if b.timer < 4.0 {
+        fp.pitch = -0.35;
+        return;
+    }
+    if b.frames.is_empty() {
+        facet::profile::enable();
+        combat.enabled = true;
+        combat.equip(WeaponKind::Sword);
+    }
+    b.frames.push(dt);
+    b.particles = b.particles.max(particles.iter().count());
+    let t = b.timer - 4.0;
+    let (n, f) = (t.floor(), t.fract());
+    let side = if n as i32 % 2 == 0 { 1.0 } else { -1.0 };
+    let speed = 0.55 / HAND_SENSITIVITY * dt;
+    let input = match f {
+        f if f < 0.25 => ScriptedInput { mouse: Vec2::new(-side * 2.0, 0.0) * speed, lmb: false },
+        f if f < 0.85 => ScriptedInput { mouse: Vec2::new(side * 1.5, 0.0) * speed, lmb: true },
+        _ => ScriptedInput { mouse: Vec2::ZERO, lmb: false },
+    };
+    if input.lmb {
+        fp.yaw -= input.mouse.x * fp.tuning.mouse_sensitivity * ENGAGED_LOOK_SCALE;
+    } else if f >= 0.85 {
+        fp.yaw += 0.6 * dt / 0.15 * side;
+    }
+    combat.script = Some(input);
+    if t > b.secs {
+        let mut v = b.frames.clone();
+        v.sort_by(f32::total_cmp);
+        let avg = v.iter().sum::<f32>() / v.len() as f32;
+        let p99 = v[(v.len() as f32 * 0.99) as usize..].first().copied().unwrap_or(0.0);
+        println!(
+            "BENCH slash (STR {}): {} frames, avg {:.2} ms ({:.0} fps), p99 {:.2} ms, worst {:.2} ms, peak particles {}",
+            arg::<u32>("--str").unwrap_or(10),
+            v.len(),
+            avg * 1e3,
+            1.0 / avg,
+            p99 * 1e3,
+            v.last().unwrap() * 1e3,
+            b.particles
+        );
+        print!("{}", facet::profile::report(v.len()));
         exit.write(AppExit::Success);
     }
 }
