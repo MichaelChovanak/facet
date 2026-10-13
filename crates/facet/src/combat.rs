@@ -255,11 +255,14 @@ pub struct Fist {
     /// This punch's strength (a tap .. a full charge).
     power: f32,
     struck: bool,
+    /// Where the dot was (in ring radii, at most 2) while it wound: the
+    /// wind-up leans with it. Kept through the punch.
+    lean: Vec2,
 }
 
 impl Default for Fist {
     fn default() -> Self {
-        Self { phase: StabPhase::Idle, out: 0.0, kind: PunchKind::Jab, sweep: Vec2::X, held: false, winding: 0.0, wind: 0.0, timer: 0.0, from: 0.0, power: 0.0, struck: false }
+        Self { phase: StabPhase::Idle, out: 0.0, kind: PunchKind::Jab, sweep: Vec2::X, held: false, winding: 0.0, wind: 0.0, timer: 0.0, from: 0.0, power: 0.0, struck: false, lean: Vec2::ZERO }
     }
 }
 
@@ -804,16 +807,22 @@ pub fn fist_pose(c: &Combat, i: usize) -> Vec3 {
     let f = &c.fists[i];
     let side = if i == 0 { -1.0 } else { 1.0 };
     let guard = Vec3::new(0.19 * side, -0.22, -0.36);
+    if f.out < 0.0 {
+        // Wound back: drawn in by how much is stored, and leaning away from
+        // the dot (toward where a hook's sweep would start). Both follow
+        // the dot smoothly, whichever punch it picks.
+        let wound = -f.out;
+        let l = f.lean;
+        let u = ((l.length() - 0.4) / 0.9).clamp(0.0, 1.0);
+        let back = Vec3::new(0.04 * side, -0.03, 0.1).lerp(Vec3::new(0.0, -0.02, 0.08), u * u * (3.0 - 2.0 * u));
+        let shift = -l.extend(0.0) * 0.07 * (wound * 3.0).min(1.0) * (0.4 + 0.6 * wound);
+        return guard + back * wound + shift;
+    }
     if f.kind == PunchKind::Jab {
-        let wound = Vec3::new(0.04 * side, -0.03, 0.1);
         let strike = Vec3::new(0.04 * side, -0.08, -FIST_EXTEND);
-        return if f.out < 0.0 { guard + wound * -f.out } else { guard.lerp(strike, f.out) };
+        return guard.lerp(strike, f.out);
     }
     let sweep = f.sweep.extend(0.0);
-    if f.out < 0.0 {
-        // Drawn back toward where the sweep will start.
-        return guard + (-sweep * 0.12 + Vec3::new(0.0, -0.02, 0.08)) * -f.out;
-    }
     let arc = |s: f32| {
         let a = (2.0 * s - 1.0) * HOOK_ARC;
         Vec3::new(0.0, -0.12, -0.05) + (Vec3::NEG_Z * a.cos() + sweep * a.sin()) * 0.5
@@ -1268,6 +1277,7 @@ fn fists_step(c: &mut Combat, held: [bool; 2], dt: f32, world: &mut Strikes, vie
                 // (Followed live, so the wind-up shows what's coming.)
                 f.kind = c.punch_kind(i);
                 f.sweep = sweep;
+                f.lean = (c.hand_offset / HAND_MAX_RADIUS).clamp_length_max(2.0);
                 if !down {
                     f.phase = StabPhase::Thrusting;
                     f.timer = 0.0;
@@ -1990,6 +2000,35 @@ mod tests {
         // And mirrored for the left.
         assert_eq!(kind(0, OUT_RIGHT), PunchKind::Hook);
         assert_eq!(kind(0, OUT_LEFT), PunchKind::Backhand);
+    }
+
+    #[test]
+    fn the_wound_fist_follows_the_dot_smoothly_across_jab_and_hook() {
+        let view = GlobalTransform::IDENTITY;
+        let mut terrain = Terrain::new(std::sync::Arc::new(crate::generate::Flat { height: -30.0 }), crate::mesher::MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
+        let mut c = Combat { enabled: true, ..default() };
+        c.equip(WeaponKind::Fists);
+        let (mut prev, mut worst, mut kinds) = (None, 0.0f32, Vec::new());
+        // Charge the right fist, then sweep the dot slowly from far left,
+        // through the ring, out to the far right.
+        for frame in 0..140 {
+            let mouse = match frame {
+                0..40 => Vec2::new(-10.0, 0.0),
+                40..140 => Vec2::new(8.0, 0.0),
+                _ => Vec2::ZERO,
+            };
+            let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+            let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
+            c.step(WieldInput { mouse, rmb: true, ..default() }, 1.0 / 60.0, &view, &mut world);
+            let at = fist_pose(&c, 1);
+            if frame > 30 {
+                worst = worst.max(prev.map_or(0.0, |p: Vec3| p.distance(at)));
+                kinds.push(c.punch_kind(1));
+            }
+            prev = Some(at);
+        }
+        assert!(kinds.contains(&PunchKind::Hook) && kinds.contains(&PunchKind::Jab) && kinds.contains(&PunchKind::Backhand), "{kinds:?}");
+        assert!(worst < 0.01, "the fist jumped {worst:.3} m in a frame");
     }
 
     #[test]
