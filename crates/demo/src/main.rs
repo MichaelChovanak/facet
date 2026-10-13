@@ -334,16 +334,16 @@ fn auto_shot(
         }
         *felled = true;
     }
-    // --swing / --thrust / --draw / --punch: scripted sword / spear / bow /
-    // fists use, for screenshots.
+    // --swing / --thrust / --draw / --punch / --hook / --backhand: scripted
+    // sword / spear / bow / fists use, for screenshots.
     let scripted = |flag: &str| std::env::args().any(|a| a == flag);
-    if scripted("--swing") || scripted("--sweep") || scripted("--thrust") || scripted("--draw") || scripted("--punch") {
+    if ["--swing", "--sweep", "--thrust", "--draw", "--punch", "--hook", "--backhand"].iter().any(|f| scripted(f)) {
         use facet::combat::{ScriptedInput, WeaponKind};
         let weapon = if scripted("--thrust") {
             WeaponKind::Spear
         } else if scripted("--draw") {
             WeaponKind::Bow
-        } else if scripted("--punch") {
+        } else if scripted("--punch") || scripted("--hook") || scripted("--backhand") {
             WeaponKind::Fists
         } else {
             WeaponKind::Sword
@@ -365,8 +365,13 @@ fn auto_shot(
             WeaponKind::Spear => ScriptedInput { mouse: if t > 0.0 && t < 0.4 { Vec2::new(0.6, 1.0) * speed } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.5, rmb: false },
             // Flick the hand down-right while drawing, release at the peak.
             WeaponKind::Bow => ScriptedInput { mouse: if t > 0.0 && t < 0.25 { Vec2::new(0.5, 1.0) * speed * 3.0 } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.3, rmb: false },
-            // A wound-up left, a right jab, then a wound-up right.
-            WeaponKind::Fists => ScriptedInput { mouse: Vec2::ZERO, lmb: (0.0..0.35).contains(&t), rmb: (0.5..0.55).contains(&t) || (0.8..1.15).contains(&t) },
+            // --punch: a charged left jab. --hook: a right hook (dot dragged
+            // left). --backhand: a right backhand (dot dragged right).
+            WeaponKind::Fists if scripted("--hook") || scripted("--backhand") => {
+                let dir = if scripted("--hook") { -1.0 } else { 1.0 };
+                ScriptedInput { mouse: if (0.0..0.2).contains(&t) { Vec2::new(dir * 3.0, 0.0) * speed } else { Vec2::ZERO }, lmb: false, rmb: (0.0..0.42).contains(&t) }
+            }
+            WeaponKind::Fists => ScriptedInput { mouse: Vec2::ZERO, lmb: (0.0..0.5).contains(&t), rmb: false },
         });
         // The camera turns with the mouse too (slowed while engaged), as it
         // would under a real hand.
@@ -684,7 +689,14 @@ fn place_crosshair(
         *vis = shown;
         node.left = px(center.x - RING_R);
         node.top = px(center.y - RING_R);
-        *color = BorderColor::all(if combat.technique_ready() { Color::srgb(0.3, 1.0, 0.4) } else { Color::srgba(1.0, 1.0, 1.0, 0.5) });
+        *color = BorderColor::all(if combat.technique_ready() {
+            Color::srgb(0.3, 1.0, 0.4)
+        } else if combat.fist_hook_ready() {
+            // Let go now for a hook / backhand.
+            Color::srgb(1.0, 0.6, 0.2)
+        } else {
+            Color::srgba(1.0, 1.0, 1.0, 0.5)
+        });
     }
     if let Ok((mut node, mut vis, mut color)) = dot.single_mut() {
         *vis = shown;

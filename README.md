@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` (scripted sword swing, spear thrust, bow shot, a left, a right jab and a right), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
 
 ## Layout
 
@@ -268,15 +268,28 @@ How stats reach the game:
 
 **Fists** (key 4). LMB throws the left fist, RMB the right; each works
 like the spear (`fists_step`):
-- **Wind-up:** hold to wind it back, further the longer it's held
-  (`FIST_WIND_TIME`, 0.35 s) or the further the dot is dragged out; release
-  to punch at the crosshair. A tap is a quick jab (`FIST_JAB`, 45% power).
-- **Reach:** `FIST_REACH` 0.9 m from the eye at STR 10, so you have to be
-  right in front of the target. STR projects it like a slash (×`carve`),
-  then it fades over 0.2 m + 0.3 × reach.
-- **Damage:** 0.6 × a sword blow at full wind-up (× power, × strength
-  there); a full wind-up counts as a technique hit.
-- **Terrain:** a small round crater (`FIST_CRATER` 0.3 m × carve × strength).
+- **Charge:** hold to store strength. The fist winds back as it charges,
+  full after `FIST_CHARGE_TIME` (0.9 s); a tap has `FIST_TAP` (40%). Stored
+  strength scales damage, and a full charge carries the punch 25% further
+  (`FIST_CHARGE_REACH`) and counts as a technique hit.
+- **The dot picks the punch** at release (`Combat::punch_kind`; the ring
+  turns orange once it's out):
+  - **Jab** (dot inside the ring): straight out at the crosshair. The
+    longest reach (`JAB_REACH` 1.15×), the least damage (`JAB_DAMAGE` 0.5 ×
+    a sword blow), and only the first thing on its line is hit. In terrain
+    it knocks a small round dent (`FIST_CRATER` 0.17 m × carve × strength).
+  - **Hook** (dot out across the body, e.g. right fist with the dot left)
+    and **backhand** (dot out on the fist's own side): the fist swings
+    round in an arc toward the dot. Its force sweeps a cone ±`HOOK_SPREAD`
+    (43°) across the crosshair: everything in it is hit hardest
+    (`HOOK_DAMAGE` 0.85) and knocked along the sweep, and ground it crosses
+    is scooped out in an arc. It has the shortest reach (`HOOK_REACH`
+    0.8×, just past the fist). A backhand is the same blow; only the
+    fist's path differs (it crosses the body first, then sweeps out). A dot
+    pulled up or down is a hook in that direction.
+- **Reach:** from `FIST_REACH` 0.9 m from the eye at STR 10, so you have to
+  be right in front of the target. STR projects it like a slash
+  (×`carve`), then it fades over 0.2 m + 0.3 × reach.
 - **Body:** both arms reach their fists (`fist_pose`, `solve_arm_to`), and a
   punch turns that shoulder into it.
 

@@ -21,11 +21,14 @@
 //!   center as the spear drives forward); inside, the attack is cancelled.
 //!   Holding through recovery charges again.
 //! - **Fists.** LMB is the left fist, RMB the right; each works like the
-//!   spear. Hold to wind it back (longer, or dragging the dot out, winds
-//!   further), release to punch at the crosshair: a tap is a quick jab, a
-//!   full wind-up hits hardest. The reach is short (`FIST_REACH`: you have
-//!   to be right in front of the target) unless STR projects it, and what
-//!   it meets in terrain gets a small round crater.
+//!   spear. Hold to store strength (the fist winds back), release to punch:
+//!   longer hits harder and carries a little further. The dot picks the
+//!   punch: inside the ring, a jab straight at the crosshair (longest reach,
+//!   least damage, one target, a small round dent); outside, a hook (dot
+//!   across the body) or backhand (dot on the fist's side) that sweeps a
+//!   cone toward the dot (hardest, shortest, everything in it, an arc
+//!   scooped out). The reach is short (`FIST_REACH`: you have to be right
+//!   in front of the target) unless STR projects it.
 //! - **Bow.** Hold LMB to draw, release to loose an arrow whose speed and
 //!   damage scale with the draw; it arcs under gravity.
 //!
@@ -152,21 +155,41 @@ const SPEAR_STAB: StabSpec = StabSpec {
 const FIST_REACH: f32 = 0.9;
 /// How far the fist itself travels out from the eye.
 const FIST_EXTEND: f32 = 0.62;
-/// Holding this long winds a fist all the way back.
-const FIST_WIND_TIME: f32 = 0.35;
+/// Holding this long stores a punch's full strength (and winds it all the
+/// way back)...
+const FIST_CHARGE_TIME: f32 = 0.9;
+/// ...from this much of it on a tap.
+const FIST_TAP: f32 = 0.4;
+/// A full charge also carries a punch this much further.
+const FIST_CHARGE_REACH: f32 = 0.25;
 const FIST_THRUST_TIME: f32 = 0.09;
+/// A hook's (or backhand's) sweep takes longer.
+const FIST_HOOK_TIME: f32 = 0.15;
 const FIST_LINGER_TIME: f32 = 0.05;
 const FIST_RECOVER_TIME: f32 = 0.16;
-/// A punch lands once the fist is this far out.
+/// A jab lands once the fist is this far out.
 const FIST_CONTACT: f32 = 0.7;
-/// Damage of a fully wound punch, relative to a sword blow; a tap jab
-/// does `FIST_JAB` of that.
-const FIST_DAMAGE: f32 = 0.6;
-const FIST_JAB: f32 = 0.45;
-/// Reach around the punch's line (beyond the target's own radius).
+/// Damage at full charge, relative to a sword blow: a jab, a hook.
+const JAB_DAMAGE: f32 = 0.5;
+const HOOK_DAMAGE: f32 = 0.85;
+/// Reach, relative to `FIST_REACH`: a jab carries a little further, a hook
+/// barely past the fist.
+const JAB_REACH: f32 = 1.15;
+const HOOK_REACH: f32 = 0.8;
+/// A hook's cone: how far (rad) it sweeps to each side of the crosshair,
+/// and how far it spreads out of its plane.
+const HOOK_SPREAD: f32 = 0.75;
+const HOOK_THICKNESS: f32 = 0.3;
+/// Rays a hook casts across its cone into terrain.
+const HOOK_RAYS: usize = 9;
+/// A hook's scoop half-width (m) at full strength and average STR.
+const HOOK_SCOOP: f32 = 0.15;
+/// The fist's arc through a hook (rad to each side).
+const HOOK_ARC: f32 = 1.0;
+/// Reach around the jab's line (beyond the target's own radius).
 const FIST_HIT_MARGIN: f32 = 0.15;
-/// A punch's crater radius (m) at full strength and average STR.
-const FIST_CRATER: f32 = 0.3;
+/// A jab's crater radius (m) at full strength and average STR.
+const FIST_CRATER: f32 = 0.17;
 
 // ── Bow ────────────────────────────────────────────────────────────────────
 /// While drawing, dragging the dot out to this radius pulls the string fully back.
@@ -199,29 +222,44 @@ pub enum WeaponKind {
     Fists,
 }
 
+/// Which punch a fist throws, from where the dot is when it's let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PunchKind {
+    /// Dot inside the ring: straight out at the crosshair.
+    #[default]
+    Jab,
+    /// Dot outside, across the body: the fist swings round toward it.
+    Hook,
+    /// Dot outside, on the fist's own side: it sweeps out toward it.
+    Backhand,
+}
+
 /// One fist: the same stages as a spear thrust.
 #[derive(Clone, Copy, Debug)]
 pub struct Fist {
     pub phase: StabPhase,
-    /// Where it is: 0 = guard, 1 = fully out, below 0 = wound back.
+    /// Where it is: 0 = guard, 1 = fully out (or round), below 0 = wound back.
     pub out: f32,
+    pub kind: PunchKind,
+    /// Which way (screen, unit) a hook or backhand sweeps.
+    sweep: Vec2,
     /// Its button, last frame.
     held: bool,
-    /// Seconds wound so far, and how far back (0..1).
+    /// Seconds held so far, and the strength stored (0..1).
     winding: f32,
     wind: f32,
     /// Thrust / recovery progress, or linger time left.
     timer: f32,
     /// `out` when the thrust or recovery began.
     from: f32,
-    /// This punch's strength (a jab .. a full wind-up).
+    /// This punch's strength (a tap .. a full charge).
     power: f32,
     struck: bool,
 }
 
 impl Default for Fist {
     fn default() -> Self {
-        Self { phase: StabPhase::Idle, out: 0.0, held: false, winding: 0.0, wind: 0.0, timer: 0.0, from: 0.0, power: 0.0, struck: false }
+        Self { phase: StabPhase::Idle, out: 0.0, kind: PunchKind::Jab, sweep: Vec2::X, held: false, winding: 0.0, wind: 0.0, timer: 0.0, from: 0.0, power: 0.0, struck: false }
     }
 }
 
@@ -471,7 +509,35 @@ impl Combat {
     /// A slash's strength `d` m out from the hand: 1 out to `reach`,
     /// falling to 0 at `range`.
     pub fn strength_at(&self, d: f32) -> f32 {
-        (1.0 - (d - self.reach()).max(0.0) / self.fade()).clamp(0.0, 1.0)
+        falloff(d, self.reach(), self.fade())
+    }
+
+    /// A punch's (reach, fade): a jab carries a little further than a hook,
+    /// and stored strength carries either a little further still.
+    fn punch_reach(&self, kind: PunchKind, wind: f32) -> (f32, f32) {
+        let k = if kind == PunchKind::Jab { JAB_REACH } else { HOOK_REACH };
+        let reach = FIST_REACH * k * (1.0 + FIST_CHARGE_REACH * wind) * self.carve.max(1.0);
+        (reach, 0.2 + 0.3 * reach)
+    }
+
+    /// What fist `i` would throw if let go now: a jab with the dot inside
+    /// the ring; outside it, a backhand when the dot is out on the fist's
+    /// own side, otherwise a hook (across the body, or up / down).
+    pub fn punch_kind(&self, i: usize) -> PunchKind {
+        let side = if i == 0 { -1.0 } else { 1.0 };
+        let len = self.hand_offset.length();
+        if len < HAND_MAX_RADIUS {
+            PunchKind::Jab
+        } else if self.hand_offset.x * side > 0.5 * len {
+            PunchKind::Backhand
+        } else {
+            PunchKind::Hook
+        }
+    }
+
+    /// A fist is charging with the dot out of the ring: let go for a hook.
+    pub fn fist_hook_ready(&self) -> bool {
+        self.fist_charging() && self.hand_offset.length() >= HAND_MAX_RADIUS
     }
 
     /// The sword's blade as a line in the world: (hand, direction).
@@ -495,8 +561,13 @@ impl Combat {
     /// Send something out with the slash's force: it lands once the force
     /// has flown from the steel's tip to `d` m out.
     fn launch(&mut self, d: f32, landing: Landing) {
+        self.launch_after(0.0, d, landing);
+    }
+
+    /// `launch`, setting out `delay` s from now (a hook partway round).
+    fn launch_after(&mut self, delay: f32, d: f32, landing: Landing) {
         let steel = if self.weapon == WeaponKind::Fists { FIST_EXTEND } else { SWORD_LENGTH };
-        self.in_flight.push(((d - steel).max(0.0) / WAVE_SPEED, landing));
+        self.in_flight.push((delay + (d - steel).max(0.0) / WAVE_SPEED, landing));
     }
 
     /// Plough the groove on from its last point to `to`.
@@ -595,6 +666,11 @@ impl Combat {
     fn roll_crit(&mut self) -> bool {
         self.rng.f() < CRIT_CHANCE
     }
+}
+
+/// Strength `d` m out: 1 out to `reach`, falling to 0 over `fade`.
+fn falloff(d: f32, reach: f32, fade: f32) -> f32 {
+    (1.0 - (d - reach).max(0.0) / fade).clamp(0.0, 1.0)
 }
 
 /// Bow draw (0..1) for a hand dragged out to `hand_offset`.
@@ -721,13 +797,51 @@ pub fn weapon_pose(c: &Combat) -> (Vec3, Quat) {
 /// Where fist `i` (0 left, 1 right) is, in view space: up in a guard by
 /// the chin, drawn back and down as it winds, driven out toward the
 /// crosshair line as it punches.
+/// A hook or backhand swings out to where its sweep starts, then round in
+/// an arc across the front toward the dot (so a backhand first crosses the
+/// body), and comes straight back to the guard.
 pub fn fist_pose(c: &Combat, i: usize) -> Vec3 {
+    let f = &c.fists[i];
     let side = if i == 0 { -1.0 } else { 1.0 };
     let guard = Vec3::new(0.19 * side, -0.22, -0.36);
-    let wound = Vec3::new(0.04 * side, -0.03, 0.1);
-    let strike = Vec3::new(0.04 * side, -0.08, -FIST_EXTEND);
-    let out = c.fists[i].out;
-    if out < 0.0 { guard + wound * -out } else { guard.lerp(strike, out) }
+    if f.kind == PunchKind::Jab {
+        let wound = Vec3::new(0.04 * side, -0.03, 0.1);
+        let strike = Vec3::new(0.04 * side, -0.08, -FIST_EXTEND);
+        return if f.out < 0.0 { guard + wound * -f.out } else { guard.lerp(strike, f.out) };
+    }
+    let sweep = f.sweep.extend(0.0);
+    if f.out < 0.0 {
+        // Drawn back toward where the sweep will start.
+        return guard + (-sweep * 0.12 + Vec3::new(0.0, -0.02, 0.08)) * -f.out;
+    }
+    let arc = |s: f32| {
+        let a = (2.0 * s - 1.0) * HOOK_ARC;
+        Vec3::new(0.0, -0.12, -0.05) + (Vec3::NEG_Z * a.cos() + sweep * a.sin()) * 0.5
+    };
+    if f.phase == StabPhase::Recovery {
+        return guard.lerp(arc(1.0), f.out);
+    }
+    if f.out < HOOK_WIND_OUT {
+        let u = f.out / HOOK_WIND_OUT;
+        return guard.lerp(arc(0.0), u * u * (3.0 - 2.0 * u));
+    }
+    arc(hook_progress(f.out))
+}
+
+/// A hook spends the first this-much of its `out` getting to the start of
+/// its sweep.
+const HOOK_WIND_OUT: f32 = 0.3;
+
+/// How far round its sweep (0..1) a hook is at `out`.
+fn hook_progress(out: f32) -> f32 {
+    ((out - HOOK_WIND_OUT) / (1.0 - HOOK_WIND_OUT)).clamp(0.0, 1.0)
+}
+
+/// A hook's force, `s` of the way round its sweep (camera space): across
+/// the crosshair from the far side toward the dot.
+fn hook_dir(sweep: Vec2, s: f32) -> Vec3 {
+    let a = (2.0 * s - 1.0) * HOOK_SPREAD;
+    Vec3::NEG_Z * a.cos() + sweep.extend(0.0) * a.sin()
 }
 
 /// A strike landed on `target`.
@@ -1132,13 +1246,13 @@ impl Combat {
     }
 }
 
-/// Both fists, each on its own button: press to wind back (further the
-/// longer it's held or the further the dot is dragged out), release to
-/// punch, then a moment out and back to the guard. Pressing again while it
-/// comes back winds the next one at once.
+/// Both fists, each on its own button: hold to store strength (the fist
+/// winds back), release to punch, then a moment out and back to the guard.
+/// Where the dot is decides the punch (`Combat::punch_kind`). Pressing
+/// again while it comes back charges the next one at once.
 fn fists_step(c: &mut Combat, held: [bool; 2], dt: f32, world: &mut Strikes, view: &GlobalTransform) {
     let ease = |t: f32| 1.0 - (1.0 - t) * (1.0 - t);
-    let drag = ((c.hand_offset.length() - SPEAR_IDLE_RADIUS) / (SPEAR_CHARGE_RADIUS - SPEAR_IDLE_RADIUS)).clamp(0.0, 1.0);
+    let sweep = c.hand_offset.normalize_or(Vec2::X);
     let mut punches = Vec::new();
     for (i, &down) in held.iter().enumerate() {
         let mut f = c.fists[i];
@@ -1149,22 +1263,32 @@ fn fists_step(c: &mut Combat, held: [bool; 2], dt: f32, world: &mut Strikes, vie
         match f.phase {
             StabPhase::Charging => {
                 f.winding += dt;
-                f.wind = (f.winding / FIST_WIND_TIME).max(drag).min(1.0);
+                f.wind = (f.winding / FIST_CHARGE_TIME).min(1.0);
                 f.out += (-f.wind - f.out) * (1.0 - (-20.0 * dt).exp());
+                // (Followed live, so the wind-up shows what's coming.)
+                f.kind = c.punch_kind(i);
+                f.sweep = sweep;
                 if !down {
                     f.phase = StabPhase::Thrusting;
                     f.timer = 0.0;
                     f.from = f.out;
-                    f.power = FIST_JAB + (1.0 - FIST_JAB) * f.wind;
+                    f.power = FIST_TAP + (1.0 - FIST_TAP) * f.wind;
                     f.struck = false;
                 }
             }
             StabPhase::Thrusting => {
-                f.timer += dt / FIST_THRUST_TIME;
+                let time = if f.kind == PunchKind::Jab { FIST_THRUST_TIME } else { FIST_HOOK_TIME };
+                // A hook sends its whole sweep off as it's let go (each
+                // part landing as the fist comes round to it).
+                if !f.struck && f.kind != PunchKind::Jab {
+                    f.struck = true;
+                    punches.push(i);
+                }
+                f.timer += dt / time;
                 f.out = f.from + (1.0 - f.from) * ease(f.timer.min(1.0));
                 if !f.struck && f.out >= FIST_CONTACT {
                     f.struck = true;
-                    punches.push(f.power);
+                    punches.push(i);
                 }
                 if f.timer >= 1.0 {
                     f.phase = StabPhase::Linger;
@@ -1195,25 +1319,82 @@ fn fists_step(c: &mut Combat, held: [bool; 2], dt: f32, world: &mut Strikes, vie
     if !c.fist_charging() && c.fists.iter().any(|f| f.phase == StabPhase::Thrusting && f.timer < 0.5) {
         c.hand_offset = Vec2::ZERO;
     }
-    // A punch in flight throws its force on ahead (the slash trail).
-    let (eye, aim) = (view.translation(), view.rotation() * Vec3::NEG_Z);
-    let range = c.range();
+    // A punch in flight throws its force on ahead (the slash trail): a
+    // jab's along the crosshair, a hook's round its sweep.
+    let eye = view.translation();
     if let Some(i) = (0..2).find(|&i| c.fists[i].phase == StabPhase::Thrusting) {
+        let f = c.fists[i];
+        let (reach, fade) = c.punch_reach(f.kind, f.wind);
+        let local = if f.kind == PunchKind::Jab { Vec3::NEG_Z } else { hook_dir(f.sweep, hook_progress(f.out)) };
+        let dir = view.rotation() * local;
         let fist = view.transform_point(fist_pose(c, i));
-        let end = world.terrain.raycast(eye, aim, range).map_or(eye + aim * range, |h| h.point);
+        let end = world.terrain.raycast(eye, dir, reach + fade).map_or(eye + dir * (reach + fade), |h| h.point);
         c.swept = Some((fist, end));
     }
-    for power in punches {
-        punch(c, power, world, view);
+    for i in punches {
+        match c.fists[i].kind {
+            PunchKind::Jab => jab(c, c.fists[i], world, view),
+            PunchKind::Hook | PunchKind::Backhand => hook(c, c.fists[i], world, view),
+        }
     }
 }
 
-/// A punch lands: along the crosshair line out to the (STR-projected)
-/// reach, it hits what it meets, weaker with distance, and knocks a small
-/// round crater into terrain.
-fn punch(c: &mut Combat, power: f32, world: &mut Strikes, view: &GlobalTransform) {
+/// A jab lands: along the crosshair line out to its (STR-projected) reach
+/// it hits the first thing it meets, weaker with distance, and knocks a
+/// small round crater into terrain.
+fn jab(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
     let (eye, aim) = (view.translation(), view.rotation() * Vec3::NEG_Z);
-    let range = c.range();
+    let (reach, fade) = c.punch_reach(PunchKind::Jab, f.wind);
+    let range = reach + fade;
+    let margin = FIST_HIT_MARGIN * c.carve.max(1.0).sqrt();
+    // The nearest target on the line (how far the punch carries to its
+    // near side).
+    let first = world
+        .targets
+        .iter()
+        .filter(|t| world.owner != Some(t.entity))
+        .filter_map(|t| {
+            let (center, r) = (t.hittable.center(t.feet), t.hittable.radius);
+            let along = (center - eye).dot(aim);
+            let (off, _) = crate::query::segment_distance(eye, eye + aim * range, center, center);
+            (along > 0.0 && off < r + margin).then_some((t.entity, center, (along - r).max(0.0)))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    if let Some((e, center, d)) = first {
+        let strength = falloff(d, reach, fade);
+        if strength >= MIN_STRENGTH {
+            let crit = c.roll_crit();
+            let damage = BASE_ATTACK * JAB_DAMAGE * f.power * c.power * strength * if crit { 2.0 } else { 1.0 };
+            let hit = CombatHit { target: e, dir: aim, point: center, from: eye, damage, crit, technique: f.wind >= 0.99 };
+            c.launch(d, Landing::Hit(hit));
+        }
+    }
+    if let Some(hit) = world.terrain.raycast(eye, aim, range) {
+        let strength = falloff(hit.distance, reach, fade);
+        let radius = FIST_CRATER * c.carve.max(1.0) * strength * (0.6 + 0.4 * f.power);
+        if strength >= MIN_STRENGTH {
+            let crater = Shape::Sphere { center: hit.point + aim * radius * 0.35, radius };
+            c.launch(hit.distance, Landing::Cut(crater));
+        }
+    }
+}
+
+/// A hook (or backhand) is let go: its force sweeps a cone across the
+/// crosshair toward the dot, out to its short reach. Everything in the cone
+/// is hit hard (knocked along the sweep), and the ground it crosses is
+/// scooped out in an arc. Each part lands as the fist comes round to it.
+fn hook(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
+    let (eye, rot) = (view.translation(), view.rotation());
+    let (reach, fade) = c.punch_reach(f.kind, f.wind);
+    let range = reach + fade;
+    let (fwd, side) = (rot * Vec3::NEG_Z, rot * f.sweep.extend(0.0));
+    let normal = fwd.cross(side);
+    // When the fist reaches `s` of the way round (s after letting go).
+    let when = |s: f32| {
+        let out = HOOK_WIND_OUT + (1.0 - HOOK_WIND_OUT) * s;
+        let e = ((out - f.from) / (1.0 - f.from)).clamp(0.0, 1.0);
+        (1.0 - (1.0 - e).sqrt()) * FIST_HOOK_TIME
+    };
     let margin = FIST_HIT_MARGIN * c.carve.max(1.0).sqrt();
     for t in world.targets {
         let (e, h) = (t.entity, t.hittable);
@@ -1221,29 +1402,58 @@ fn punch(c: &mut Combat, power: f32, world: &mut Strikes, view: &GlobalTransform
             continue;
         }
         let center = h.center(t.feet);
-        let along = (center - eye).dot(aim);
-        let (off, _) = crate::query::segment_distance(eye, eye + aim * range, center, center);
-        if along <= 0.0 || off >= h.radius + margin {
+        let v = center - eye;
+        let (x, y, z) = (v.dot(fwd), v.dot(side), v.dot(normal));
+        let flat = x.hypot(y);
+        let angle = y.atan2(x);
+        let wide = ((h.radius + margin) / flat.max(1e-3)).min(1.0).asin();
+        if angle.abs() > HOOK_SPREAD + wide || z.abs() > flat * HOOK_THICKNESS.tan() + h.radius + margin {
             continue;
         }
-        // How far the punch carries to reach it (its near side).
-        let d = (along - h.radius).max(0.0);
-        let strength = c.strength_at(d);
+        let d = (flat - h.radius).max(0.0);
+        let strength = falloff(d, reach, fade);
         if strength < MIN_STRENGTH {
             continue;
         }
+        let s = ((angle / HOOK_SPREAD + 1.0) * 0.5).clamp(0.0, 1.0);
+        let a = (2.0 * s - 1.0) * HOOK_SPREAD;
         let crit = c.roll_crit();
-        let damage = BASE_ATTACK * FIST_DAMAGE * power * c.power * strength * if crit { 2.0 } else { 1.0 };
-        let hit = CombatHit { target: e, dir: aim, point: center, from: eye, damage, crit, technique: power >= 0.99 };
-        c.launch(d, Landing::Hit(hit));
+        let damage = BASE_ATTACK * HOOK_DAMAGE * f.power * c.power * strength * if crit { 2.0 } else { 1.0 };
+        let hit = CombatHit { target: e, dir: side * a.cos() - fwd * a.sin(), point: center, from: eye, damage, crit, technique: f.wind >= 0.99 };
+        c.launch_after(when(s), d, Landing::Hit(hit));
     }
-    if let Some(hit) = world.terrain.raycast(eye, aim, range) {
-        let strength = c.strength_at(hit.distance);
-        let radius = FIST_CRATER * c.carve.max(1.0) * strength * (0.6 + 0.4 * power);
-        if strength >= MIN_STRENGTH {
-            let crater = Shape::Sphere { center: hit.point + aim * radius * 0.35, radius };
-            c.launch(hit.distance, Landing::Cut(crater));
+    // Rays across the cone; where they meet ground in reach, an arc of
+    // scoop, narrow at either end of the sweep.
+    let mut prev: Option<Furrow> = None;
+    for k in 0..HOOK_RAYS {
+        let s = k as f32 / (HOOK_RAYS - 1) as f32;
+        let dir = rot * hook_dir(f.sweep, s);
+        let here = world.terrain.raycast(eye, dir, range).and_then(|hit| {
+            let strength = falloff(hit.distance, reach, fade);
+            let taper = (std::f32::consts::PI * (0.15 + 0.7 * s)).sin();
+            let half_width = HOOK_SCOOP * c.carve.max(1.0) * strength * (0.6 + 0.4 * f.power) * taper;
+            (strength >= MIN_STRENGTH).then_some(Furrow { at: hit.point, normal: hit.normal, into: dir, half_width, depth: half_width * 1.2, d: hit.distance })
+        });
+        match (prev, here) {
+            // Joined on from the last ray (unless it jumped to another surface).
+            (Some(a), Some(b)) if a.at.distance(b.at) < 4.0 * a.half_width.max(b.half_width) + 0.5 => {
+                let groove = Groove {
+                    a: a.at,
+                    b: b.at,
+                    normal: (a.normal + b.normal).normalize_or(b.normal),
+                    into: (a.into + b.into).normalize_or(b.into),
+                    half_width: [a.half_width, b.half_width],
+                    depth: [a.depth, b.depth],
+                };
+                c.launch_after(when(s), a.d.max(b.d), Landing::Cut(Shape::Groove(groove)));
+            }
+            _ => {
+                if let Some(b) = here {
+                    c.launch_after(when(s), b.d, Landing::Cut(Shape::Sphere { center: b.at + b.into * b.half_width * 0.35, radius: b.half_width }));
+                }
+            }
         }
+        prev = here;
     }
 }
 
@@ -1685,16 +1895,31 @@ mod tests {
         terrain.carved.iter().flat_map(|d| d.samples.iter().map(|(p, _)| *p)).collect()
     }
 
-    /// Throw one fully wound punch with `button` (0 left, 1 right) at a
-    /// target `dist` m ahead (its center at eye height) or, with `ground`,
-    /// straight down at flat ground that far below the eye. Returns the
-    /// damage dealt, everything carved away, and how far out each fist got.
-    fn throw_punch(carve: f32, button: usize, dist: f32, ground: bool) -> (f32, Vec<Vec3>, [f32; 2]) {
+    /// What a punch did: hits, everything carved away, how far out each
+    /// fist got, and what it threw.
+    struct Thrown {
+        hits: Vec<CombatHit>,
+        carved: Vec<Vec3>,
+        furthest: [f32; 2],
+        kind: PunchKind,
+    }
+
+    impl Thrown {
+        fn damage(&self) -> f32 {
+            self.hits.iter().map(|h| h.damage).sum()
+        }
+    }
+
+    /// Throw one punch with `button` (0 left, 1 right), held `hold` frames
+    /// while the mouse drags the dot `drag` px a frame for the first 10.
+    /// It's thrown level at `targets` (centers at eye height, (x, z) from
+    /// the eye) or, with `floor` set, at flat ground that far below,
+    /// looking `pitch` rad down.
+    fn punch_with(carve: f32, button: usize, hold: usize, drag: Vec2, targets: &[Vec2], floor: Option<f32>, pitch: f32) -> Thrown {
         use crate::generate::Flat;
         use crate::mesher::MeshSettings;
         let palette = crate::palette::Palette::default();
-        let floor = if ground { -dist } else { -30.0 };
-        let mut terrain = Terrain::new(std::sync::Arc::new(Flat { height: floor }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
+        let mut terrain = Terrain::new(std::sync::Arc::new(Flat { height: floor.map_or(-30.0, |f| -f) }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
         for z in -1..=0 {
             for y in -1..=0 {
                 for x in -1..=0 {
@@ -1703,25 +1928,106 @@ mod tests {
             }
         }
         let hittable = Hittable { radius: 0.3, height: 1.8 };
-        let target = Target { entity: World::new().spawn_empty().id(), feet: Vec3::new(0.0, -hittable.height * 0.43, -dist), hittable };
-        let targets = if ground { vec![] } else { vec![target] };
-        let pitch = if ground { -std::f32::consts::FRAC_PI_2 } else { 0.0 };
-        let view = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(pitch)));
+        let mut world_ids = World::new();
+        let targets: Vec<Target> = targets.iter().map(|p| Target { entity: world_ids.spawn_empty().id(), feet: Vec3::new(p.x, -hittable.height * 0.43, p.y), hittable }).collect();
+        let view = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(-pitch)));
         let mut c = Combat { enabled: true, carve, ..default() };
         c.equip(WeaponKind::Fists);
         c.carve = carve;
-        let (mut damage, mut furthest) = (0.0, [0.0f32; 2]);
-        for frame in 0..60 {
-            let held = frame < 25;
-            let (mut hits, mut arrows) = (Vec::new(), Vec::new());
-            let mut world = Strikes { terrain: &mut terrain, targets: &targets, owner: None, hits: &mut hits, arrows: &mut arrows };
-            c.step(WieldInput { lmb: held && button == 0, rmb: held && button == 1, ..default() }, 1.0 / 60.0, &view, &mut world);
-            damage += hits.iter().map(|h| h.damage).sum::<f32>();
+        let (mut hits, mut furthest, mut kind) = (Vec::new(), [0.0f32; 2], PunchKind::Jab);
+        for frame in 0..hold + 40 {
+            let held = frame < hold;
+            if held {
+                kind = c.punch_kind(button);
+            }
+            let (mut arrows, mut out) = (Vec::new(), Vec::new());
+            let mut world = Strikes { terrain: &mut terrain, targets: &targets, owner: None, hits: &mut out, arrows: &mut arrows };
+            let mouse = if frame < 10 { drag } else { Vec2::ZERO };
+            c.step(WieldInput { mouse, lmb: held && button == 0, rmb: held && button == 1, ..default() }, 1.0 / 60.0, &view, &mut world);
+            hits.extend(out);
             for i in 0..2 {
                 furthest[i] = furthest[i].max(c.fists[i].out);
             }
         }
-        (damage, terrain.carved.iter().flat_map(|d| d.samples.iter().map(|(p, _)| *p)).collect(), furthest)
+        Thrown { hits, carved: terrain.carved.iter().flat_map(|d| d.samples.iter().map(|(p, _)| *p)).collect(), furthest, kind }
+    }
+
+    /// A jab held 25 frames at a target `dist` m ahead or, with `ground`,
+    /// straight down at flat ground that far below: (damage, carved, furthest).
+    fn throw_punch(carve: f32, button: usize, dist: f32, ground: bool) -> (f32, Vec<Vec3>, [f32; 2]) {
+        let t = if ground {
+            punch_with(carve, button, 25, Vec2::ZERO, &[], Some(dist), std::f32::consts::FRAC_PI_2)
+        } else {
+            punch_with(carve, button, 25, Vec2::ZERO, &[Vec2::new(0.0, -dist)], None, 0.0)
+        };
+        (t.damage(), t.carved, t.furthest)
+    }
+
+    /// Dragging the dot this many px a frame (for 10 frames) takes it well
+    /// out of the ring.
+    const OUT_LEFT: Vec2 = Vec2::new(-32.0, 0.0);
+    const OUT_RIGHT: Vec2 = Vec2::new(32.0, 0.0);
+
+    #[test]
+    fn holding_longer_stores_a_harder_punch() {
+        let ahead = [Vec2::new(0.0, -0.9)];
+        let tap = punch_with(1.0, 1, 3, Vec2::ZERO, &ahead, None, 0.0).damage();
+        let held = punch_with(1.0, 1, 60, Vec2::ZERO, &ahead, None, 0.0).damage();
+        assert!(tap > 0.0 && held > tap * 2.0, "tap {tap}, held {held}");
+        // ...and carries it a little further.
+        let far = [Vec2::new(0.0, -1.95)];
+        assert_eq!(punch_with(1.0, 1, 3, Vec2::ZERO, &far, None, 0.0).damage(), 0.0, "a tap reached 1.95 m");
+        assert!(punch_with(1.0, 1, 60, Vec2::ZERO, &far, None, 0.0).damage() > 0.0, "a full charge didn't reach 1.95 m");
+    }
+
+    #[test]
+    fn the_dot_picks_jab_hook_or_backhand() {
+        let kind = |button, drag| punch_with(1.0, button, 30, drag, &[], None, 0.0).kind;
+        assert_eq!(kind(1, Vec2::ZERO), PunchKind::Jab);
+        // Right fist: dot left (across) hooks, dot right backhands.
+        assert_eq!(kind(1, OUT_LEFT), PunchKind::Hook);
+        assert_eq!(kind(1, OUT_RIGHT), PunchKind::Backhand);
+        // And mirrored for the left.
+        assert_eq!(kind(0, OUT_RIGHT), PunchKind::Hook);
+        assert_eq!(kind(0, OUT_LEFT), PunchKind::Backhand);
+    }
+
+    #[test]
+    fn a_hook_sweeps_a_cone_up_close_that_a_jab_does_not() {
+        // Two foes beside each other, close, either side of the crosshair.
+        let pair = [Vec2::new(-0.55, -0.6), Vec2::new(0.55, -0.6)];
+        let hook = punch_with(1.0, 1, 60, OUT_LEFT, &pair, None, 0.0);
+        assert_eq!(hook.hits.len(), 2, "a hook should catch both");
+        // Knocked along the sweep (right to left).
+        assert!(hook.hits.iter().all(|h| h.dir.x < 0.0), "{:?}", hook.hits.iter().map(|h| h.dir).collect::<Vec<_>>());
+        assert!(punch_with(1.0, 1, 60, Vec2::ZERO, &pair, None, 0.0).hits.is_empty(), "a jab hit off its line");
+        // A jab only ever hits the first thing on its line.
+        let line = [Vec2::new(0.0, -0.8), Vec2::new(0.0, -1.0)];
+        assert_eq!(punch_with(4.6, 1, 60, Vec2::ZERO, &line, None, 0.0).hits.len(), 1);
+    }
+
+    #[test]
+    fn a_hook_hits_hardest_and_a_jab_reaches_further() {
+        let ahead = [Vec2::new(0.0, -0.8)];
+        let jab = punch_with(1.0, 1, 60, Vec2::ZERO, &ahead, None, 0.0).damage();
+        let hook = punch_with(1.0, 1, 60, OUT_LEFT, &ahead, None, 0.0).damage();
+        let backhand = punch_with(1.0, 1, 60, OUT_RIGHT, &ahead, None, 0.0).damage();
+        assert!(hook > jab * 1.3, "jab {jab}, hook {hook}");
+        assert!((hook - backhand).abs() < 1e-3, "hook {hook}, backhand {backhand}");
+        let far = [Vec2::new(0.0, -1.7)];
+        assert!(punch_with(1.0, 1, 60, Vec2::ZERO, &far, None, 0.0).damage() > 0.0, "a jab didn't reach 1.7 m");
+        assert_eq!(punch_with(1.0, 1, 60, OUT_LEFT, &far, None, 0.0).damage(), 0.0, "a hook reached 1.7 m");
+    }
+
+    #[test]
+    fn a_hook_scoops_an_arc_where_a_jab_knocks_a_dent() {
+        // Ground below, looking down at it (strong enough that both are
+        // bigger than a voxel).
+        let hook = punch_with(2.5, 1, 60, OUT_LEFT, &[], Some(1.0), 0.9);
+        let jab = punch_with(2.5, 1, 60, Vec2::ZERO, &[], Some(1.0), 0.9);
+        assert!(!hook.carved.is_empty() && !jab.carved.is_empty(), "hook {}, jab {}", hook.carved.len(), jab.carved.len());
+        let span = |c: &[Vec3]| c.iter().map(|p| p.x).fold(f32::MIN, f32::max) - c.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+        assert!(span(&hook.carved) > span(&jab.carved) * 1.5, "hook {:.2} m across, jab {:.2}", span(&hook.carved), span(&jab.carved));
     }
 
     #[test]
