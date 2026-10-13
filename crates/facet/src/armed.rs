@@ -387,7 +387,7 @@ impl Brain {
             }
         };
         let step = (goal - hand) * (1.0 - (-follow * dt).exp());
-        WieldInput { mouse: Vec2::new(step.x, -step.y) / HAND_SENSITIVITY, lmb, strafe: 0.0 }
+        WieldInput { mouse: Vec2::new(step.x, -step.y) / HAND_SENSITIVITY, lmb, rmb: false, strafe: 0.0 }
     }
 
     /// Footwork velocity this frame (m/s, body frame: x right, y forward),

@@ -231,9 +231,9 @@ fn bench_slash(
     let side = if n as i32 % 2 == 0 { 1.0 } else { -1.0 };
     let speed = 0.55 / HAND_SENSITIVITY * dt;
     let input = match f {
-        f if f < 0.25 => ScriptedInput { mouse: Vec2::new(-side * 2.0, 0.0) * speed, lmb: false },
-        f if f < 0.85 => ScriptedInput { mouse: Vec2::new(side * 1.5, 0.0) * speed, lmb: true },
-        _ => ScriptedInput { mouse: Vec2::ZERO, lmb: false },
+        f if f < 0.25 => ScriptedInput { mouse: Vec2::new(-side * 2.0, 0.0) * speed, lmb: false, rmb: false },
+        f if f < 0.85 => ScriptedInput { mouse: Vec2::new(side * 1.5, 0.0) * speed, lmb: true, rmb: false },
+        _ => ScriptedInput { mouse: Vec2::ZERO, lmb: false, rmb: false },
     };
     if input.lmb {
         fp.yaw -= input.mouse.x * fp.tuning.mouse_sensitivity * ENGAGED_LOOK_SCALE;
@@ -334,11 +334,20 @@ fn auto_shot(
         }
         *felled = true;
     }
-    // --swing / --thrust / --draw: scripted sword / spear / bow use, for screenshots.
+    // --swing / --thrust / --draw / --punch: scripted sword / spear / bow /
+    // fists use, for screenshots.
     let scripted = |flag: &str| std::env::args().any(|a| a == flag);
-    if scripted("--swing") || scripted("--sweep") || scripted("--thrust") || scripted("--draw") {
+    if scripted("--swing") || scripted("--sweep") || scripted("--thrust") || scripted("--draw") || scripted("--punch") {
         use facet::combat::{ScriptedInput, WeaponKind};
-        let weapon = if scripted("--thrust") { WeaponKind::Spear } else if scripted("--draw") { WeaponKind::Bow } else { WeaponKind::Sword };
+        let weapon = if scripted("--thrust") {
+            WeaponKind::Spear
+        } else if scripted("--draw") {
+            WeaponKind::Bow
+        } else if scripted("--punch") {
+            WeaponKind::Fists
+        } else {
+            WeaponKind::Sword
+        };
         if !combat.enabled || combat.weapon != weapon {
             combat.enabled = true;
             combat.equip(weapon);
@@ -349,13 +358,15 @@ fn auto_shot(
         combat.script = Some(match weapon {
             // Move the hand up-right, grip, then sweep down-left.
             // --sweep: out to the left, then a level cut across to the right.
-            WeaponKind::Sword if scripted("--sweep") => ScriptedInput { mouse: Vec2::new(if t < 0.0 { -1.0 } else { 1.5 }, 0.0) * speed, lmb: (0.0..0.8).contains(&t) },
-            WeaponKind::Sword if t < 0.0 => ScriptedInput { mouse: Vec2::new(1.0, -1.0) * speed, lmb: false },
-            WeaponKind::Sword => ScriptedInput { mouse: Vec2::new(-1.0, 1.0) * speed * 0.8, lmb: t < 1.2 },
+            WeaponKind::Sword if scripted("--sweep") => ScriptedInput { mouse: Vec2::new(if t < 0.0 { -1.0 } else { 1.5 }, 0.0) * speed, lmb: (0.0..0.8).contains(&t), rmb: false },
+            WeaponKind::Sword if t < 0.0 => ScriptedInput { mouse: Vec2::new(1.0, -1.0) * speed, lmb: false, rmb: false },
+            WeaponKind::Sword => ScriptedInput { mouse: Vec2::new(-1.0, 1.0) * speed * 0.8, lmb: t < 1.2, rmb: false },
             // Pull the spear back down-right, then let go.
-            WeaponKind::Spear => ScriptedInput { mouse: if t > 0.0 && t < 0.4 { Vec2::new(0.6, 1.0) * speed } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.5 },
+            WeaponKind::Spear => ScriptedInput { mouse: if t > 0.0 && t < 0.4 { Vec2::new(0.6, 1.0) * speed } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.5, rmb: false },
             // Flick the hand down-right while drawing, release at the peak.
-            WeaponKind::Bow => ScriptedInput { mouse: if t > 0.0 && t < 0.25 { Vec2::new(0.5, 1.0) * speed * 3.0 } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.3 },
+            WeaponKind::Bow => ScriptedInput { mouse: if t > 0.0 && t < 0.25 { Vec2::new(0.5, 1.0) * speed * 3.0 } else { Vec2::ZERO }, lmb: t > 0.0 && t < 0.3, rmb: false },
+            // A wound-up left, a right jab, then a wound-up right.
+            WeaponKind::Fists => ScriptedInput { mouse: Vec2::ZERO, lmb: (0.0..0.35).contains(&t), rmb: (0.5..0.55).contains(&t) || (0.8..1.15).contains(&t) },
         });
         // The camera turns with the mouse too (slowed while engaged), as it
         // would under a real hand.
@@ -692,6 +703,9 @@ fn place_crosshair(
                 _ => Color::srgb(1.0, 0.3, 0.2),
             },
             WeaponKind::Bow => Color::srgba(1.0, 1.0, 1.0, 0.9),
+            WeaponKind::Fists if combat.fist_charging() => Color::srgb(1.0, 0.6, 0.2),
+            WeaponKind::Fists if combat.engaged() => Color::srgb(1.0, 0.3, 0.2),
+            WeaponKind::Fists => Color::srgba(1.0, 1.0, 1.0, 0.9),
         };
     }
     if let Ok((mut node, mut vis)) = bar.single_mut() {
@@ -715,7 +729,7 @@ fn tool_input(
     }
     if combat.enabled {
         use facet::combat::WeaponKind;
-        for (key, weapon) in [(KeyCode::Digit1, WeaponKind::Sword), (KeyCode::Digit2, WeaponKind::Spear), (KeyCode::Digit3, WeaponKind::Bow)] {
+        for (key, weapon) in [(KeyCode::Digit1, WeaponKind::Sword), (KeyCode::Digit2, WeaponKind::Spear), (KeyCode::Digit3, WeaponKind::Bow), (KeyCode::Digit4, WeaponKind::Fists)] {
             if keys.just_pressed(key) && combat.weapon != weapon {
                 combat.equip(weapon);
             }
@@ -907,8 +921,9 @@ fn update_hud(
 
 fn weapon_name(w: facet::combat::WeaponKind) -> &'static str {
     match w {
-        facet::combat::WeaponKind::Sword => "[sword] spear bow (Tab: tools)",
-        facet::combat::WeaponKind::Spear => "sword [spear] bow (Tab: tools)",
-        facet::combat::WeaponKind::Bow => "sword spear [bow] (Tab: tools)",
+        facet::combat::WeaponKind::Sword => "[sword] spear bow fists (Tab: tools)",
+        facet::combat::WeaponKind::Spear => "sword [spear] bow fists (Tab: tools)",
+        facet::combat::WeaponKind::Bow => "sword spear [bow] fists (Tab: tools)",
+        facet::combat::WeaponKind::Fists => "sword spear bow [fists] (Tab: tools)",
     }
 }

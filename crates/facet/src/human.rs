@@ -14,7 +14,7 @@
 use bevy::prelude::*;
 
 use crate::armed::Armed;
-use crate::combat::{CombatHit, Hittable, WeaponKind, weapon_pose};
+use crate::combat::{CombatHit, Hittable, WeaponKind, fist_pose, weapon_pose};
 use crate::debris::Burst;
 use crate::stats::{DamageSet, Died, Health, Stats};
 use crate::creature::{Creature, CreatureSet};
@@ -744,8 +744,10 @@ impl ArmSolve {
 
 /// Torso twist and lean for an armed pose: twist toward the hand (cutting
 /// across turns the chest), lean a quarter of the aim pitch.
+/// With fists, a punch turns that shoulder into it.
 pub(crate) fn torso_turn(combat: &crate::combat::Combat, pitch: f32) -> (f32, f32) {
-    ((-combat.hand_offset.x * 0.9).clamp(-0.6, 0.6), pitch * 0.25)
+    let punch = if combat.weapon == WeaponKind::Fists { 0.35 * (combat.fists[1].out.max(0.0) - combat.fists[0].out.max(0.0)) } else { 0.0 };
+    ((-combat.hand_offset.x * 0.9 + punch).clamp(-0.6, 0.6), pitch * 0.25)
 }
 
 /// Solve the right arm: the weapon goes where `weapon_pose` puts it in the
@@ -753,11 +755,17 @@ pub(crate) fn torso_turn(combat: &crate::combat::Combat, pitch: f32) -> (f32, f3
 /// elbow down and out. `torso_m` is the torso's model-space transform after
 /// the twist and lean.
 pub(crate) fn solve_arm(combat: &crate::combat::Combat, pitch: f32, scale: f32, eye: Vec3, rig_shoulder: Vec2, torso_m: Transform) -> ArmSolve {
-    let eye_rot = Quat::from_rotation_x(pitch);
     let (hand_v, rot_v) = weapon_pose(combat);
+    solve_arm_to(hand_v, rot_v, 1.0, pitch, scale, eye, rig_shoulder, torso_m)
+}
+
+/// Solve one arm (`side` -1 left, 1 right) to put its fist at `hand_v`
+/// (view space, meters) holding something turned `rot_v`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_arm_to(hand_v: Vec3, rot_v: Quat, side: f32, pitch: f32, scale: f32, eye: Vec3, rig_shoulder: Vec2, torso_m: Transform) -> ArmSolve {
+    let eye_rot = Quat::from_rotation_x(pitch);
     // View space (meters) → model space.
     let target = eye + eye_rot * (hand_v / scale);
-    let side = 1.0; // right
     let mut shoulder = torso_m.transform_point(Vec3::new(rig_shoulder.x * side, rig_shoulder.y, 0.0));
 
     // Reach: the shoulder can come forward a little; past that the arm
@@ -813,17 +821,25 @@ fn pose_armed(armed: Query<(&Armed, &Human, &Transform)>, mut joints: Query<&mut
         }
         let (Ok(pelvis), Ok(torso)) = (joints.get(h.pelvis).copied(), joints.get(h.torso).copied()) else { continue };
         let torso_m = pelvis.mul_transform(torso);
-        let arm = solve_arm(&a.combat, a.pitch, scale, a.eye, h.rig.shoulder, torso_m);
-
-        let upper_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.elbow - arm.shoulder).normalize_or(Vec3::NEG_Y));
-        let fore_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.fist - arm.elbow).normalize_or(Vec3::NEG_Y));
-        if let Ok(mut t) = joints.get_mut(h.shoulders[1]) {
-            t.translation = torso_m.rotation.inverse() * (arm.shoulder - torso_m.translation);
-            t.rotation = torso_m.rotation.inverse() * upper_rot;
+        // Fists: both arms reach their fists. A weapon: the right arm holds it.
+        let arms = if a.combat.weapon == WeaponKind::Fists {
+            [0, 1].map(|i| Some(solve_arm_to(fist_pose(&a.combat, i), Quat::IDENTITY, if i == 0 { -1.0 } else { 1.0 }, a.pitch, scale, a.eye, h.rig.shoulder, torso_m)))
+        } else {
+            [None, Some(solve_arm(&a.combat, a.pitch, scale, a.eye, h.rig.shoulder, torso_m))]
+        };
+        for (i, solved) in arms.into_iter().enumerate() {
+            let Some(arm) = solved else { continue };
+            let upper_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.elbow - arm.shoulder).normalize_or(Vec3::NEG_Y));
+            let fore_rot = Quat::from_rotation_arc(Vec3::NEG_Y, (arm.fist - arm.elbow).normalize_or(Vec3::NEG_Y));
+            if let Ok(mut t) = joints.get_mut(h.shoulders[i]) {
+                t.translation = torso_m.rotation.inverse() * (arm.shoulder - torso_m.translation);
+                t.rotation = torso_m.rotation.inverse() * upper_rot;
+            }
+            if let Ok(mut t) = joints.get_mut(h.elbows[i]) {
+                t.rotation = upper_rot.inverse() * fore_rot;
+            }
         }
-        if let Ok(mut t) = joints.get_mut(h.elbows[1]) {
-            t.rotation = upper_rot.inverse() * fore_rot;
-        }
+        let Some(arm) = arms[1] else { continue };
         // The weapon in the fist (counter the root's scale so it matches
         // the hit tests, which work in meters).
         if let Ok(mut t) = joints.get_mut(a.visual) {
@@ -934,7 +950,7 @@ fn sync_player_body(
         let fighting = if combat.enabled && combat.engaged() { 1.0 } else { 0.0 };
         armed.fight += (fighting - armed.fight) * (1.0 - (-8.0 * dt).exp());
         if let Ok((mut vis, mesh)) = parts.get_mut(armed.visual) {
-            *vis = if combat.enabled && combat.weapon != WeaponKind::Bow { Visibility::Inherited } else { Visibility::Hidden };
+            *vis = if combat.enabled && !matches!(combat.weapon, WeaponKind::Bow | WeaponKind::Fists) { Visibility::Inherited } else { Visibility::Hidden };
             if let Some(mut mesh) = mesh {
                 let want = if combat.weapon == WeaponKind::Spear { &assets.spear } else { &assets.sword };
                 if mesh.0 != *want {

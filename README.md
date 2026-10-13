@@ -14,7 +14,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` (scripted sword swing, spear thrust, bow shot), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
+(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` (scripted sword swing, spear thrust, bow shot, a left, a right jab and a right), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
 
 ## Layout
 
@@ -265,6 +265,20 @@ How stats reach the game:
 - **Spray:** every carve queues the material it cut away
   (`Terrain::carved`). It bursts out as particles in its own colors, so a
   big crater throws a spray of dirt and grass, and a dig does too.
+
+**Fists** (key 4). LMB throws the left fist, RMB the right; each works
+like the spear (`fists_step`):
+- **Wind-up:** hold to wind it back, further the longer it's held
+  (`FIST_WIND_TIME`, 0.35 s) or the further the dot is dragged out; release
+  to punch at the crosshair. A tap is a quick jab (`FIST_JAB`, 45% power).
+- **Reach:** `FIST_REACH` 0.9 m from the eye at STR 10, so you have to be
+  right in front of the target. STR projects it like a slash (×`carve`),
+  then it fades over 0.2 m + 0.3 × reach.
+- **Damage:** 0.6 × a sword blow at full wind-up (× power, × strength
+  there); a full wind-up counts as a technique hit.
+- **Terrain:** a small round crater (`FIST_CRATER` 0.3 m × carve × strength).
+- **Body:** both arms reach their fists (`fist_pose`, `solve_arm_to`), and a
+  punch turns that shoulder into it.
 
 **Built for high STR.** A STR 1000 groove stretch is about a million
 samples, so the carve path is built for it:
