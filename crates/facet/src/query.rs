@@ -118,6 +118,8 @@ impl Shape {
 #[derive(Clone, Debug, Default)]
 pub struct Debris {
     pub samples: Vec<(Vec3, MaterialId)>,
+    /// Who broke it off (`Terrain::sculptor` when it came loose).
+    pub by: Option<Entity>,
 }
 
 /// Pieces bigger than this many samples (~1500 m³ at 0.25 m voxels) count as
@@ -160,10 +162,11 @@ pub struct RayHit {
 
 /// One chunk's part of a `sculpt`: apply the brush to its local samples
 /// `l0..=l1`. Material carved away from the samples this chunk owns (its
-/// interior, so each is counted once) goes on `carved`. Returns whether
+/// interior, so each is counted once) goes on `carved`; samples it makes
+/// solid are counted on `filled`. Returns whether
 /// anything changed.
 #[allow(clippy::too_many_arguments)]
-fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, l1: IVec3, shape: &Shape, brush: Brush, stone: StoneId, s: f32, carved: &mut Vec<(Vec3, MaterialId)>) -> bool {
+fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, l1: IVec3, shape: &Shape, brush: Brush, stone: StoneId, s: f32, carved: &mut Vec<(Vec3, MaterialId)>, filled: &mut usize) -> bool {
     const EMPTIEST: i8 = -127;
     // Nothing in an all-air chunk can be carved further or painted.
     if let ChunkData::Uniform { density, material: AIR } = **data
@@ -200,6 +203,9 @@ fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, 
                     if home && q > 0 && nq <= 0 && m != AIR {
                         carved.push((world, m));
                     }
+                    if home && q <= 0 && nq > 0 {
+                        *filled += 1;
+                    }
                     std::sync::Arc::make_mut(data).set(l, nq, nm);
                     changed = true;
                 }
@@ -232,6 +238,7 @@ impl Terrain {
     /// the shape: air that's already as empty as it gets, for a carve.
     pub fn sculpt(&mut self, shape: Shape, brush: Brush) -> bool {
         let _t = crate::profile::scope("sculpt");
+        self.filled = 0;
         let s = self.voxel_size();
         let (lo, hi) = shape.bounds();
         let pad = DENSITY_RANGE + 1.0;
@@ -258,13 +265,13 @@ impl Terrain {
             })
             .collect();
         let run = |(c, slot, l0, l1): &mut (IVec3, &mut crate::terrain::Slot, IVec3, IVec3)| {
-            let mut carved = Vec::new();
-            let changed = sculpt_chunk(&mut slot.data, chunk_origin(*c), *l0, *l1, &shape, brush, stone, s, &mut carved);
-            (*c, changed, carved)
+            let (mut carved, mut filled) = (Vec::new(), 0);
+            let changed = sculpt_chunk(&mut slot.data, chunk_origin(*c), *l0, *l1, &shape, brush, stone, s, &mut carved, &mut filled);
+            (*c, changed, carved, filled)
         };
         // Big edits (a strong slash's groove) spread over the cores, a chunk each.
         let volume = (max - min + IVec3::ONE).as_vec3().element_product();
-        let results: Vec<(IVec3, bool, Vec<(Vec3, MaterialId)>)> = if jobs.len() > 1 && volume > 40_000.0 {
+        let results: Vec<(IVec3, bool, Vec<(Vec3, MaterialId)>, usize)> = if jobs.len() > 1 && volume > 40_000.0 {
             let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
             pool.scope(|scope| {
                 for job in jobs.iter_mut() {
@@ -276,8 +283,9 @@ impl Terrain {
         };
         drop(jobs);
         let mut carved = Vec::new();
-        for (c, changed, mut cut) in results {
+        for (c, changed, mut cut, filled) in results {
             carved.append(&mut cut);
+            self.filled += filled;
             if changed && let Some(slot) = self.chunks.get_mut(&c) {
                 slot.edited = true;
                 slot.version = self.next_version;
@@ -286,7 +294,7 @@ impl Terrain {
             }
         }
         if !carved.is_empty() {
-            self.carved.push(Debris { samples: carved });
+            self.carved.push(Debris { samples: carved, by: self.sculptor });
         }
         if brush == Brush::Remove {
             let _t = crate::profile::scope("sculpt: floating");
@@ -329,7 +337,7 @@ impl Terrain {
                     for &(p, m) in &piece {
                         self.set_sample(p, quantize(-1.0), m);
                     }
-                    self.debris.push(Debris { samples: piece.into_iter().map(|(p, m)| (p.as_vec3() * s, m)).collect() });
+                    self.debris.push(Debris { samples: piece.into_iter().map(|(p, m)| (p.as_vec3() * s, m)).collect(), by: self.sculptor });
                     dropped += 1;
                 }
                 Err(seen) => anchored.extend(seen),

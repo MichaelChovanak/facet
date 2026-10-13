@@ -9,10 +9,11 @@ cargo test -p facet            # engine tests
 ```
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
-to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · LMB dig · RMB build a stone (one face toward you) · wheel for size ·
-1–6 to pick a material · G to toggle paint mode · **V** third person · **Q** sword slash (swings alternate) · **E** claw rake · **Tab** draw a weapon, **1/2/3** sword / spear / bow: the dot in the crosshair ring is your hand. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or flick to draw the bow.
+to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · **V** third person · **Q** sword slash (swings alternate) · **E** claw rake · **1–4** the hotbar slot in hand · **Tab** inventory (click an item, then a hotbar slot, or hover it and press 1–4; click a slot to empty it). The dot in the crosshair ring is your hand. Empty slot: bare fists, **LMB** left / **RMB** right, hold to wind up and release to punch. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or flick to draw the bow. A material in hand builds: **RMB** places a block of it (one face toward you), wheel for size.
 
-**Dev flags:** `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
+**The loop:** you start with nothing but your fists. What your strikes break off goes straight into your inventory (see `inventory` below): punch dirt for dirt, fell a tree for its wood and leaves. Beat an armed villager and its weapon is yours. Building spends what you gathered.
+
+**Dev flags:** `--kit` (start with every weapon and 5000 of stone, dirt, wood and brick), `--inventory` (start with the panel open), `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
 (screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
 
@@ -30,8 +31,9 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
   - `slash`: sword and claw marks carved into struck surfaces
   - `trees`: `Forest`, a generator wrapper growing trees into the density field (see below)
   - `debris`: loose pieces of the world burst into particles
+  - `inventory`: items gathered from what you break, weapons, the hotbar (see below)
   - `creature`, `human`, `slime`, `lowpoly`: characters (see below)
-- `crates/demo`: a sandbox game (tools, HUD, water)
+- `crates/demo`: a sandbox game (hotbar and inventory screen in `inventory_ui`, HUD, water)
 
 ## Level of detail
 
@@ -194,6 +196,16 @@ each solid piece next to the cut.
 own materials' colors. Bigger pieces get bigger cubes and a stronger burst.
 The cubes fall, bounce off the terrain and shrink away within about 2 s.
 Try it with `--fell` (chops the tree under the crosshair).
+
+## Inventory
+
+`inventory.rs`: what a wielder carries (`Inventory`, a component: the player has one).
+
+- **Items:** materials (Wood, Leaves, Dirt, Stone, Sand, Snow, Brick) counted in samples (one voxel, 0.25 m: a 1 m block is 64), and weapons (Sword, Spear, Bow). Bark and planks give Wood, foliage Leaves, soil Dirt, rock and cut stone Stone.
+- **Gathering:** `Combat::step` sets `Terrain::sculptor` to its owner while it runs, so everything that step carves, and every piece that falls because of it, is stamped with who broke it (`Debris::by`). `debris` reports each owned piece as a `Broken` message and `gather` adds it to the owner's inventory (a `Gathered` message per item, for pickup notices). A felled treetop is all yours: hundreds of wood and leaves at once. Armed villagers carve too, but have no inventory.
+- **Loot:** every `CombatHit` carries `by`, the striker. Land the blow that beats an armed human and its weapon goes into your inventory.
+- **Hotbar:** `HOTBAR` (4) slots, each empty (bare fists) or holding an item, one slot per item; `selected` is the one in hand. An item that runs out leaves the inventory and the hotbar.
+- **Demo:** the hotbar is always shown; Tab opens the panel and frees the mouse (`player::CursorFree` stops clicks capturing it). A material in hand turns combat off and builds instead; a block costs the samples it actually fills (`Terrain::filled`), and can't be placed with less than its size's worth.
 
 ## Stats and health
 
@@ -401,7 +413,7 @@ the weapon in a hand you steer with the mouse.
   radius. While a weapon is engaged (gripped, charging or drawing) the camera
   turns at only `ENGAGED_LOOK_SCALE` (35%), so mouse travel goes into the
   hand. A and D also drift the elbow.
-- **Weapons:** Tab draws or sheathes; 1, 2 and 3 pick the sword, spear or bow.
+- **Weapons:** whatever is in the hotbar slot in hand (`inventory`); an empty slot is bare fists.
 - **Player body** (`human::PlayerBody`): the player is a knight. Its
   body is a human that follows the player and is posed from the player's
   own `Combat` through the same arm IK (`pose_armed`) that warriors use,

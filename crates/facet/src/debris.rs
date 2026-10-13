@@ -1,14 +1,17 @@
 //! Particle bursts: pieces of the world that came loose (`Terrain::debris`,
 //! see `query`) and anything sent as a [`Burst`] (a dead creature) fly apart
 //! into tumbling cubes in their own colors, which fall, bounce on the
-//! terrain and shrink away.
+//! terrain and shrink away. Pieces someone broke off are also reported
+//! as [`Broken`] (what `inventory` gathers).
 
 use bevy::light::NotShadowCaster;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
+use crate::field::MaterialId;
 use crate::lowpoly::{Rng, hash};
 use crate::palette::Palette;
+use crate::query::Debris;
 use crate::terrain::{Terrain, TerrainSet};
 
 /// At most this many particles per piece; bigger pieces get bigger cubes.
@@ -39,6 +42,40 @@ pub struct Streak {
     pub fade: f32,
     pub size: f32,
 }
+
+/// `by` broke these off the world: (material, samples) each.
+#[derive(Message, Clone, Debug)]
+pub struct Broken {
+    pub by: Entity,
+    pub materials: Vec<(MaterialId, u32)>,
+}
+
+/// What each owned piece's owner broke, tallied by material.
+pub fn broken(pieces: &[Debris]) -> Vec<Broken> {
+    let mut out: Vec<Broken> = Vec::new();
+    for piece in pieces {
+        let Some(by) = piece.by else { continue };
+        let k = match out.iter().position(|b| b.by == by) {
+            Some(k) => k,
+            None => {
+                out.push(Broken { by, materials: Vec::new() });
+                out.len() - 1
+            }
+        };
+        let tally = &mut out[k].materials;
+        for &(_, m) in &piece.samples {
+            match tally.iter_mut().find(|(t, _)| *t == m) {
+                Some((_, n)) => *n += 1,
+                None => tally.push((m, 1)),
+            }
+        }
+    }
+    out
+}
+
+/// Turning loose terrain into bursts (and [`Broken`] reports).
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DebrisSet;
 
 /// The color of slash trails.
 const STREAK: Color = Color::WHITE;
@@ -71,10 +108,11 @@ impl Plugin for DebrisPlugin {
         app.init_resource::<DebrisAssets>()
             .add_message::<Burst>()
             .add_message::<Streak>()
+            .add_message::<Broken>()
             .add_systems(Startup, setup)
             // Bursts sent late in a frame (deaths, in `PostUpdate`) are
             // picked up at the start of the next.
-            .add_systems(Update, (loose_terrain, burst, streak, fly).chain().after(TerrainSet));
+            .add_systems(Update, (loose_terrain.in_set(DebrisSet), burst, streak, fly).chain().after(TerrainSet));
     }
 }
 
@@ -86,11 +124,12 @@ fn setup(mut assets: ResMut<DebrisAssets>, mut meshes: ResMut<Assets<Mesh>>, mut
 
 /// Pieces of terrain that came loose, and material cut away by a carve,
 /// burst in their materials' colors.
-fn loose_terrain(mut terrain: ResMut<Terrain>, palette: Res<Palette>, mut bursts: MessageWriter<Burst>) {
+fn loose_terrain(mut terrain: ResMut<Terrain>, palette: Res<Palette>, mut bursts: MessageWriter<Burst>, mut broke: MessageWriter<Broken>) {
     let _t = crate::profile::scope("debris: loose_terrain");
     let voxel = terrain.voxel_size();
     let mut pieces = std::mem::take(&mut terrain.debris);
     pieces.append(&mut terrain.carved);
+    broke.write_batch(broken(&pieces));
     for piece in pieces {
         bursts.write(Burst { points: piece.samples.iter().map(|&(p, m)| (p, palette.look(m).top)).collect(), size: voxel });
     }

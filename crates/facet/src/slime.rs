@@ -187,7 +187,7 @@ fn bite(
         }
         slime.bite = BITE_EVERY;
         let center = p + Vec3::Y * 0.9;
-        hits.write(CombatHit { target: player, dir: to.normalize_or_zero(), point: center, from: tf.translation, damage: BITE * stats.might(), crit: false, technique: false });
+        hits.write(CombatHit { target: player, dir: to.normalize_or_zero(), point: center, from: tf.translation, damage: BITE * stats.might(), crit: false, technique: false, by: None });
     }
 }
 

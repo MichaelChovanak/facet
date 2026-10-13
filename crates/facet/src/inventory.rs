@@ -1,0 +1,338 @@
+//! What a player carries: materials gathered from what they break, and
+//! weapons taken from fighters they beat.
+//!
+//! - **Gathering.** Whatever a wielder's strikes break off the world (the
+//!   carve's samples, and every piece that falls because of it: a felled
+//!   treetop is all wood and leaves) goes straight into its `Inventory`, a
+//!   sample (one voxel) at a time. `Combat::step` stamps the terrain it
+//!   carves with its owner (`Terrain::sculptor`); `debris` reports each
+//!   owned piece as a [`Broken`]; `gather` sorts it into items.
+//! - **Loot.** Landing the blow that beats an armed human hands you its
+//!   weapon.
+//! - **Hotbar.** `HOTBAR` slots, each empty (bare fists) or holding an
+//!   item; `selected` is the one in hand. Items stay in the hotbar until
+//!   they run out.
+
+use bevy::prelude::*;
+
+use crate::armed::Armed;
+use crate::combat::WeaponKind;
+use crate::debris::Broken;
+use crate::field::MaterialId;
+use crate::palette::mat;
+use crate::stats::{DamageSet, Died};
+
+/// Hotbar slots (keys 1..=HOTBAR).
+pub const HOTBAR: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Item {
+    Wood,
+    Leaves,
+    Dirt,
+    Stone,
+    Sand,
+    Snow,
+    Brick,
+    Sword,
+    Spear,
+    Bow,
+}
+
+impl Item {
+    /// What breaking a sample of `m` yields.
+    pub fn from_material(m: MaterialId) -> Option<Item> {
+        Some(match m {
+            mat::SOIL => Item::Dirt,
+            mat::STONE => Item::Stone,
+            m if mat::CUT_STONE.contains(&m) => Item::Stone,
+            mat::SAND => Item::Sand,
+            mat::SNOW => Item::Snow,
+            mat::BRICK => Item::Brick,
+            mat::WOOD | mat::BARK | mat::PALM_BARK => Item::Wood,
+            m if mat::is_tree(m) => Item::Leaves,
+            _ => return None,
+        })
+    }
+
+    /// The material it builds, if it's a material.
+    pub fn builds(self) -> Option<MaterialId> {
+        Some(match self {
+            Item::Wood => mat::WOOD,
+            Item::Leaves => mat::LEAVES[1],
+            Item::Dirt => mat::SOIL,
+            Item::Stone => mat::STONE,
+            Item::Sand => mat::SAND,
+            Item::Snow => mat::SNOW,
+            Item::Brick => mat::BRICK,
+            _ => return None,
+        })
+    }
+
+    /// The weapon it is, if it's a weapon.
+    pub fn weapon(self) -> Option<WeaponKind> {
+        Some(match self {
+            Item::Sword => WeaponKind::Sword,
+            Item::Spear => WeaponKind::Spear,
+            Item::Bow => WeaponKind::Bow,
+            _ => return None,
+        })
+    }
+
+    /// The item a weapon is (bare fists aren't one).
+    pub fn from_weapon(w: WeaponKind) -> Option<Item> {
+        Some(match w {
+            WeaponKind::Sword => Item::Sword,
+            WeaponKind::Spear => Item::Spear,
+            WeaponKind::Bow => Item::Bow,
+            WeaponKind::Fists => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Item::Wood => "Wood",
+            Item::Leaves => "Leaves",
+            Item::Dirt => "Dirt",
+            Item::Stone => "Stone",
+            Item::Sand => "Sand",
+            Item::Snow => "Snow",
+            Item::Brick => "Brick",
+            Item::Sword => "Sword",
+            Item::Spear => "Spear",
+            Item::Bow => "Bow",
+        }
+    }
+}
+
+/// Everything one wielder carries, and its hotbar.
+#[derive(Component, Clone, Debug, Default)]
+pub struct Inventory {
+    /// (item, how many), in the order first gathered. Never zero.
+    pub items: Vec<(Item, u32)>,
+    pub hotbar: [Option<Item>; HOTBAR],
+    /// The hotbar slot in hand.
+    pub selected: usize,
+}
+
+impl Inventory {
+    pub fn count(&self, item: Item) -> u32 {
+        self.items.iter().find(|(i, _)| *i == item).map_or(0, |(_, n)| *n)
+    }
+
+    pub fn add(&mut self, item: Item, n: u32) {
+        if n == 0 {
+            return;
+        }
+        match self.items.iter_mut().find(|(i, _)| *i == item) {
+            Some((_, have)) => *have = have.saturating_add(n),
+            None => self.items.push((item, n)),
+        }
+    }
+
+    /// Use up `n` (all or nothing). Run out and it leaves the inventory
+    /// and the hotbar.
+    pub fn take(&mut self, item: Item, n: u32) -> bool {
+        let Some(k) = self.items.iter().position(|(i, _)| *i == item) else { return n == 0 };
+        if self.items[k].1 < n {
+            return false;
+        }
+        self.items[k].1 -= n;
+        if self.items[k].1 == 0 {
+            self.items.remove(k);
+            for slot in &mut self.hotbar {
+                if *slot == Some(item) {
+                    *slot = None;
+                }
+            }
+        }
+        true
+    }
+
+    /// Put `item` (or nothing: bare fists) in hotbar `slot`. An item sits
+    /// in one slot at a time, so it moves there from any other.
+    pub fn assign(&mut self, slot: usize, item: Option<Item>) {
+        if slot >= HOTBAR || item.is_some_and(|i| self.count(i) == 0) {
+            return;
+        }
+        if item.is_some() {
+            for s in &mut self.hotbar {
+                if *s == item {
+                    *s = None;
+                }
+            }
+        }
+        self.hotbar[slot] = item;
+    }
+
+    /// The item in hand (`None`: bare fists).
+    pub fn held(&self) -> Option<Item> {
+        self.hotbar[self.selected.min(HOTBAR - 1)]
+    }
+
+    /// The weapon in hand: fists unless a weapon is selected.
+    pub fn weapon(&self) -> WeaponKind {
+        self.held().and_then(Item::weapon).unwrap_or(WeaponKind::Fists)
+    }
+}
+
+/// `by` just got `amount` of `item` (for pickup notices).
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Gathered {
+    pub by: Entity,
+    pub item: Item,
+    pub amount: u32,
+}
+
+pub struct InventoryPlugin;
+
+impl Plugin for InventoryPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<Gathered>()
+            .add_message::<Broken>()
+            .add_systems(Update, gather.after(crate::debris::DebrisSet))
+            .add_systems(PostUpdate, loot.after(DamageSet).before(crate::human::fall_apart));
+    }
+}
+
+/// What its owner broke off the world goes into the owner's inventory.
+pub fn gather(mut broken: MessageReader<Broken>, mut owners: Query<&mut Inventory>, mut gathered: MessageWriter<Gathered>) {
+    for b in broken.read() {
+        let Ok(mut inv) = owners.get_mut(b.by) else { continue };
+        let mut got: Vec<(Item, u32)> = Vec::new();
+        for &(m, n) in &b.materials {
+            let Some(item) = Item::from_material(m) else { continue };
+            match got.iter_mut().find(|(i, _)| *i == item) {
+                Some((_, have)) => *have += n,
+                None => got.push((item, n)),
+            }
+        }
+        for (item, amount) in got {
+            inv.add(item, amount);
+            gathered.write(Gathered { by: b.by, item, amount });
+        }
+    }
+}
+
+/// Beat an armed human and its weapon is yours.
+fn loot(mut died: MessageReader<Died>, fallen: Query<&Armed>, mut owners: Query<&mut Inventory>, mut gathered: MessageWriter<Gathered>) {
+    for d in died.read() {
+        let (Some(by), Ok(armed)) = (d.hit.by, fallen.get(d.entity)) else { continue };
+        let (Ok(mut inv), Some(item)) = (owners.get_mut(by), Item::from_weapon(armed.combat.weapon)) else { continue };
+        inv.add(item, 1);
+        gathered.write(Gathered { by, item, amount: 1 });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breaking_trees_dirt_and_stone_yields_their_items() {
+        assert_eq!(Item::from_material(mat::BARK), Some(Item::Wood));
+        assert_eq!(Item::from_material(mat::PALM_BARK), Some(Item::Wood));
+        assert_eq!(Item::from_material(mat::LEAVES[2]), Some(Item::Leaves));
+        assert_eq!(Item::from_material(mat::NEEDLES), Some(Item::Leaves));
+        assert_eq!(Item::from_material(mat::SOIL), Some(Item::Dirt));
+        assert_eq!(Item::from_material(mat::CUT_STONE[0]), Some(Item::Stone));
+        assert_eq!(Item::from_material(crate::field::AIR), None);
+        // What you gather builds what you broke.
+        for m in [mat::SOIL, mat::STONE, mat::SAND, mat::SNOW, mat::WOOD, mat::BRICK] {
+            assert_eq!(Item::from_material(m).and_then(Item::builds), Some(m));
+        }
+    }
+
+    #[test]
+    fn the_hotbar_holds_each_item_once_and_lets_go_when_it_runs_out() {
+        let mut inv = Inventory::default();
+        assert_eq!(inv.weapon(), WeaponKind::Fists);
+        inv.assign(0, Some(Item::Sword));
+        assert_eq!(inv.hotbar[0], None, "can't hold what you don't have");
+        inv.add(Item::Sword, 1);
+        inv.add(Item::Dirt, 30);
+        inv.assign(0, Some(Item::Sword));
+        inv.assign(1, Some(Item::Dirt));
+        assert_eq!(inv.weapon(), WeaponKind::Sword);
+        inv.assign(2, Some(Item::Sword));
+        assert_eq!(inv.hotbar, [None, Some(Item::Dirt), Some(Item::Sword), None]);
+        assert_eq!(inv.weapon(), WeaponKind::Fists, "slot 1 is empty now");
+        inv.selected = 1;
+        assert!(!inv.take(Item::Dirt, 31));
+        assert!(inv.take(Item::Dirt, 30));
+        assert_eq!(inv.count(Item::Dirt), 0);
+        assert_eq!(inv.held(), None);
+        assert_eq!(inv.items, vec![(Item::Sword, 1)]);
+    }
+
+    #[test]
+    fn a_punch_gathers_what_it_breaks_into_the_puncher_s_inventory() {
+        use crate::combat::{Combat, Strikes, WieldInput};
+        use crate::generate::Flat;
+        use crate::mesher::MeshSettings;
+        use crate::terrain::Terrain;
+
+        let mut app = App::new();
+        app.add_plugins(InventoryPlugin).add_message::<Broken>();
+        app.world_mut().init_resource::<Messages<Died>>();
+        let me = app.world_mut().spawn(Inventory::default()).id();
+        let bystander = app.world_mut().spawn(Inventory::default()).id();
+
+        // Punch straight down at flat soil just below.
+        let palette = crate::palette::Palette::default();
+        let mut terrain = Terrain::new(std::sync::Arc::new(Flat { height: -0.9 }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
+        for z in -1..=0 {
+            for y in -1..=0 {
+                for x in -1..=0 {
+                    terrain.load_now(IVec3::new(x, y, z), &palette);
+                }
+            }
+        }
+        let view = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)));
+        let mut c = Combat::default();
+        c.equip(WeaponKind::Fists);
+        c.enabled = true;
+        c.carve = 2.0;
+        for frame in 0..80 {
+            let (mut arrows, mut hits) = (Vec::new(), Vec::new());
+            let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: Some(me), hits: &mut hits, arrows: &mut arrows };
+            c.step(WieldInput { lmb: frame < 40, ..default() }, 1.0 / 60.0, &view, &mut world);
+        }
+        assert_eq!(terrain.sculptor, None, "only while its owner's step runs");
+        let broke: u32 = terrain.carved.iter().map(|d| d.samples.len() as u32).sum();
+        assert!(broke > 0 && terrain.carved.iter().all(|d| d.by == Some(me)));
+
+        let pieces: Vec<_> = std::mem::take(&mut terrain.carved);
+        for b in crate::debris::broken(&pieces) {
+            app.world_mut().write_message(b);
+        }
+        app.update();
+        let inv = app.world().get::<Inventory>(me).unwrap();
+        assert_eq!(inv.count(Item::Dirt), broke);
+        assert!(app.world().get::<Inventory>(bystander).unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn beating_an_armed_fighter_takes_its_weapon() {
+        use crate::combat::CombatHit;
+        let mut app = App::new();
+        app.add_plugins(InventoryPlugin).add_message::<Died>();
+        let me = app.world_mut().spawn(Inventory::default()).id();
+        let visual = app.world_mut().spawn_empty().id();
+        let spearman = app.world_mut().spawn(Armed::new(WeaponKind::Spear, visual, 1)).id();
+        let boxer = app.world_mut().spawn(Armed::new(WeaponKind::Fists, visual, 2)).id();
+        let blow = |target, by| Died {
+            entity: target,
+            at: Vec3::ZERO,
+            hit: CombatHit { target, dir: Vec3::X, point: Vec3::ZERO, from: Vec3::ZERO, damage: 1.0, crit: false, technique: false, by },
+        };
+        // Someone else's kill, a bare-handed fighter, then the spearman.
+        app.world_mut().write_message(blow(spearman, None));
+        app.world_mut().write_message(blow(boxer, Some(me)));
+        app.update();
+        assert!(app.world().get::<Inventory>(me).unwrap().items.is_empty());
+        app.world_mut().write_message(blow(spearman, Some(me)));
+        app.update();
+        assert_eq!(app.world().get::<Inventory>(me).unwrap().items, vec![(Item::Spear, 1)]);
+    }
+}

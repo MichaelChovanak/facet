@@ -27,6 +27,7 @@
 //! - `trees`      procedural trees grown into the density field (`Forest` generator)
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
 //! - `stats`      STR / DEX / VIT and health
+//! - `inventory`  materials gathered from what you break, weapons, hotbar
 //! - `profile`    wall-clock scopes for benchmarks
 
 pub mod armed;
@@ -37,6 +38,7 @@ pub mod debris;
 pub mod field;
 pub mod generate;
 pub mod human;
+pub mod inventory;
 pub mod lowpoly;
 pub mod mesher;
 pub mod profile;
@@ -97,6 +99,7 @@ impl Plugin for FacetPlugin {
             combat::CombatPlugin,
             debris::DebrisPlugin,
             stats::StatsPlugin,
+            inventory::InventoryPlugin,
         ));
     }
 }

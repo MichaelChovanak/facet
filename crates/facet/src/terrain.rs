@@ -53,6 +53,12 @@ pub struct Terrain {
     pub debris: Vec<Debris>,
     /// Material just cut away by a carve (a slash, a dig), for effects.
     pub carved: Vec<Debris>,
+    /// Who is carving right now: stamped on the `carved` and `debris` that
+    /// sculpts make (so it can be gathered, see `inventory`). `Combat::step`
+    /// sets it to its owner for the length of the step.
+    pub sculptor: Option<Entity>,
+    /// Samples the last sculpt made solid (what a build used up).
+    pub filled: usize,
     pub settings: MeshSettings,
     pub(crate) generator: Arc<dyn Generator>,
     pub(crate) dirty: HashSet<IVec3>,
@@ -67,6 +73,8 @@ impl Terrain {
             colliders: HashMap::default(),
             debris: Vec::new(),
             carved: Vec::new(),
+            sculptor: None,
+            filled: 0,
             settings,
             generator,
             dirty: HashSet::default(),

@@ -226,7 +226,7 @@ pub struct BodyColors {
 }
 
 /// Out of health: the human bursts into particles of its own colors.
-fn fall_apart(mut commands: Commands, mut died: MessageReader<Died>, humans: Query<(&Transform, &Hittable, &BodyColors), With<Human>>, mut bursts: MessageWriter<Burst>) {
+pub(crate) fn fall_apart(mut commands: Commands, mut died: MessageReader<Died>, humans: Query<(&Transform, &Hittable, &BodyColors), With<Human>>, mut bursts: MessageWriter<Burst>) {
     for d in died.read() {
         let Ok((tf, h, colors)) = humans.get(d.entity) else { continue };
         bursts.write(body_burst(tf, h, colors));

@@ -141,21 +141,25 @@ const THIRD_PERSON: Vec3 = Vec3::new(0.55, 0.15, 2.6);
 
 impl Plugin for FirstPersonPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<CursorFree>().add_systems(
             Update,
             (grab_cursor, look, place_on_ground, toggle_fly, knocked_back, walk).chain().in_set(PlayerSet).after(TerrainSet),
         );
     }
 }
 
+/// A menu is open: clicks go to it instead of capturing the mouse.
+#[derive(Resource, Default)]
+pub struct CursorFree(pub bool);
+
 pub fn cursor_locked(cursors: &Query<&CursorOptions>) -> bool {
     cursors.iter().any(|c| c.grab_mode != CursorGrabMode::None)
 }
 
 /// Click to capture the mouse, Esc to release.
-fn grab_cursor(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, mut cursors: Query<&mut CursorOptions>) {
+fn grab_cursor(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, free: Res<CursorFree>, mut cursors: Query<&mut CursorOptions>) {
     for mut cursor in &mut cursors {
-        if mouse.just_pressed(MouseButton::Left) && cursor.grab_mode == CursorGrabMode::None {
+        if mouse.just_pressed(MouseButton::Left) && cursor.grab_mode == CursorGrabMode::None && !free.0 {
             cursor.grab_mode = CursorGrabMode::Locked;
             cursor.visible = false;
         }

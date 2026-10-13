@@ -1,17 +1,22 @@
 //! facet demo: walk a low-poly marching-cubes world and sculpt it.
 //!
 //! Click: capture mouse   Esc: release   WASD/Space/Shift: move, jump, sprint
-//! F: fly   LMB: dig   RMB: build a cube   Wheel: brush size   1-6: material
-//! G: paint mode (RMB recolors instead of building)
-//! Q: sword slash (alternating swings)   E: claw rake
-//! Tab: draw / sheathe a weapon (build tools off while it's out); 1 / 2 / 3:
-//! sword / spear / bow. The dot in the crosshair ring is your hand.
+//! F: fly   Q: sword slash (alternating swings)   E: claw rake
+//! You start with nothing but your fists. Whatever your strikes break off
+//! (dirt, stone, a whole felled tree) goes into your inventory; beat an
+//! armed villager and its weapon is yours.
+//! 1-4: hotbar slot in hand (an empty slot is bare fists). Tab: inventory
+//! (click an item, then a hotbar slot). A material in hand builds: RMB
+//! places a block of it (using that much up), Wheel: block size.
+//! The dot in the crosshair ring is your hand.
+//! Fists: LMB left, RMB right; hold to wind up, release to punch.
 //! Sword: hold LMB to grip and swing it with the mouse (ring turns green when
 //! a technique crit is set up). Spear: hold LMB, drag out to pull back,
 //! release to thrust. Bow: hold LMB and flick the mouse to pull the string
 //! (it tugs back toward center), release at the peak to shoot.
 //!
-//! Dev flags: --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
+//! Dev flags: --kit (start with every weapon and plenty of each material),
+//! --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
 
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -21,7 +26,10 @@ use facet::field::MaterialId;
 use facet::generate::Hills;
 use facet::player::cursor_locked;
 use facet::stats::{Died, Health, Stats};
-use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Palette, Shape, Terrain, TerrainSet, mat};
+use facet::inventory::{HOTBAR, Inventory, Item};
+use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Shape, Terrain, TerrainSet, mat};
+
+mod inventory_ui;
 
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
@@ -61,10 +69,11 @@ fn main() {
         }))
         .add_plugins(terrain_plugin(seed))
         .init_resource::<Tool>()
+        .add_plugins(inventory_ui::InventoryUiPlugin)
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
         .add_systems(PostStartup, spawn_creatures)
         .add_systems(Update, respawn)
-        .add_systems(Update, (tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet))
+        .add_systems(Update, (hold_item, tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet))
         .run();
 }
 
@@ -87,11 +96,11 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
 
 #[derive(Resource)]
 struct Tool {
+    /// The material in hand (when `Combat::enabled` is off).
     material: MaterialId,
-    /// Cube edge length; the dig sphere scales with it.
+    /// Cube edge length.
     size: f32,
-    paint: bool,
-    /// Seconds until the next dig/paint/build may fire.
+    /// Seconds until the next build may fire.
     cooldown: f32,
     /// How long the build button has been held this press.
     build_held: f32,
@@ -125,19 +134,14 @@ fn build_brush(material: MaterialId, n: u32) -> Brush {
     }
 }
 
-/// Digging and painting repeat continuously while held.
-const DIG_INTERVAL: f32 = 0.09;
 /// Max build rate: one blob per click, and at most this often.
 const BUILD_INTERVAL: f32 = 0.25;
 /// Holding build starts repeating (at BUILD_INTERVAL) after this delay.
 const BUILD_HOLD_DELAY: f32 = 0.4;
-/// Dig/paint sphere radius as a fraction of the tool size: a bit more than
-/// half, so digging where a cube stands removes it cleanly.
-const DIG_RADIUS: f32 = 0.6;
 
 impl Default for Tool {
     fn default() -> Self {
-        Self { material: mat::STONE, size: 1.5, paint: false, cooldown: 0.0, build_held: 0.0, placed: 0, swings: 0 }
+        Self { material: mat::STONE, size: 1.0, cooldown: 0.0, build_held: 0.0, placed: 0, swings: 0 }
     }
 }
 
@@ -407,6 +411,22 @@ fn respawn(mut died: MessageReader<Died>, mut players: Query<(&mut FirstPerson, 
     }
 }
 
+/// Nothing but your fists, or with --kit every weapon in the hotbar and
+/// plenty of each material.
+fn starting_kit() -> Inventory {
+    let mut inv = Inventory::default();
+    if std::env::args().any(|a| a == "--kit") {
+        for item in [Item::Sword, Item::Spear, Item::Bow] {
+            inv.add(item, 1);
+        }
+        for item in [Item::Stone, Item::Dirt, Item::Wood, Item::Brick] {
+            inv.add(item, 5000);
+        }
+        inv.hotbar = [None, Some(Item::Sword), Some(Item::Spear), Some(Item::Stone)];
+    }
+    inv
+}
+
 fn spawn_player(mut commands: Commands) {
     let fp = FirstPerson {
         yaw: arg("--yaw").unwrap_or(0.0),
@@ -420,7 +440,7 @@ fn spawn_player(mut commands: Commands) {
     // --str / --dex / --vit N: the player's stats (10 is average).
     let stats = Stats::new(arg("--str").unwrap_or(10), arg("--dex").unwrap_or(10), arg("--vit").unwrap_or(10));
     commands
-        .spawn((Name::new("player"), fp, Transform::from_xyz(x, 120.0, z), stats, Health::full(stats.max_health())))
+        .spawn((Name::new("player"), fp, Transform::from_xyz(x, 120.0, z), stats, Health::full(stats.max_health()), starting_kit()))
         .with_children(|p| {
             p.spawn((
                 FirstPersonCamera,
@@ -734,35 +754,33 @@ fn place_crosshair(
     }
 }
 
-fn tool_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    scroll: Res<AccumulatedMouseScroll>,
-    palette: Res<Palette>,
-    mut tool: ResMut<Tool>,
-    mut combat: ResMut<facet::combat::Combat>,
-) {
-    if keys.just_pressed(KeyCode::Tab) {
-        combat.enabled = !combat.enabled;
-    }
-    if combat.enabled {
-        use facet::combat::WeaponKind;
-        for (key, weapon) in [(KeyCode::Digit1, WeaponKind::Sword), (KeyCode::Digit2, WeaponKind::Spear), (KeyCode::Digit3, WeaponKind::Bow), (KeyCode::Digit4, WeaponKind::Fists)] {
-            if keys.just_pressed(key) && combat.weapon != weapon {
-                combat.equip(weapon);
-            }
-        }
+/// Whatever is in hand: a weapon (or bare fists) to fight with, or a
+/// material to build with.
+fn hold_item(players: Query<&Inventory, With<FirstPerson>>, mut combat: ResMut<facet::combat::Combat>, mut tool: ResMut<Tool>, mut was: Local<Option<Option<Item>>>) {
+    let Ok(inv) = players.single() else { return };
+    let held = inv.held();
+    if *was == Some(held) {
         return;
     }
-    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
-    for ((m, _), key) in palette.buildable().zip(digits) {
-        if keys.just_pressed(key) {
+    *was = Some(held);
+    match held.and_then(Item::builds) {
+        Some(m) => {
+            combat.enabled = false;
             tool.material = m;
         }
+        None => {
+            combat.enabled = true;
+            let w = inv.weapon();
+            if combat.weapon != w {
+                combat.equip(w);
+            }
+        }
     }
-    if keys.just_pressed(KeyCode::KeyG) {
-        tool.paint = !tool.paint;
-    }
-    if scroll.delta.y != 0.0 {
+}
+
+/// Wheel: block size (with a material in hand).
+fn tool_input(scroll: Res<AccumulatedMouseScroll>, combat: Res<facet::combat::Combat>, mut tool: ResMut<Tool>) {
+    if !combat.enabled && scroll.delta.y != 0.0 {
         tool.size = (tool.size * 1.15f32.powf(scroll.delta.y.signum())).clamp(0.5, 10.0);
     }
 }
@@ -810,6 +828,14 @@ fn strike(
     terrain.sculpt(mark, Brush::Remove);
 }
 
+/// About how many samples a block of edge `size` fills (what it costs).
+fn block_cost(size: f32, voxel: f32) -> u32 {
+    ((size / voxel).powi(3)).round() as u32
+}
+
+/// With a material in hand, RMB builds a block of it, using up as much as
+/// it fills.
+#[allow(clippy::too_many_arguments)]
 fn sculpt(
     combat: Res<facet::combat::Combat>,
     time: Res<Time>,
@@ -817,7 +843,7 @@ fn sculpt(
     cursors: Query<&CursorOptions>,
     mut terrain: ResMut<Terrain>,
     mut tool: ResMut<Tool>,
-    players: Query<(&FirstPerson, &Transform, &Children)>,
+    mut players: Query<(&FirstPerson, &Transform, &Children, &mut Inventory)>,
     cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
     mut gizmos: Gizmos,
     mut was_locked: Local<bool>,
@@ -825,86 +851,56 @@ fn sculpt(
     let dt = time.delta_secs();
     tool.cooldown -= dt;
     tool.build_held = if mouse.pressed(MouseButton::Right) { tool.build_held + dt } else { 0.0 };
-    // The click that captures the mouse shouldn't also dig.
+    // The click that captures the mouse shouldn't also build.
     let locked = cursor_locked(&cursors);
     let fresh = locked && !*was_locked;
     *was_locked = locked;
     if !locked || fresh || combat.enabled {
         return;
     }
-    let Some((fp, body, children)) = players.iter().next() else { return };
+    let Some((fp, body, children, mut inv)) = players.iter_mut().next() else { return };
+    let Some(item) = inv.held() else { return };
     let Some(cam) = children.iter().find_map(|c| cams.get(c).ok()) else { return };
     let Some(hit) = terrain.raycast(cam.translation(), fp.look_dir(), REACH) else { return };
 
-    let dig = mouse.pressed(MouseButton::Left);
-    let place = mouse.pressed(MouseButton::Right);
-    let building = !dig && !tool.paint;
-
-    // Building: an upright cube resting on the face you point at (sunk in a
-    // little so it fuses), one flat face turned toward you.
-    // Digging / painting: a sphere centered on the hit.
-    let shape = if building {
-        place_block(&hit, tool.size, cam.translation())
-    } else {
-        Shape::Sphere { center: hit.point, radius: tool.size * DIG_RADIUS }
-    };
-
-    // Never build into the player: you'd end up inside the rock.
+    // An upright cube resting on the face you point at (sunk in a little
+    // so it fuses), one flat face turned toward you.
+    let shape = place_block(&hit, tool.size, cam.translation());
+    // Never build into the player (you'd end up inside the rock), or with
+    // too little of the material.
     let t = &fp.tuning;
     let feet = body.translation;
-    let blocked = building
-        && shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05);
-
-    match shape {
-        Shape::Box { center, half, rotation } => {
-            let color = if blocked { Color::srgb(1.0, 0.25, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.7) };
-            gizmos.cube(Transform { translation: center, rotation, scale: half * 2.0 }, color);
-        }
-        Shape::Sphere { center, radius } => {
-            let color = if dig { Color::srgb(1.0, 0.4, 0.3) } else { Color::srgb(0.9, 0.9, 0.3) };
-            gizmos.sphere(Isometry3d::from_translation(center), radius, color).resolution(12);
-        }
-        Shape::Slash(_) | Shape::Groove(_) => {}
+    let blocked = shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05);
+    let short = inv.count(item) < block_cost(tool.size, terrain.voxel_size());
+    if let Shape::Box { center, half, rotation } = shape {
+        let color = if blocked || short { Color::srgb(1.0, 0.25, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.7) };
+        gizmos.cube(Transform { translation: center, rotation, scale: half * 2.0 }, color);
     }
-
-    let building = building && place;
-    if building && blocked {
+    if blocked || short || !mouse.pressed(MouseButton::Right) {
         return;
     }
-    let fire = if building {
-        // A click places exactly one blob; holding repeats only after a delay.
-        let click = mouse.just_pressed(MouseButton::Right);
-        (click || tool.build_held >= BUILD_HOLD_DELAY) && tool.cooldown <= 0.0
-    } else {
-        (dig || place) && tool.cooldown <= 0.0
-    };
-    if !fire {
+    // A click places exactly one block; holding repeats only after a delay.
+    let click = mouse.just_pressed(MouseButton::Right);
+    if !(click || tool.build_held >= BUILD_HOLD_DELAY) || tool.cooldown > 0.0 {
         return;
     }
-    let brush = match (dig, tool.paint) {
-        (true, _) => Brush::Remove,
-        (false, true) => Brush::Paint(tool.material),
-        (false, false) => {
-            tool.placed += 1;
-            build_brush(tool.material, tool.placed)
-        }
-    };
-    if terrain.sculpt(shape, brush) {
-        tool.cooldown = if building { BUILD_INTERVAL } else { DIG_INTERVAL };
+    tool.placed += 1;
+    if terrain.sculpt(shape, build_brush(tool.material, tool.placed)) {
+        tool.cooldown = BUILD_INTERVAL;
+        let used = (terrain.filled as u32).min(inv.count(item));
+        inv.take(item, used);
     }
 }
 
 fn update_hud(
-    combat: Res<facet::combat::Combat>,
     time: Res<Time>,
     tool: Res<Tool>,
-    palette: Res<Palette>,
     terrain: Res<Terrain>,
-    players: Query<(&FirstPerson, &Transform, Option<&Stats>, Option<&Health>)>,
+    players: Query<(&FirstPerson, &Transform, Option<&Stats>, Option<&Health>, Option<&Inventory>)>,
     mut text: Query<&mut Text, With<HudText>>,
     mut fill: Query<(&mut Node, &mut BackgroundColor), With<HealthFill>>,
 ) {
-    let Some((fp, tf, stats, health)) = players.iter().next() else { return };
+    let Some((fp, tf, stats, health, inv)) = players.iter().next() else { return };
     let mut vitals = String::new();
     if let (Some(s), Some(h)) = (stats, health) {
         vitals = format!("HP {:.0}/{:.0}   STR {}  DEX {}  VIT {}\n", h.current, h.max, s.strength, s.dexterity, s.vitality);
@@ -915,14 +911,18 @@ fn update_hud(
         }
     }
     let Ok(mut text) = text.single_mut() else { return };
-    let names: Vec<String> = palette
-        .buildable()
-        .map(|(m, l)| if m == tool.material { format!("[{}]", l.name) } else { l.name.to_string() })
-        .collect();
     let p = tf.translation;
+    let hand = match inv.and_then(Inventory::held) {
+        Some(item) if item.builds().is_some() => {
+            format!("{}: RMB place a {:.1}m block ({} each, wheel: size)", item.name(), tool.size, block_cost(tool.size, terrain.voxel_size()))
+        }
+        Some(item) => item.name().to_string(),
+        None => "fists".to_string(),
+    };
     **text = vitals
         + &format!(
-        "{:.0} fps   pos {:.0} {:.0} {:.0}   chunks {} colliding {}{}\n{} {:.1}m   {}",
+        "{:.0} fps   pos {:.0} {:.0} {:.0}   chunks {} colliding {}{}
+{}   (1-{}: hotbar, Tab: inventory)",
         1.0 / time.delta_secs().max(1e-4),
         p.x,
         p.y,
@@ -930,17 +930,7 @@ fn update_hud(
         terrain.chunks.len(),
         terrain.colliders.len(),
         if fp.flying { "   FLY" } else { "" },
-        if combat.enabled { weapon_name(combat.weapon) } else if tool.paint { "paint" } else { "build" },
-        tool.size,
-        names.join("  "),
+        hand,
+        HOTBAR,
     );
-}
-
-fn weapon_name(w: facet::combat::WeaponKind) -> &'static str {
-    match w {
-        facet::combat::WeaponKind::Sword => "[sword] spear bow fists (Tab: tools)",
-        facet::combat::WeaponKind::Spear => "sword [spear] bow fists (Tab: tools)",
-        facet::combat::WeaponKind::Bow => "sword spear [bow] fists (Tab: tools)",
-        facet::combat::WeaponKind::Fists => "sword spear bow [fists] (Tab: tools)",
-    }
 }

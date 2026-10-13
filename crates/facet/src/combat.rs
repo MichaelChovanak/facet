@@ -865,6 +865,8 @@ pub struct CombatHit {
     pub damage: f32,
     pub crit: bool,
     pub technique: bool,
+    /// Who struck it (the player, an armed human), if anyone in particular.
+    pub by: Option<Entity>,
 }
 
 impl CombatHit {
@@ -1053,19 +1055,19 @@ fn update_combat(
     cursors: Query<&CursorOptions>,
     mut combat: ResMut<Combat>,
     mut terrain: ResMut<Terrain>,
-    mut players: Query<(&mut FirstPerson, &Transform)>,
+    mut players: Query<(Entity, &mut FirstPerson, &Transform)>,
     targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
     view: Option<Res<ViewAssets>>,
     mut hits: MessageWriter<CombatHit>,
 ) {
     let _t = crate::profile::scope("combat: update_combat");
-    let Ok((fp, feet)) = players.single() else { return };
+    let Ok((me, fp, feet)) = players.single() else { return };
     // Wield from the eye (the first-person camera; in third person the
     // camera is elsewhere but the weapon is still held from the eye).
     let cam = &fp.eye(feet);
     let dt = time.delta_secs().min(0.05);
     let c = &mut *combat;
-    if let Ok((mut fp, _)) = players.single_mut() {
+    if let Ok((_, mut fp, _)) = players.single_mut() {
         fp.look_scale = if c.enabled && c.engaged() { ENGAGED_LOOK_SCALE } else { 1.0 };
     }
     if !c.enabled {
@@ -1081,7 +1083,7 @@ fn update_combat(
     let strafe = keys.pressed(KeyCode::KeyD) as i32 as f32 - keys.pressed(KeyCode::KeyA) as i32 as f32;
     let snapshot = snapshot_targets(&targets);
     let (mut out_hits, mut arrows) = (Vec::new(), Vec::new());
-    let mut world = Strikes { terrain: &mut terrain, targets: &snapshot, owner: None, hits: &mut out_hits, arrows: &mut arrows };
+    let mut world = Strikes { terrain: &mut terrain, targets: &snapshot, owner: Some(me), hits: &mut out_hits, arrows: &mut arrows };
     c.step(WieldInput { mouse: mouse_px, lmb, rmb, strafe }, dt, cam, &mut world);
     hits.write_batch(out_hits);
     if let Some(view) = &view {
@@ -1105,6 +1107,13 @@ impl Combat {
     /// `view` is the eye: the camera for the player, the head's eye frame
     /// for a human. Hits, terrain marks and arrows go through `world`.
     pub fn step(&mut self, input: WieldInput, dt: f32, view: &GlobalTransform, world: &mut Strikes) {
+        // What this step breaks off is the owner's (see `inventory`).
+        world.terrain.sculptor = world.owner;
+        self.wield(input, dt, view, world);
+        world.terrain.sculptor = None;
+    }
+
+    fn wield(&mut self, input: WieldInput, dt: f32, view: &GlobalTransform, world: &mut Strikes) {
         self.prev_swept = self.swept.take();
         let c = self;
         c.time += dt;
@@ -1375,7 +1384,7 @@ fn jab(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
         if strength >= MIN_STRENGTH {
             let crit = c.roll_crit();
             let damage = BASE_ATTACK * JAB_DAMAGE * f.power * c.power * strength * if crit { 2.0 } else { 1.0 };
-            let hit = CombatHit { target: e, dir: aim, point: center, from: eye, damage, crit, technique: f.wind >= 0.99 };
+            let hit = CombatHit { target: e, dir: aim, point: center, from: eye, damage, crit, technique: f.wind >= 0.99, by: world.owner };
             c.launch(d, Landing::Hit(hit));
         }
     }
@@ -1429,7 +1438,7 @@ fn hook(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
         let a = (2.0 * s - 1.0) * HOOK_SPREAD;
         let crit = c.roll_crit();
         let damage = BASE_ATTACK * HOOK_DAMAGE * f.power * c.power * strength * if crit { 2.0 } else { 1.0 };
-        let hit = CombatHit { target: e, dir: side * a.cos() - fwd * a.sin(), point: center, from: eye, damage, crit, technique: f.wind >= 0.99 };
+        let hit = CombatHit { target: e, dir: side * a.cos() - fwd * a.sin(), point: center, from: eye, damage, crit, technique: f.wind >= 0.99, by: world.owner };
         c.launch_after(when(s), d, Landing::Hit(hit));
     }
     // Rays across the cone; where they meet ground in reach, an arc of
@@ -1589,7 +1598,7 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         c.hit.push(e);
         let crit = c.roll_crit();
         let damage = BASE_ATTACK * c.power * strength * if crit { 2.0 } else { 1.0 } * if technique_crit { 1.5 } else { 1.0 };
-        let hit = CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit };
+        let hit = CombatHit { target: e, dir: tip_motion.normalize_or_zero(), point: center, from: cam_pos, damage, crit, technique: technique_crit, by: world.owner };
         c.launch(d, Landing::Hit(hit));
     }
 
@@ -1729,7 +1738,7 @@ fn stab_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         let u = if ab.length_squared() > 1e-4 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
         if (a + ab * u).distance(p) < spec.hit_radius + h.radius * 0.5 {
             c.hit.push(e);
-            world.hits.push(CombatHit { target: e, dir, point: h.center(t.feet), from: cam_pos, damage: BASE_ATTACK * mult * c.power, crit: crit || technique, technique });
+            world.hits.push(CombatHit { target: e, dir, point: h.center(t.feet), from: cam_pos, damage: BASE_ATTACK * mult * c.power, crit: crit || technique, technique, by: world.owner });
         }
     }
     if !c.struck_terrain {
@@ -1814,11 +1823,11 @@ fn fly_arrows(
     terrain: Res<Terrain>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
     targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
-    players: Query<&GlobalTransform, With<FirstPerson>>,
+    players: Query<(Entity, &GlobalTransform), With<FirstPerson>>,
     mut hits: MessageWriter<CombatHit>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let shooter = players.single().map(|t| t.translation()).unwrap_or_default();
+    let (shooter_entity, shooter) = players.single().map(|(e, t)| (Some(e), t.translation())).unwrap_or_default();
     for (e, mut a, mut tf) in &mut arrows {
         a.life -= dt;
         if a.life <= 0.0 {
@@ -1847,7 +1856,7 @@ fn fly_arrows(
             let center = h.center(gt.translation());
             if tf.translation.distance(center) < ARROW_HIT_RADIUS + h.radius * 0.5 {
                 a.hit.push(t);
-                hits.write(CombatHit { target: t, dir: a.vel.normalize_or_zero(), point: center, from: shooter, damage: a.damage, crit: false, technique: a.full });
+                hits.write(CombatHit { target: t, dir: a.vel.normalize_or_zero(), point: center, from: shooter, damage: a.damage, crit: false, technique: a.full, by: shooter_entity });
                 commands.entity(e).despawn();
                 break;
             }
@@ -2178,6 +2187,7 @@ mod tests {
             damage: 0.0,
             crit: false,
             technique: false,
+            by: None,
         };
         assert!(hit(Vec3::new(0.0, -0.7, 0.7).normalize()).push_dir().z < -0.9);
         let p = hit(Vec3::X).push_dir();
