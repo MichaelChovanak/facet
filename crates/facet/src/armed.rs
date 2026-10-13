@@ -45,7 +45,7 @@ impl Armed {
 
     /// Start the drill at the library strike named `name` (if any).
     pub fn drill_from(&mut self, name: &str) {
-        if let Some(i) = SWORD_STRIKES.iter().position(|s| s.name == name) {
+        if let Some(i) = library(self.combat.weapon).iter().position(|s| s.name == name) {
             self.brain.reps = i;
         }
     }
@@ -72,25 +72,26 @@ impl Armed {
 
 /// One step of a pre-designed strike: move the dot (the hand offset, as a
 /// player's mouse would) to `dot` over `moving` seconds (negative: at
-/// `TRAVEL_SPEED`, timed by distance) with LMB `lmb`, then hold it there for
-/// `hold` seconds.
+/// `TRAVEL_SPEED`, timed by distance) with LMB `lmb` and RMB `rmb` (only
+/// fists use it), then hold it there for `hold` seconds.
 #[derive(Clone, Copy, Debug)]
 pub struct Key {
     pub dot: Vec2,
     pub lmb: bool,
+    pub rmb: bool,
     pub moving: f32,
     pub hold: f32,
 }
 
 const fn key(x: f32, y: f32, lmb: bool, moving: f32, hold: f32) -> Key {
-    Key { dot: Vec2::new(x, y), lmb, moving, hold }
+    Key { dot: Vec2::new(x, y), lmb, rmb: false, moving, hold }
 }
 
 /// A travel key: move (LMB up) to a strike's start at `TRAVEL_SPEED`, so the
 /// time depends on how far the hand has to go (`moving` < 0 means "by
 /// distance").
 const fn travel(x: f32, y: f32, hold: f32) -> Key {
-    Key { dot: Vec2::new(x, y), lmb: false, moving: -1.0, hold }
+    Key { dot: Vec2::new(x, y), lmb: false, rmb: false, moving: -1.0, hold }
 }
 
 /// Extra pause at a strike's starting point before it fires, so each swing
@@ -213,6 +214,58 @@ pub const SWORD_STRIKES: &[StrikeDef] =
 /// back, then release (the thrust itself is automatic).
 pub const SPEAR_THRUST: StrikeDef = StrikeDef { name: "spear thrust", step: step(1, Foot::Right, 0.0, 0.4, 0.3), keys: &[key(0.06, -0.4, true, 0.3, 0.1), key(0.0, 0.0, false, 0.05, 0.5)] };
 
+/// A fist's button held (`Foot::Left`: LMB, `Foot::Right`: RMB) while the dot
+/// moves to (x, y): it charges, and where the dot ends up picks the punch.
+const fn charge(fist: Foot, x: f32, y: f32, moving: f32, hold: f32) -> Key {
+    Key { dot: Vec2::new(x, y), lmb: matches!(fist, Foot::Left), rmb: matches!(fist, Foot::Right), moving, hold }
+}
+
+/// Let go (the punch flies) and bring the dot home.
+const fn let_go(hold: f32) -> Key {
+    key(0.0, 0.0, false, 0.08, hold)
+}
+
+/// How far out a hook drags the dot (well past the ring, `HAND_MAX_RADIUS`).
+const OUT: f32 = 0.38;
+
+/// A punch: charge `fist` with the dot at (x, y) for `hold` s, let go, and
+/// step (`foot`, right, forward) with it.
+macro_rules! punch {
+    ($name:expr, $fist:ident, ($x:expr, $y:expr), hold: $hold:expr, step: ($foot:ident, $sx:expr, $sy:expr)) => {
+        StrikeDef { name: $name, step: step(1, Foot::$foot, $sx, $sy, 0.2), keys: &[charge(Foot::$fist, $x, $y, 0.14, $hold), let_go(0.3)] }
+    };
+}
+
+/// Jabs: straight out (dot centered), stepping in.
+pub const JAB_LEFT: StrikeDef = punch!("left jab", Left, (0.0, 0.0), hold: 0.2, step: (Left, 0.0, 0.25));
+pub const JAB_RIGHT: StrikeDef = punch!("right jab", Right, (0.0, 0.0), hold: 0.35, step: (Right, 0.0, 0.25));
+/// Hooks (dot across the body) sweep across; backhands (dot on the fist's
+/// side) sweep out. Each steps the way its sweep goes.
+pub const HOOK_RIGHT: StrikeDef = punch!("right hook", Right, (-OUT, 0.0), hold: 0.35, step: (Left, -0.15, 0.15));
+pub const HOOK_LEFT: StrikeDef = punch!("left hook", Left, (OUT, 0.0), hold: 0.35, step: (Right, 0.15, 0.15));
+pub const BACKHAND_RIGHT: StrikeDef = punch!("right backhand", Right, (OUT, 0.0), hold: 0.3, step: (Right, 0.15, 0.1));
+pub const BACKHAND_LEFT: StrikeDef = punch!("left backhand", Left, (-OUT, 0.0), hold: 0.3, step: (Left, -0.15, 0.1));
+/// Uppercut: a right hook sweeping up (dot pulled up).
+pub const UPPERCUT: StrikeDef = punch!("uppercut", Right, (0.0, OUT), hold: 0.4, step: (Right, 0.0, 0.2));
+/// One-two: a quick left jab, then a charged right hook.
+pub const ONE_TWO: StrikeDef = StrikeDef {
+    name: "one-two",
+    step: step(3, Foot::Left, -0.1, 0.25, 0.2),
+    keys: &[charge(Foot::Left, 0.0, 0.0, 0.05, 0.08), let_go(0.1), charge(Foot::Right, -OUT, 0.0, 0.14, 0.3), let_go(0.3)],
+};
+
+/// The fist strikes the brain knows.
+pub const FIST_STRIKES: &[StrikeDef] = &[JAB_LEFT, JAB_RIGHT, HOOK_RIGHT, HOOK_LEFT, BACKHAND_RIGHT, BACKHAND_LEFT, UPPERCUT, ONE_TWO];
+
+/// The strikes the brain picks from (and the drill cycles through) with `weapon`.
+fn library(weapon: WeaponKind) -> &'static [StrikeDef] {
+    match weapon {
+        WeaponKind::Spear => std::slice::from_ref(&SPEAR_THRUST),
+        WeaponKind::Fists => FIST_STRIKES,
+        _ => SWORD_STRIKES,
+    }
+}
+
 /// The drill's aims: forward, up, down (rad of pitch).
 const DRILL_PITCHES: [f32; 3] = [0.0, 0.35, -0.45];
 
@@ -243,6 +296,14 @@ const ENGAGE: f32 = 1.45;
 const NOTICE: f32 = 9.0;
 /// Where to stand from the foe's center (m).
 const STANDOFF: f32 = 1.05;
+/// With fists: right up close.
+const FIST_ENGAGE: f32 = 1.1;
+const FIST_STANDOFF: f32 = 0.7;
+
+/// (engage, standoff) for `weapon`.
+fn spacing_for(weapon: WeaponKind) -> (f32, f32) {
+    if weapon == WeaponKind::Fists { (FIST_ENGAGE, FIST_STANDOFF) } else { (ENGAGE, STANDOFF) }
+}
 /// Top speed of the small steps that reposition between strikes (m/s).
 const REPOSITION_SPEED: f32 = 0.7;
 
@@ -273,6 +334,7 @@ pub fn think_and_strike(
             .filter(|(_, center)| (*center - pos).with_y(0.0).length() < NOTICE)
             .min_by(|a, b| (a.1 - pos).length_squared().total_cmp(&(b.1 - pos).length_squared()));
 
+        let (engage, standoff) = spacing_for(a.combat.weapon);
         let mut engaged = false;
         let mut want_pitch = -0.15;
         let mut spacing = None;
@@ -281,15 +343,15 @@ pub fn think_and_strike(
             let dist = to.length();
             let dir = to.normalize_or(Vec3::NEG_Z);
             // Close in to the standoff, then hold ground and face it.
-            c.chase = Some(if dist > STANDOFF + 0.2 { center - dir * STANDOFF } else { pos });
+            c.chase = Some(if dist > standoff + 0.2 { center - dir * standoff } else { pos });
             spacing = Some((center, dir, dist));
-            if dist < ENGAGE + 0.6 {
+            if dist < engage + 0.6 {
                 let want_yaw = (-dir.x).atan2(-dir.z);
                 let diff = (want_yaw - c.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 c.yaw += diff * (10.0 * dt).min(1.0);
                 tf.rotation = Quat::from_rotation_y(c.yaw);
             }
-            engaged = dist < ENGAGE;
+            engaged = dist < engage;
             // Look toward its middle (eased, so strokes don't all go into the ground).
             let eye = tf.transform_point(EYE);
             want_pitch = ((center.y - eye.y).atan2(dist.max(0.3)) * 0.75).clamp(-0.6, 0.3);
@@ -298,7 +360,7 @@ pub fn think_and_strike(
         }
         if a.drill {
             engaged = true;
-            want_pitch = DRILL_PITCHES[(a.brain.reps / SWORD_STRIKES.len().max(1)) % DRILL_PITCHES.len()];
+            want_pitch = DRILL_PITCHES[(a.brain.reps / library(a.combat.weapon).len().max(1)) % DRILL_PITCHES.len()];
         }
         a.pitch += (want_pitch - a.pitch) * (6.0 * dt).min(1.0);
         // Drop into a fighting stance while a foe is in reach (or drilling).
@@ -311,14 +373,14 @@ pub fn think_and_strike(
         // cut that steps out). The drill also drifts back to its spot, so
         // it doesn't wander around the dummy.
         let footwork = match spacing {
-            Some((center, dir, dist)) if (engaged && dist < STANDOFF + 0.4) || a.drill => {
+            Some((center, dir, dist)) if (engaged && dist < standoff + 0.4) || a.drill => {
                 let right = Vec3::new(-dir.z, 0.0, dir.x);
                 Some(match a.brain.footwork() {
                     Some(v) => right * v.x + dir * v.y,
                     None => {
                         let next = a.brain.strike().map_or(Vec2::ZERO, |s| s.step.by);
                         let anchor = if a.drill { (center - c.home).with_y(0.0).normalize_or(dir) } else { dir };
-                        let spot = center - anchor * (STANDOFF + next.y * 0.5) - right * next.x * 0.5;
+                        let spot = center - anchor * (standoff + next.y * 0.5) - right * next.x * 0.5;
                         let v = (spot - pos).with_y(0.0) * 3.0;
                         v.clamp_length_max(REPOSITION_SPEED)
                     }
@@ -371,23 +433,23 @@ impl Brain {
             Plan::Recover { .. } => Plan::Rest,
         };
         // Where the hand should be, and whether LMB is held.
-        let rest = if weapon == WeaponKind::Spear { Vec2::ZERO } else { REST_HAND };
-        let (goal, lmb, follow) = match self.plan {
-            Plan::Rest => (rest, false, 6.0),
+        let rest = if matches!(weapon, WeaponKind::Spear | WeaponKind::Fists) { Vec2::ZERO } else { REST_HAND };
+        let (goal, (lmb, rmb), follow) = match self.plan {
+            Plan::Rest => (rest, (false, false), 6.0),
             // Between strikes: hold where the last one ended; the next
             // strike's first key carries the hand on from here.
-            Plan::Recover { .. } => (hand, false, 0.0),
+            Plan::Recover { .. } => (hand, (false, false), 0.0),
             Plan::Play { strike, key, t, from } => {
                 let k = strike.keys[key];
                 let moving = k.moving_time(from);
                 let u = if moving > 0.0 { (t / moving).min(1.0) } else { 1.0 };
                 // Ease in and out, like a wrist accelerating through a cut.
                 let u = u * u * (3.0 - 2.0 * u);
-                (from.lerp(k.dot, u), k.lmb, 60.0)
+                (from.lerp(k.dot, u), (k.lmb, k.rmb), 60.0)
             }
         };
         let step = (goal - hand) * (1.0 - (-follow * dt).exp());
-        WieldInput { mouse: Vec2::new(step.x, -step.y) / HAND_SENSITIVITY, lmb, rmb: false, strafe: 0.0 }
+        WieldInput { mouse: Vec2::new(step.x, -step.y) / HAND_SENSITIVITY, lmb, rmb, strafe: 0.0 }
     }
 
     /// Footwork velocity this frame (m/s, body frame: x right, y forward),
@@ -410,11 +472,8 @@ impl Brain {
     /// Pick the next strike: the drill cycles through the library in order;
     /// in a fight, pick one at random.
     fn next_strike(&mut self, weapon: WeaponKind, drill: bool, hand: Vec2) -> Plan {
-        let strike = match weapon {
-            WeaponKind::Spear => SPEAR_THRUST,
-            _ if drill => SWORD_STRIKES[self.reps % SWORD_STRIKES.len()],
-            _ => SWORD_STRIKES[self.rng.next() as usize % SWORD_STRIKES.len()],
-        };
+        let strikes = library(weapon);
+        let strike = if drill { strikes[self.reps % strikes.len()] } else { strikes[self.rng.next() as usize % strikes.len()] };
         Plan::Play { strike, key: 0, t: 0.0, from: hand }
     }
 }
@@ -505,6 +564,56 @@ mod tests {
             damage += hits.iter().map(|h| h.damage).sum::<f32>();
         }
         (damage, before - solid(&terrain))
+    }
+
+    /// Play a fist strike at a foe standing at the fist standoff (its
+    /// middle at eye height): the damage it took, and each punch thrown.
+    fn punch_through(strike: StrikeDef) -> (f32, Vec<crate::combat::PunchKind>) {
+        use crate::combat::StabPhase;
+        let mut terrain = Terrain::new(Arc::new(Flat { height: -100.0 }), MeshSettings { voxel_size: 1.0, interpolation: 1.0 });
+        let hittable = Hittable { radius: 0.3, height: 1.8 };
+        let target = crate::combat::Target { entity: World::new().spawn_empty().id(), feet: Vec3::new(0.0, -hittable.height * 0.43, -FIST_STANDOFF), hittable };
+        let mut armed = Armed::new(WeaponKind::Fists, Entity::PLACEHOLDER, 1);
+        let (dt, view) = (1.0 / 60.0, GlobalTransform::IDENTITY);
+        let (mut damage, mut thrown, mut was) = (0.0, Vec::new(), [StabPhase::Idle; 2]);
+        for frame in 0..200 {
+            if frame == 10 {
+                armed.brain.plan = Plan::Play { strike, key: 0, t: 0.0, from: armed.combat.hand_offset };
+            }
+            let input = armed.brain.wield(WeaponKind::Fists, armed.combat.hand_offset, false, false, dt);
+            let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+            let mut world = Strikes { terrain: &mut terrain, targets: std::slice::from_ref(&target), owner: None, hits: &mut hits, arrows: &mut arrows };
+            armed.combat.step(input, dt, &view, &mut world);
+            damage += hits.iter().map(|h| h.damage).sum::<f32>();
+            for (i, f) in armed.combat.fists.iter().enumerate() {
+                if f.phase == StabPhase::Thrusting && was[i] != StabPhase::Thrusting {
+                    thrown.push(f.kind);
+                }
+                was[i] = f.phase;
+            }
+        }
+        (damage, thrown)
+    }
+
+    #[test]
+    fn fist_fighters_throw_every_punch_and_land_it_up_close() {
+        use crate::combat::PunchKind::*;
+        let expect: [(StrikeDef, &[crate::combat::PunchKind]); 8] = [
+            (JAB_LEFT, &[Jab]),
+            (JAB_RIGHT, &[Jab]),
+            (HOOK_RIGHT, &[Hook]),
+            (HOOK_LEFT, &[Hook]),
+            (BACKHAND_RIGHT, &[Backhand]),
+            (BACKHAND_LEFT, &[Backhand]),
+            (UPPERCUT, &[Hook]),
+            (ONE_TWO, &[Jab, Hook]),
+        ];
+        assert_eq!(expect.len(), FIST_STRIKES.len());
+        for (strike, kinds) in expect {
+            let (damage, thrown) = punch_through(strike);
+            assert_eq!(thrown, kinds, "{}", strike.name);
+            assert!(damage > 0.0, "{} missed", strike.name);
+        }
     }
 
     #[test]

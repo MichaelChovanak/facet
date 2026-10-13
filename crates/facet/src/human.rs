@@ -712,7 +712,9 @@ pub fn arm_human(commands: &mut Commands, human: Entity, assets: &HumanAssets, w
         WeaponKind::Spear => assets.spear.clone(),
         _ => assets.sword.clone(),
     };
-    let visual = commands.spawn((Mesh3d(mesh), MeshMaterial3d(assets.material.clone()), Transform::default(), Visibility::default())).id();
+    // (Fists: nothing in the hand.)
+    let shown = if weapon == WeaponKind::Fists { Visibility::Hidden } else { Visibility::default() };
+    let visual = commands.spawn((Mesh3d(mesh), MeshMaterial3d(assets.material.clone()), Transform::default(), shown)).id();
     commands.entity(human).add_child(visual).insert(Armed::new(weapon, visual, seed));
 }
 

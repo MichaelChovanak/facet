@@ -454,8 +454,11 @@ fn spawn_creatures(
     // down) on a training dummy, side-on to the camera (--weapon spear for a
     // spear).
     if std::env::args().any(|a| a == "--spar") {
-        let spear = std::env::args().skip_while(|a| a != "--weapon").nth(1).is_some_and(|w| w == "spear");
-        let weapon = if spear { facet::combat::WeaponKind::Spear } else { facet::combat::WeaponKind::Sword };
+        let weapon = match std::env::args().skip_while(|a| a != "--weapon").nth(1).as_deref() {
+            Some("spear") => facet::combat::WeaponKind::Spear,
+            Some("fists") => facet::combat::WeaponKind::Fists,
+            _ => facet::combat::WeaponKind::Sword,
+        };
         let dist = arg("--dist").unwrap_or(3.2);
         // --around R turns the pair R radians about their midpoint (0: side-on).
         let around: f32 = arg("--around").unwrap_or(0.0);
@@ -545,11 +548,13 @@ fn spawn_creatures(
         });
         return;
     }
-    // Villagers carry swords and spears and go after slimes that come close.
+    // Villagers carry swords and spears or fight bare-handed, and go after
+    // slimes that come close.
     for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {
         let look = facet::human::HumanLook::random(&mut rng);
         let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
-        let weapon = if i % 2 == 0 { facet::combat::WeaponKind::Sword } else { facet::combat::WeaponKind::Spear };
+        use facet::combat::WeaponKind;
+        let weapon = [WeaponKind::Sword, WeaponKind::Spear, WeaponKind::Fists][i % 3];
         facet::human::arm_human(&mut commands, e, &humans, weapon, i as u32 + 1);
         // Fighters: stronger and hardier than the average villager.
         let fighter = Stats::new(13, 10, 12);

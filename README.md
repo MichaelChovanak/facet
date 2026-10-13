@@ -508,11 +508,21 @@ the weapon in a hand you steer with the mouse.
       bent vertical and diagonal cuts sideways. This applies to the player's
       swings too.
     - `SPEAR_THRUST`: drag down and back while holding LMB, release.
+    - `FIST_STRIKES` (keys also carry RMB, for the right fist): charge a
+      fist with the dot where the punch wants it, then let go. Left and
+      right jabs (dot centered), hooks (dot dragged across the body),
+      backhands (dot on the fist's side), an uppercut (a right hook with
+      the dot pulled up), and a one-two (quick left jab, charged right
+      hook). Each steps the way its punch goes. Fist fighters close in
+      tighter (`FIST_STANDOFF` 0.7 m, attack within `FIST_ENGAGE` 1.1 m).
+      A test plays each one at a foe at that standoff and checks it throws
+      the punch it means to and lands it.
   - **Guard:** at rest the dot sits up and a little left (`REST_HAND`), so
-    the blade stands upright, tilted left.
-  - Demo: villagers carry swords and spears. `--spar` has one drill every
+    the blade stands upright, tilted left (centered for spears and fists).
+  - Demo: villagers carry swords or spears or fight bare-handed (every
+    third). `--spar` has one drill every
     strike in the library on a training dummy, cycling the aim forward, up
-    and down (`--weapon spear` for a spear, `--around R` turns the pair to
+    and down (`--weapon spear` / `--weapon fists`, `--around R` turns the pair to
     change the viewing angle, `--strike NAME` starts the drill at a strike,
     e.g. `--strike overhead`).
 - **Reactions:** slimes squash, get knocked back and lose HP (3 × size). At
