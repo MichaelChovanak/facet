@@ -224,6 +224,18 @@ The game: you are a dungeon Core, played mostly through its Avatar (see
   (`Armed::breach`: they slash at the wall until it's open), take the Core
   (held over the thief's head) and run back out. Kill the thief and the Core
   lies loose where it fell; if the thief gets 60 m off, the run is lost.
+- **The horde** (`waves.rs`): once the Core is first seated, the run's
+  clock starts and wild slimes keep coming, vampire-survivors style. They
+  appear 28-38 m out (from the Core, or from you while you carry it), home
+  in on the Core from anywhere and bite it (300 health; it heals 1.5/s
+  seated). They come 8 a minute at first, 4 more a minute every minute
+  (`Waves::rate`), at most 6 alive, plus 3 a minute, up to 40
+  (`Waves::cap`), and grow from small to large over ten minutes. Every 75 s a
+  special wave comes, in turn: a **swarm** (8 small slimes from one side),
+  a **giant** slime (size 2.2), a **raid** (3 heroes). Each comes bigger
+  the next time round (+4 slimes, +1 giant, +1 hero). Losing the Core
+  clears the horde and starts the clock over. Demo `--time S` starts S
+  seconds in. Around 40 slimes the demo still runs above 100 fps.
 - **Overseer** (C in the demo, with the Core seated): the camera leaves the
   Avatar (`FirstPerson::idle`: it stands still, still falls and gets hit)
   and flies free inside the Domain sphere.

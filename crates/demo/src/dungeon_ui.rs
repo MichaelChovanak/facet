@@ -8,6 +8,9 @@
 //! - C: become the Core (with it seated): the camera flies free inside the
 //!   Domain (WASD / Space / Ctrl, Shift faster) while the Avatar stands
 //!   idle; C again to go back. `--oversee` starts there (with `--seat`).
+//! - The horde (`facet::waves`) starts once the Core is first seated: the
+//!   run's clock, the horde's size and the next special wave show top left.
+//!   `--time S` starts the clock S seconds in (to try a later stage).
 //! - N: call a raid (three heroes come for the Core). Kill a thief and the
 //!   Core drops loose: R to take it back.
 //! - Top left: the Core's health and state, Essence by species, its mobs,
@@ -22,6 +25,7 @@ use facet::dungeon::{self, Absorbed, Brood, Core, CoreShattered, Essence, Overse
 use facet::inventory::{HOTBAR, Inventory, Item};
 use facet::player::cursor_locked;
 use facet::raid::{CallRaid, RaidNews, Raider};
+use facet::waves::{Horde, WaveNews, Waves};
 use facet::stats::Health;
 use facet::{FirstPerson, FirstPersonCamera, Terrain, TerrainSet};
 
@@ -252,7 +256,30 @@ fn shatter(
 }
 
 /// Absorbed deaths, imprints and the raid, as notices.
-fn notices(time: Res<Time>, mut absorbed: MessageReader<Absorbed>, mut raid: MessageReader<RaidNews>, mut notices: ResMut<Notices>) {
+fn notices(
+    time: Res<Time>,
+    mut absorbed: MessageReader<Absorbed>,
+    mut raid: MessageReader<RaidNews>,
+    mut waves: MessageReader<WaveNews>,
+    mut clock: ResMut<Waves>,
+    mut notices: ResMut<Notices>,
+    mut skipped: Local<bool>,
+) {
+    // --time S: the run's clock starts S seconds in.
+    if !*skipped && clock.running {
+        *skipped = true;
+        let skip = arg_f32("--time").unwrap_or(0.0);
+        clock.time += skip;
+        clock.specials = (clock.time / facet::waves::SPECIAL_EVERY) as u32;
+    }
+    for w in waves.read() {
+        let text = match w.special {
+            facet::waves::Special::Raid => continue,
+            facet::waves::Special::Swarm => format!("A swarm! {} slimes pour in from one side.", w.count),
+            facet::waves::Special::Giant => if w.count == 1 { "A giant slime comes for the Core.".to_string() } else { format!("{} giant slimes come for the Core.", w.count) },
+        };
+        notices.banner = Some((text, 3.0));
+    }
     for news in raid.read() {
         match news {
             RaidNews::Coming(n) => notices.banner = Some((format!("A raid! {n} heroes come for the Core."), 3.0)),
@@ -288,6 +315,8 @@ fn core_hud(
     essence: Res<Essence>,
     brood: Res<Brood>,
     raiders: Query<(), With<Raider>>,
+    horde: Query<(), With<Horde>>,
+    waves: Res<Waves>,
     overseer: Res<Overseer>,
     notices: Res<Notices>,
     mut text: Query<&mut Text, (With<CoreText>, Without<Banner>)>,
@@ -318,6 +347,21 @@ fn core_hud(
         s += "OVERSEEING the Domain: WASD / Space / Ctrl to fly, C: back to the avatar\n";
     } else if core.seated {
         s += "C: watch over the Domain as the Core\n";
+    }
+    if waves.running {
+        let t = waves.time as u32;
+        let (special, wait) = waves.next_special();
+        s += &format!(
+            "RUN {}:{:02}   horde {} (up to {})   next: {} in {}s\n",
+            t / 60,
+            t % 60,
+            horde.iter().count(),
+            Waves::cap(waves.time),
+            special.name(),
+            wait.max(0.0) as u32
+        );
+    } else {
+        s += "Seat the Core to begin: the horde will come.\n";
     }
     let n = raiders.iter().count();
     s += &if n > 0 { format!("RAID: {n} heroes\n") } else { "N: call a raid\n".to_string() };

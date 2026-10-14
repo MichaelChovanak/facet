@@ -1,0 +1,265 @@
+//! The horde: wild things keep coming, vampire-survivors style, more and
+//! more of them as the run goes on, with a special wave now and then.
+//!
+//! - **The run's clock** ([`Waves::time`]) starts the first time the Core is
+//!   seated and stops when it's lost (everything the horde sent is cleared
+//!   away and the clock starts over).
+//! - **The trickle**: wild slimes ([`Horde`]) appear on a ring
+//!   `RING` m out from the Core (or from you, while you carry it), at
+//!   [`Waves::rate`] a minute, never more than [`Waves::cap`] alive at
+//!   once. Both grow with time, and so do the slimes. They home in on the
+//!   Core from anywhere (and on you and your mobs on the way) and bite it.
+//! - **Special waves**, every `SPECIAL_EVERY` s, in turn: a **swarm** (a
+//!   pack of small slimes from one side), a **giant** slime, and a **raid**
+//!   of heroes (`raid::CallRaid`). Each comes bigger than the last of its
+//!   kind. Announced as [`WaveNews`].
+
+use bevy::prelude::*;
+
+use crate::dungeon::{Core, CoreShattered};
+use crate::inventory::{Inventory, Item};
+use crate::lowpoly::Rng;
+use crate::raid::{CallRaid, Raider};
+use crate::slime::{Slime, SlimeAssets};
+
+/// Spawn ring around the Core (m): out of sight, not too far to walk.
+pub const RING: (f32, f32) = (28.0, 38.0);
+/// Seconds between special waves (the first comes this long in).
+pub const SPECIAL_EVERY: f32 = 75.0;
+/// Horde slimes farther than this from the Core are lost and removed (m).
+const STRAY: f32 = 90.0;
+/// A horde slime notices prey this far off: it always knows where the Core is.
+const HOMING: f32 = 80.0;
+
+/// A wild thing sent by the horde.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Horde;
+
+/// The special waves, in the order they come round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Special {
+    Swarm,
+    Giant,
+    Raid,
+}
+
+impl Special {
+    pub const CYCLE: [Special; 3] = [Special::Swarm, Special::Giant, Special::Raid];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Special::Swarm => "a swarm",
+            Special::Giant => "a giant slime",
+            Special::Raid => "a raid",
+        }
+    }
+}
+
+/// The run's horde.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct Waves {
+    /// The run is on (the Core has been seated).
+    pub running: bool,
+    /// Seconds into the run.
+    pub time: f32,
+    /// Slimes owed by the trickle (spawned once it's a whole one).
+    owed: f32,
+    /// Special waves sent so far.
+    pub specials: u32,
+    pub rng: Rng,
+}
+
+impl Waves {
+    /// Trickle slimes a minute, `t` s in: 8, then 4 more every minute.
+    pub fn rate(t: f32) -> f32 {
+        8.0 + 4.0 * t / 60.0
+    }
+
+    /// The most horde slimes alive at once, `t` s in: 6, then 3 more a
+    /// minute, up to 40.
+    pub fn cap(t: f32) -> usize {
+        ((6.0 + 3.0 * t / 60.0) as usize).min(40)
+    }
+
+    /// A trickle slime's size range, `t` s in: small at first, bigger later.
+    pub fn sizes(t: f32) -> (f32, f32) {
+        let grow = (t / 600.0).min(1.0);
+        (0.55 + 0.25 * grow, 0.9 + 0.6 * grow)
+    }
+
+    /// The next special wave, and seconds until it comes.
+    pub fn next_special(&self) -> (Special, f32) {
+        let k = self.specials as usize;
+        (Special::CYCLE[k % Special::CYCLE.len()], SPECIAL_EVERY * (k + 1) as f32 - self.time)
+    }
+}
+
+/// A special wave set out.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaveNews {
+    pub special: Special,
+    /// How many came.
+    pub count: usize,
+}
+
+pub struct WavesPlugin;
+
+impl Plugin for WavesPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(Waves { rng: Rng(0x0dd_ba11), ..default() })
+            .add_message::<WaveNews>()
+            .add_systems(Update, (send_horde, strays))
+            .add_systems(PostUpdate, run_lost.after(crate::stats::DamageSet));
+    }
+}
+
+/// Where the horde gathers round: the Core, or whoever carries it.
+fn center(core: &Core, core_at: Vec3, carriers: &Query<(&Inventory, &GlobalTransform)>) -> Vec3 {
+    if core.seated || core.loose {
+        return core.seat;
+    }
+    carriers.iter().find(|(inv, _)| inv.count(Item::Core) > 0).map_or(core_at, |(_, tf)| tf.translation())
+}
+
+/// Run the clock; trickle slimes in; send the special waves.
+#[allow(clippy::too_many_arguments)]
+fn send_horde(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut waves: ResMut<Waves>,
+    cores: Query<(&Core, &Transform)>,
+    carriers: Query<(&Inventory, &GlobalTransform)>,
+    horde: Query<(), With<Horde>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    slimes: Option<Res<SlimeAssets>>,
+    mut raids: MessageWriter<CallRaid>,
+    mut news: MessageWriter<WaveNews>,
+) {
+    let (Ok((core, ctf)), Some(slimes)) = (cores.single(), slimes) else { return };
+    if !waves.running {
+        if !core.seated {
+            return;
+        }
+        waves.running = true;
+    }
+    let dt = time.delta_secs();
+    waves.time += dt;
+    let t = waves.time;
+    let at = center(core, ctf.translation, &carriers);
+    let mut spawn = |commands: &mut Commands, waves: &mut Waves, angle: f32, size: f32| {
+        let r = waves.rng.range(RING.0, RING.1);
+        let p = at + Vec3::new(angle.cos() * r, 40.0, angle.sin() * r);
+        let seed = waves.rng.next();
+        let e = crate::slime::spawn_slime(commands, &mut meshes, &slimes, p, size, seed);
+        commands.entity(e).insert(Horde);
+        // Knows where the Core is from anywhere.
+        commands.queue(move |world: &mut World| {
+            if let Some(mut s) = world.get_mut::<Slime>(e) {
+                s.aggro_range = HOMING;
+            }
+        });
+    };
+
+    // The trickle.
+    waves.owed += Waves::rate(t) / 60.0 * dt;
+    let alive = horde.iter().count();
+    if waves.owed >= 1.0 {
+        waves.owed -= 1.0;
+        if alive < Waves::cap(t) {
+            let (lo, hi) = Waves::sizes(t);
+            let (a, size) = (waves.rng.range(0.0, std::f32::consts::TAU), waves.rng.range(lo, hi));
+            spawn(&mut commands, &mut waves, a, size);
+        }
+    }
+
+    // The special waves.
+    let (special, wait) = waves.next_special();
+    if wait > 0.0 {
+        return;
+    }
+    let round = waves.specials / Special::CYCLE.len() as u32;
+    waves.specials += 1;
+    let count = match special {
+        Special::Swarm => {
+            let n = 8 + 4 * round as usize;
+            let a = waves.rng.range(0.0, std::f32::consts::TAU);
+            for _ in 0..n {
+                let spread = waves.rng.range(-0.35, 0.35);
+                let size = waves.rng.range(0.45, 0.65);
+                spawn(&mut commands, &mut waves, a + spread, size);
+            }
+            n
+        }
+        Special::Giant => {
+            let n = 1 + round as usize;
+            for _ in 0..n {
+                let a = waves.rng.range(0.0, std::f32::consts::TAU);
+                spawn(&mut commands, &mut waves, a, 2.2 + 0.3 * round as f32);
+            }
+            n
+        }
+        Special::Raid => {
+            let n = 3 + round as usize;
+            raids.write(CallRaid { heroes: n });
+            n
+        }
+    };
+    news.write(WaveNews { special, count });
+}
+
+/// Horde slimes that wandered far off are removed (they'd never arrive).
+fn strays(mut commands: Commands, cores: Query<&Core>, horde: Query<(Entity, &Transform), With<Horde>>) {
+    let Ok(core) = cores.single() else { return };
+    for (e, tf) in &horde {
+        if (tf.translation - core.seat).with_y(0.0).length() > STRAY && (core.seated || core.loose) {
+            commands.entity(e).despawn();
+        }
+    }
+}
+
+/// The Core is lost: the horde and raiders are cleared away and the clock
+/// starts over (once the new Core is seated).
+fn run_lost(mut commands: Commands, mut lost: MessageReader<CoreShattered>, mut waves: ResMut<Waves>, horde: Query<Entity, Or<(With<Horde>, With<Raider>)>>) {
+    if lost.read().count() == 0 {
+        return;
+    }
+    for e in &horde {
+        commands.entity(e).despawn();
+    }
+    let rng = waves.rng;
+    *waves = Waves { rng, ..default() };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn more_come_faster_and_bigger_as_time_goes_on() {
+        for m in 0..30 {
+            let (t0, t1) = (m as f32 * 60.0, (m + 1) as f32 * 60.0);
+            assert!(Waves::rate(t1) > Waves::rate(t0));
+            assert!(Waves::cap(t1) >= Waves::cap(t0));
+            assert!(Waves::sizes(t1).1 >= Waves::sizes(t0).1);
+        }
+        assert_eq!(Waves::cap(0.0), 6);
+        assert_eq!(Waves::cap(3600.0), 40, "capped");
+        // About 8 in the first minute, ~20 a minute after three.
+        assert_eq!(Waves::rate(0.0), 8.0);
+        assert_eq!(Waves::rate(180.0), 20.0);
+    }
+
+    #[test]
+    fn special_waves_take_turns_on_a_steady_beat() {
+        let mut w = Waves::default();
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            let (s, wait) = w.next_special();
+            w.time += wait;
+            seen.push(s);
+            w.specials += 1;
+        }
+        assert_eq!(seen, [Special::Swarm, Special::Giant, Special::Raid, Special::Swarm, Special::Giant, Special::Raid]);
+        assert!((w.time - SPECIAL_EVERY * 6.0).abs() < 1e-3);
+    }
+}

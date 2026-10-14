@@ -37,13 +37,13 @@ use crate::player::{FirstPerson, FirstPersonCamera, cursor_locked};
 use crate::slime::{Slime, SlimeAssets};
 use crate::stats::{DamageSet, Died, Health};
 
-/// The Core's health.
-pub const CORE_HEALTH: f32 = 100.0;
+/// The Core's health (wild things bite it).
+pub const CORE_HEALTH: f32 = 300.0;
 /// Health a second lost while carried (outside any Domain): ~3 minutes
 /// from full.
-pub const DRAIN: f32 = 0.55;
+pub const DRAIN: f32 = 1.6;
 /// Health a second regained while seated.
-pub const HEAL: f32 = 1.0;
+pub const HEAL: f32 = 1.5;
 /// A newly seated Core's Domain radius (m).
 pub const DOMAIN_RADIUS: f32 = 14.0;
 /// The Avatar's Aura: kills this close to it are absorbed anywhere (m).
@@ -375,7 +375,7 @@ impl Plugin for DungeonPlugin {
             .add_message::<CoreShattered>()
             .add_systems(Startup, spawn_core)
             .add_systems(Update, (carry, bloom, wither, float_core, drift_motes, fly_wisps, regrow).chain())
-            .add_systems(PostUpdate, (fallen_mobs, absorb).chain().after(DamageSet).before(crate::human::fall_apart).before(crate::slime::burst_dead));
+            .add_systems(PostUpdate, (fallen_mobs, absorb, bitten_through).chain().after(DamageSet).before(crate::human::fall_apart).before(crate::slime::burst_dead));
     }
 }
 
@@ -587,6 +587,15 @@ fn absorb(
                     NotShadowCaster,
                 ));
             }
+        }
+    }
+}
+
+/// Bitten to nothing: the Core shatters.
+fn bitten_through(mut died: MessageReader<Died>, cores: Query<(), With<Core>>, mut shattered: MessageWriter<CoreShattered>) {
+    for d in died.read() {
+        if cores.get(d.entity).is_ok() {
+            shattered.write(CoreShattered);
         }
     }
 }

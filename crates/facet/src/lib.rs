@@ -30,6 +30,7 @@
 //! - `inventory`  materials gathered from what you break, weapons, hotbar
 //! - `dungeon`    the dungeon Core: carried or seated, its Domain, absorbing deaths, mobs
 //! - `raid`       heroes come to steal the Core
+//! - `waves`      the horde: ever more wild things, and special waves
 //! - `profile`    wall-clock scopes for benchmarks
 
 pub mod armed;
@@ -55,6 +56,7 @@ pub mod stats;
 mod tables;
 pub mod terrain;
 pub mod trees;
+pub mod waves;
 
 use std::sync::Arc;
 
@@ -106,6 +108,7 @@ impl Plugin for FacetPlugin {
             inventory::InventoryPlugin,
             dungeon::DungeonPlugin,
             raid::RaidPlugin,
+            waves::WavesPlugin,
         ));
     }
 }

@@ -328,6 +328,13 @@ pub fn hash(p: Vec3) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Rng(pub u32);
 
+/// (Never zero: xorshift would stay there.)
+impl Default for Rng {
+    fn default() -> Self {
+        Rng(0x9e37_79b9)
+    }
+}
+
 impl Rng {
     pub fn next(&mut self) -> u32 {
         // xorshift32

@@ -78,4 +78,8 @@ take on it.
    Core and run for the map edge; kill the carrier to drop it.
 5. **Overseer view.** Toggle to a free camera inside the Domain and back.
 
-Then: nights and the raid ramp, the Aura, levelling, the night-10 boss.
+Then (2026-10-14): **the horde** instead of discrete nights to start: wild slimes
+keep coming, ever more, with special waves (swarm, giant, raid) every 75 s
+(`waves.rs`).
+
+Still to come: nights and the raid ramp, the Aura, levelling, the night-10 boss.

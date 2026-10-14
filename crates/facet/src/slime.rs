@@ -18,7 +18,8 @@
 //! stretched out. A dark core floats at the center of mass inside the
 //! translucent jelly. It wanders, and creeps toward the player up close.
 //!
-//! Sides: a wild slime goes after the player and the Core's mobs; a mob
+//! Sides: a wild slime goes after the player and the Core's mobs; a wild
+//! slime goes for the Core too (seated or loose) and bites it. A mob
 //! slime (`dungeon::Mob`, pale jelly) hunts wild things (slimes, humans)
 //! inside the Core's Domain and never goes after the player. Either bites
 //! what it caught up with (`Slime::prey`).
@@ -290,7 +291,7 @@ fn slime_ai(
     mut slimes: Query<(&mut Slime, &mut Creature, &Transform, Has<Mob>)>,
     players: Query<(Entity, &Transform, &FirstPerson)>,
     others: Query<(Entity, &GlobalTransform, Has<Mob>, Has<Foe>, Has<Human>), (With<Health>, With<Hittable>)>,
-    cores: Query<(&Core, &Transform), Without<Slime>>,
+    cores: Query<(Entity, &Core, &Transform), Without<Slime>>,
 ) {
     let quarry: Vec<Quarry> = others
         .iter()
@@ -298,7 +299,9 @@ fn slime_ai(
         .map(|(entity, tf, mob, _, _)| Quarry { entity, at: tf.translation(), mob })
         .collect();
     let player = players.iter().next().filter(|(_, _, fp)| !fp.flying).map(|(e, tf, _)| (e, tf.translation));
-    let domain = cores.iter().next().filter(|(c, _)| c.seated).map(|(c, tf)| (tf.translation, c.domain()));
+    let domain = cores.iter().next().filter(|(_, c, _)| c.seated).map(|(_, c, tf)| (tf.translation, c.domain()));
+    // A seated or loose Core is there to be eaten (it hovers: aim under it).
+    let core = cores.iter().next().filter(|(_, c, _)| c.seated || c.loose).map(|(e, c, _)| (e, c.seat));
     for (mut slime, mut c, tf, mob) in &mut slimes {
         let here = tf.translation;
         let near = |q: &(Entity, Vec3)| q.1.distance(here) < slime.aggro_range;
@@ -307,7 +310,7 @@ fn slime_ai(
             let inside = |p: Vec3| domain.is_some_and(|(at, r)| at.distance(p) <= r + 1.0);
             quarry.iter().filter(|q| !q.mob && inside(q.at)).map(|q| (q.entity, q.at)).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
         } else {
-            quarry.iter().filter(|q| q.mob).map(|q| (q.entity, q.at)).chain(player).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
+            quarry.iter().filter(|q| q.mob).map(|q| (q.entity, q.at)).chain(player).chain(core).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
         };
         slime.prey = prey.map(|(e, _)| e);
         // Head for a spot just short of it, not into it.
