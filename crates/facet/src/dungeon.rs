@@ -59,8 +59,12 @@ pub struct Core {
     pub radius: f32,
     /// How far the Domain has bloomed out (0..1).
     pub bloom: f32,
-    /// Where it was seated (its feet: the ground under it).
+    /// Where it was seated, or lies loose (the ground under it).
     pub seat: Vec3,
+    /// A raider has it and is making off with it.
+    pub taken: Option<Entity>,
+    /// Lying on the ground where a thief fell (pick it up again).
+    pub loose: bool,
 }
 
 impl Core {
@@ -293,7 +297,7 @@ fn spawn_core(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     let core = commands
         .spawn((
             Name::new("core"),
-            Core { seated: false, radius: DOMAIN_RADIUS, bloom: 0.0, seat: Vec3::ZERO },
+            Core { seated: false, radius: DOMAIN_RADIUS, bloom: 0.0, seat: Vec3::ZERO, taken: None, loose: false },
             Health::full(CORE_HEALTH),
             Mesh3d(meshes.add(crystal_mesh())),
             MeshMaterial3d(crystal),
@@ -348,6 +352,8 @@ pub fn crystal_mesh() -> Mesh {
 /// hovers there and grows its Domain.
 pub fn seat(core: &mut Core, tf: &mut Transform, ground: Vec3) {
     core.seated = true;
+    core.loose = false;
+    core.taken = None;
     core.seat = ground;
     tf.translation = ground + Vec3::Y * HOVER;
 }
@@ -355,13 +361,26 @@ pub fn seat(core: &mut Core, tf: &mut Transform, ground: Vec3) {
 /// Pull the Core's roots up (it goes into an inventory): the Domain withers.
 pub fn pick_up(core: &mut Core) {
     core.seated = false;
+    core.loose = false;
+    core.taken = None;
 }
 
-/// A carried Core rides with its holder (hidden).
-fn carry(mut cores: Query<(&Core, &mut Transform, &mut Visibility)>, holders: Query<(&Inventory, &GlobalTransform)>) {
+/// A carried Core rides with its holder (hidden); a taken one is held
+/// high over the thief's head; a loose one lies where it fell.
+fn carry(mut cores: Query<(&Core, &mut Transform, &mut Visibility)>, holders: Query<(&Inventory, &GlobalTransform)>, thieves: Query<&GlobalTransform, Without<Core>>) {
     for (core, mut tf, mut vis) in &mut cores {
         if core.seated {
             *vis = Visibility::Inherited;
+            continue;
+        }
+        if let Some(at) = core.taken.and_then(|t| thieves.get(t).ok()) {
+            *vis = Visibility::Inherited;
+            tf.translation = at.translation() + Vec3::Y * 2.3;
+            continue;
+        }
+        if core.loose {
+            *vis = Visibility::Inherited;
+            tf.translation = core.seat + Vec3::Y * 0.45;
             continue;
         }
         *vis = Visibility::Hidden;
@@ -551,7 +570,7 @@ mod tests {
 
     #[test]
     fn the_domain_blooms_out_when_seated_and_only_then_holds_anything() {
-        let mut core = Core { seated: false, radius: 10.0, bloom: 0.0, seat: Vec3::ZERO };
+        let mut core = Core { seated: false, radius: 10.0, bloom: 0.0, seat: Vec3::ZERO, taken: None, loose: false };
         assert!(!core.holds(Vec3::ZERO, Vec3::X));
         core.seated = true;
         assert!(!core.holds(Vec3::ZERO, Vec3::X), "no Domain until it has bloomed");
@@ -575,7 +594,7 @@ mod tests {
 
     #[test]
     fn growing_a_mob_needs_its_imprint_a_seated_core_and_the_essence() {
-        let mut core = Core { seated: true, radius: 10.0, bloom: 1.0, seat: Vec3::ZERO };
+        let mut core = Core { seated: true, radius: 10.0, bloom: 1.0, seat: Vec3::ZERO, taken: None, loose: false };
         let (mut e, mut brood) = (Essence::default(), Brood::default());
         for _ in 0..Species::Slime.imprint_after() - 1 {
             e.absorb(Species::Slime, 10.0);

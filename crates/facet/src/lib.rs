@@ -28,7 +28,8 @@
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
 //! - `stats`      STR / DEX / VIT and health
 //! - `inventory`  materials gathered from what you break, weapons, hotbar
-//! - `dungeon`    the dungeon Core: carried or seated, its Domain, absorbing deaths
+//! - `dungeon`    the dungeon Core: carried or seated, its Domain, absorbing deaths, mobs
+//! - `raid`       heroes come to steal the Core
 //! - `profile`    wall-clock scopes for benchmarks
 
 pub mod armed;
@@ -47,6 +48,7 @@ pub mod profile;
 pub mod palette;
 pub mod player;
 pub mod query;
+pub mod raid;
 pub mod slash;
 pub mod slime;
 pub mod stats;
@@ -103,6 +105,7 @@ impl Plugin for FacetPlugin {
             stats::StatsPlugin,
             inventory::InventoryPlugin,
             dungeon::DungeonPlugin,
+            raid::RaidPlugin,
         ));
     }
 }

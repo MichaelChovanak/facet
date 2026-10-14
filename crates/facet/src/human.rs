@@ -212,10 +212,14 @@ pub struct Flee {
 }
 
 /// A hit shoves the villager and sends them running.
-fn take_hits(mut commands: Commands, mut hits: MessageReader<CombatHit>, mut humans: Query<&mut Creature, With<Human>>) {
+fn take_hits(mut commands: Commands, mut hits: MessageReader<CombatHit>, mut humans: Query<(&mut Creature, Option<&crate::armed::Armed>), With<Human>>) {
     for hit in hits.read() {
-        let Ok(mut c) = humans.get_mut(hit.target) else { continue };
+        let Ok((mut c, armed)) = humans.get_mut(hit.target) else { continue };
         c.knock += hit.push_dir() * 2.5;
+        // (A raider stands its ground.)
+        if armed.is_some_and(|a| a.hostile) {
+            continue;
+        }
         commands.entity(hit.target).insert(Flee { from: hit.from, left: 4.0 });
     }
 }

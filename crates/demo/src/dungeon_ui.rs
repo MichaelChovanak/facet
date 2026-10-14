@@ -5,16 +5,20 @@
 //! - R (near a seated Core, looking at it): pick it up again.
 //! - G: grow a slime mob at the seated Core (once slimes are imprinted;
 //!   costs Essence). Fallen mobs grow back on their own.
+//! - N: call a raid (three heroes come for the Core). Kill a thief and the
+//!   Core drops loose: R to take it back.
 //! - Top left: the Core's health and state, Essence by species, its mobs,
-//!   and notices as deaths are absorbed.
+//!   the raid, and notices as deaths are absorbed.
 //! - `--seat [D]`: start with the Core already seated D (5) meters ahead;
-//!   with `--brood N`, slimes imprinted and N mob slimes grown.
+//!   with `--brood N`, slimes imprinted and N mob slimes grown; with
+//!   `--raid [N]`, N (3) heroes on their way.
 
 use bevy::prelude::*;
 use bevy::window::CursorOptions;
 use facet::dungeon::{self, Absorbed, Brood, Core, CoreShattered, Essence, Species};
 use facet::inventory::{HOTBAR, Inventory, Item};
 use facet::player::cursor_locked;
+use facet::raid::{CallRaid, RaidNews, Raider};
 use facet::stats::Health;
 use facet::{FirstPerson, FirstPersonCamera, Terrain, TerrainSet};
 
@@ -86,6 +90,7 @@ fn seat_at_start(
     mut cores: Query<(&mut Core, &mut Transform), Without<FirstPerson>>,
     mut essence: ResMut<Essence>,
     mut brood: ResMut<Brood>,
+    mut raids: MessageWriter<CallRaid>,
 ) {
     if *done || !std::env::args().any(|a| a == "--seat") {
         return;
@@ -106,6 +111,9 @@ fn seat_at_start(
             dungeon::grow(s, &core, &mut essence, &mut brood);
         }
     }
+    if std::env::args().any(|a| a == "--raid") {
+        raids.write(CallRaid { heroes: arg_f32("--raid").map_or(3, |n| n as usize) });
+    }
 }
 
 /// Core in hand: RMB seats it where you aim. R near a seated Core picks
@@ -122,6 +130,7 @@ fn core_input(
     mut notices: ResMut<Notices>,
     mut essence: ResMut<Essence>,
     mut brood: ResMut<Brood>,
+    mut raids: MessageWriter<CallRaid>,
     mut gizmos: Gizmos,
     mut was_locked: Local<bool>,
 ) {
@@ -135,6 +144,9 @@ fn core_input(
     let (Ok((fp, children, mut inv)), Ok((mut core, mut tf))) = (players.single_mut(), cores.single_mut()) else { return };
     let Some(eye) = children.iter().find_map(|c| cams.get(c).ok()).map(|c| c.translation()) else { return };
     let look = fp.look_dir();
+    if keys.just_pressed(KeyCode::KeyN) {
+        raids.write(CallRaid { heroes: 3 });
+    }
     if keys.just_pressed(KeyCode::KeyG) {
         let s = Species::Slime;
         let l = essence.of(s);
@@ -166,7 +178,7 @@ fn core_input(
             dungeon::seat(&mut core, &mut tf, hit.point);
             notices.lines.push(("The Core takes root.".into(), NOTICE_TIME));
         }
-    } else if core.seated && keys.just_pressed(KeyCode::KeyR) {
+    } else if (core.seated || core.loose) && keys.just_pressed(KeyCode::KeyR) {
         // Looking at it, close enough.
         let to = tf.translation - eye;
         let off_ray = (to - look * to.dot(look)).length();
@@ -211,11 +223,19 @@ fn shatter(
             commands.entity(e).despawn();
         }
     }
-    notices.banner = Some(("The Core shattered.\nThe run is over: a new Core forms in your hands.".into(), 6.0));
+    notices.banner = Some(("The Core is lost.\nThe run is over: a new Core forms in your hands.".into(), 6.0));
 }
 
-/// Absorbed deaths and imprints, as notices.
-fn notices(time: Res<Time>, mut absorbed: MessageReader<Absorbed>, mut notices: ResMut<Notices>) {
+/// Absorbed deaths, imprints and the raid, as notices.
+fn notices(time: Res<Time>, mut absorbed: MessageReader<Absorbed>, mut raid: MessageReader<RaidNews>, mut notices: ResMut<Notices>) {
+    for news in raid.read() {
+        match news {
+            RaidNews::Coming(n) => notices.banner = Some((format!("A raid! {n} heroes come for the Core."), 3.0)),
+            RaidNews::Taken => notices.banner = Some(("The Core is taken!\nKill the thief before it gets away.".into(), 4.0)),
+            RaidNews::Dropped => notices.banner = Some(("The thief fell: the Core lies loose.\nR to take it back.".into(), 4.0)),
+            RaidNews::Escaped => {}
+        }
+    }
     for a in absorbed.read() {
         notices.lines.push((format!("+{:.0} {} essence", a.essence, a.species.name()), NOTICE_TIME));
         if a.imprinted {
@@ -242,6 +262,7 @@ fn core_hud(
     players: Query<(&Transform, &Inventory), With<FirstPerson>>,
     essence: Res<Essence>,
     brood: Res<Brood>,
+    raiders: Query<(), With<Raider>>,
     notices: Res<Notices>,
     mut text: Query<&mut Text, (With<CoreText>, Without<Banner>)>,
     mut fill: Query<(&mut Node, &mut BackgroundColor), With<CoreFill>>,
@@ -259,10 +280,16 @@ fn core_hud(
         format!("seated, Domain {:.0} m{}   (R at the Core: pick it up)", core.domain(), if home { " - you're home" } else { "" })
     } else if inv.count(Item::Core) > 0 {
         "carried: withering (hold it, RMB to seat it)".to_string()
+    } else if core.taken.is_some() {
+        "TAKEN: kill the thief!".to_string()
+    } else if core.loose {
+        "lying loose: withering (R at it to take it back)".to_string()
     } else {
         "lost".to_string()
     };
     let mut s = format!("CORE {:.0}/{:.0}  {}\n", h.current, h.max, state);
+    let n = raiders.iter().count();
+    s += &if n > 0 { format!("RAID: {n} heroes\n") } else { "N: call a raid\n".to_string() };
     for sp in Species::ALL {
         let l = essence.of(sp);
         if l.absorbed > 0 {

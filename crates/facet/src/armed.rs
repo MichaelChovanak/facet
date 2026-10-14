@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 
-use crate::combat::{Combat, CombatHit, Foe, HAND_SENSITIVITY, Hittable, Strikes, WeaponKind, WieldInput, snapshot_targets};
+use crate::combat::{Combat, CombatHit, Foe, HAND_SENSITIVITY, Hittable, Strikes, Target, WeaponKind, WieldInput, snapshot_targets};
 use crate::creature::Creature;
 use crate::human::{EYE, Flee};
 use crate::lowpoly::Rng;
@@ -32,6 +32,12 @@ pub struct Armed {
     /// The eye the weapon is posed from (model space): `EYE`, or for the
     /// player's body, wherever the camera really is.
     pub eye: Vec3,
+    /// Where to head when no foe is near (a raider's: the Core).
+    pub goal: Option<Vec3>,
+    /// A wall in the way, to cut through (struck like a foe standing there).
+    pub breach: Option<Vec3>,
+    /// Fights the player too (a raider), not only `Foe`s.
+    pub hostile: bool,
     brain: Brain,
 }
 
@@ -40,7 +46,7 @@ impl Armed {
         let mut combat = Combat::default();
         combat.equip(weapon);
         combat.enabled = true;
-        Self { combat, pitch: 0.0, visual, drill: false, fight: 0.0, eye: EYE, brain: Brain { plan: Plan::Rest, reps: 0, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
+        Self { combat, pitch: 0.0, visual, drill: false, fight: 0.0, eye: EYE, goal: None, breach: None, hostile: false, brain: Brain { plan: Plan::Rest, reps: 0, rng: Rng(seed.wrapping_mul(747_796_405) | 1) } }
     }
 
     /// Start the drill at the library strike named `name` (if any).
@@ -304,6 +310,9 @@ const FIST_STANDOFF: f32 = 0.7;
 fn spacing_for(weapon: WeaponKind) -> (f32, f32) {
     if weapon == WeaponKind::Fists { (FIST_ENGAGE, FIST_STANDOFF) } else { (ENGAGE, STANDOFF) }
 }
+/// The player's body, as something a hostile human strikes at.
+const PLAYER_HITTABLE: Hittable = Hittable { radius: 0.3, height: 1.8 };
+
 /// Top speed of the small steps that reposition between strikes (m/s).
 const REPOSITION_SPEED: f32 = 0.7;
 
@@ -316,6 +325,7 @@ pub fn think_and_strike(
     mut armed: Query<(Entity, &mut Armed, &mut Creature, &mut Transform, Option<&Flee>)>,
     foes: Query<(Entity, &GlobalTransform, &Hittable), With<Foe>>,
     targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    players: Query<(Entity, &GlobalTransform), (With<FirstPerson>, Without<Armed>)>,
     mut hits: MessageWriter<CombatHit>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -323,6 +333,10 @@ pub fn think_and_strike(
         return;
     }
     let snapshot = snapshot_targets(&targets);
+    // Hostile humans can strike the player too.
+    let player = players.iter().next().map(|(e, tf)| (e, tf.translation()));
+    let mut with_player = snapshot.clone();
+    with_player.extend(player.map(|(entity, feet)| Target { entity, feet, hittable: PLAYER_HITTABLE }));
     let mut out_hits = Vec::new();
     for (me, mut a, mut c, mut tf, flee) in &mut armed {
         // The nearest foe within notice range.
@@ -331,8 +345,11 @@ pub fn think_and_strike(
             .iter()
             .filter(|(e, _, _)| *e != me)
             .map(|(e, gt, h)| (e, h.center(gt.translation())))
+            .chain(player.filter(|_| a.hostile).map(|(e, feet)| (e, PLAYER_HITTABLE.center(feet))))
             .filter(|(_, center)| (*center - pos).with_y(0.0).length() < NOTICE)
-            .min_by(|a, b| (a.1 - pos).length_squared().total_cmp(&(b.1 - pos).length_squared()));
+            .min_by(|a, b| (a.1 - pos).length_squared().total_cmp(&(b.1 - pos).length_squared()))
+            // No foe about: a wall in the way gets the blade instead.
+            .or(a.breach.map(|p| (Entity::PLACEHOLDER, p)));
 
         let (engage, standoff) = spacing_for(a.combat.weapon);
         let mut engaged = false;
@@ -356,7 +373,7 @@ pub fn think_and_strike(
             let eye = tf.transform_point(EYE);
             want_pitch = ((center.y - eye.y).atan2(dist.max(0.3)) * 0.75).clamp(-0.6, 0.3);
         } else if flee.is_none() {
-            c.chase = None;
+            c.chase = a.goal;
         }
         if a.drill {
             engaged = true;
@@ -401,7 +418,8 @@ pub fn think_and_strike(
         };
         let view = a.view(&tf);
         let mut arrows = Vec::new();
-        let mut world = Strikes { terrain: &mut terrain, targets: &snapshot, owner: Some(me), hits: &mut out_hits, arrows: &mut arrows };
+        let targets = if a.hostile { &with_player } else { &snapshot };
+        let mut world = Strikes { terrain: &mut terrain, targets, owner: Some(me), hits: &mut out_hits, arrows: &mut arrows };
         a.combat.step(input, dt, &view, &mut world);
     }
     hits.write_batch(out_hits);

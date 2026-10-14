@@ -393,7 +393,7 @@ fn auto_shot(
         }
     }
     let burst: u32 = arg("--burst").unwrap_or(1);
-    if !shot.taken && shot.timer > 6.0 + shot.count as f32 * 0.2 {
+    if !shot.taken && shot.timer > arg("--shot-delay").unwrap_or(6.0) + shot.count as f32 * arg("--shot-every").unwrap_or(0.2) {
         use bevy::render::view::screenshot::{Screenshot, save_to_disk};
         let path = if burst > 1 { shot.path.replace(".png", &format!("_{:02}.png", shot.count)) } else { shot.path.clone() };
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
