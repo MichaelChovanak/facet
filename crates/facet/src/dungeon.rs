@@ -19,16 +19,21 @@
 //!   ([`Mob`]; slimes hunt wild things inside it). The [`Brood`] keeps each
 //!   one's place: a mob that dies gives back `REFUND` of its cost and grows
 //!   again at the Core after `REGROW_TIME`, once the Essence is there.
+//! - **Overseer.** While seated, the Core can watch over its Domain: the
+//!   camera leaves the Avatar (which stands idle, `FirstPerson::idle`) and
+//!   flies free inside the Domain sphere ([`Overseer`], [`oversee`]).
 //! - **Shattered.** At zero health the Core sends [`CoreShattered`]; what
 //!   that means (the run is over) is up to the game.
 
+use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::window::CursorOptions;
 
 use crate::human::Human;
 use crate::inventory::{Inventory, Item};
 use crate::lowpoly::{MeshBuilder, Rng};
-use crate::player::FirstPerson;
+use crate::player::{FirstPerson, FirstPersonCamera, cursor_locked};
 use crate::slime::{Slime, SlimeAssets};
 use crate::stats::{DamageSet, Died, Health};
 
@@ -241,6 +246,93 @@ pub struct Absorbed {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CoreShattered;
 
+/// The Core's own view: a free camera inside its Domain.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct Overseer {
+    pub active: bool,
+    pub at: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// The Avatar's view to go back to (was it third person?).
+    third_person: bool,
+}
+
+/// Overseer flying speed (m/s; Shift: faster).
+const OVERSEE_SPEED: f32 = 9.0;
+
+/// Leave the Avatar for the Core's view (`on`), or go back. Only a seated
+/// Core can oversee. The view starts from just above and behind the Avatar
+/// (or over the Core if the Avatar is outside the Domain), looking its way.
+pub fn oversee(on: bool, overseer: &mut Overseer, core: &Core, core_at: Vec3, fp: &mut FirstPerson, feet: Vec3) -> bool {
+    if on == overseer.active || (on && !core.seated) {
+        return false;
+    }
+    overseer.active = on;
+    fp.idle = on;
+    if on {
+        overseer.third_person = fp.third_person;
+        // (Show the Avatar's whole body from out here.)
+        fp.third_person = true;
+        let eye = feet + Vec3::Y * fp.eye_height();
+        let back = Quat::from_rotation_y(fp.yaw) * Vec3::new(0.0, 1.5, 3.5);
+        overseer.at = if core.holds(core_at, eye) { eye + back } else { core_at + Vec3::new(0.0, 4.0, 6.0) };
+        overseer.yaw = fp.yaw;
+        overseer.pitch = fp.pitch.min(-0.25);
+    } else {
+        fp.third_person = overseer.third_person;
+    }
+    true
+}
+
+/// Fly the overseer camera (mouse to look, WASD / Space / Ctrl to move),
+/// held inside the Domain. If the Core stops being seated, back to the
+/// Avatar.
+#[allow(clippy::too_many_arguments)]
+fn overseer_view(
+    time: Res<Time>,
+    motion: Res<AccumulatedMouseMotion>,
+    keys: Res<ButtonInput<KeyCode>>,
+    cursors: Query<&CursorOptions>,
+    mut overseer: ResMut<Overseer>,
+    cores: Query<(&Core, &Transform), Without<FirstPerson>>,
+    mut players: Query<(&mut FirstPerson, &Transform, &Children)>,
+    mut cams: Query<&mut Transform, (With<FirstPersonCamera>, Without<FirstPerson>, Without<Core>)>,
+) {
+    if !overseer.active {
+        return;
+    }
+    let (Ok((core, ctf)), Ok((mut fp, body, children))) = (cores.single(), players.single_mut()) else { return };
+    if !core.seated {
+        oversee(false, &mut overseer, core, ctf.translation, &mut fp, body.translation);
+        return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    if cursor_locked(&cursors) {
+        let k = fp.tuning.mouse_sensitivity;
+        overseer.yaw -= motion.delta.x * k;
+        overseer.pitch = (overseer.pitch - motion.delta.y * k).clamp(-1.54, 1.54);
+    }
+    let rot = Quat::from_euler(EulerRot::YXZ, overseer.yaw, overseer.pitch, 0.0);
+    let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
+    let fly = rot * Vec3::new(axis(KeyCode::KeyD, KeyCode::KeyA), 0.0, -axis(KeyCode::KeyW, KeyCode::KeyS)) + Vec3::Y * axis(KeyCode::Space, KeyCode::ControlLeft);
+    let fast = if keys.pressed(KeyCode::ShiftLeft) { 2.5 } else { 1.0 };
+    overseer.at += fly.normalize_or_zero() * OVERSEE_SPEED * fast * dt;
+    // Held inside the Domain.
+    let r = core.domain().max(1.0);
+    let off = overseer.at - ctf.translation;
+    if off.length() > r {
+        overseer.at = ctf.translation + off * (r / off.length());
+    }
+    // The camera is the Avatar's child: place it there in the Avatar's frame.
+    let world = Transform::from_translation(overseer.at).with_rotation(rot);
+    let local = Transform::from_matrix(body.to_matrix().inverse() * world.to_matrix());
+    for child in children.iter() {
+        if let Ok(mut cam) = cams.get_mut(child) {
+            *cam = local;
+        }
+    }
+}
+
 /// One of the white motes filling the Domain: a point in the unit ball it
 /// drifts around.
 #[derive(Component, Clone, Copy, Debug)]
@@ -277,6 +369,8 @@ impl Plugin for DungeonPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Essence>()
             .init_resource::<Brood>()
+            .init_resource::<Overseer>()
+            .add_systems(Update, overseer_view.after(crate::player::PlayerSet))
             .add_message::<Absorbed>()
             .add_message::<CoreShattered>()
             .add_systems(Startup, spawn_core)
@@ -609,10 +703,23 @@ mod tests {
         assert!(!grow(Species::Human, &core, &mut e, &mut brood));
     }
 
+    #[test]
+    fn only_a_seated_core_oversees_and_the_avatar_idles_meanwhile() {
+        let mut core = Core { seated: false, radius: 10.0, bloom: 1.0, seat: Vec3::ZERO, taken: None, loose: false };
+        let (mut o, mut fp) = (Overseer::default(), FirstPerson::default());
+        assert!(!oversee(true, &mut o, &core, Vec3::Y, &mut fp, Vec3::X), "carried: nothing to oversee");
+        core.seated = true;
+        assert!(oversee(true, &mut o, &core, Vec3::Y, &mut fp, Vec3::X));
+        assert!(o.active && fp.idle && fp.third_person);
+        assert!(core.holds(Vec3::Y, o.at), "starts inside the Domain");
+        assert!(oversee(false, &mut o, &core, Vec3::Y, &mut fp, Vec3::X));
+        assert!(!o.active && !fp.idle && !fp.third_person, "back as it was");
+    }
+
     /// A world with the dungeon running, a Core and a (carried / seated) player.
     fn world(seated: bool) -> (App, Entity) {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::transform::TransformPlugin))
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::transform::TransformPlugin, bevy::input::InputPlugin))
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .add_message::<Died>()

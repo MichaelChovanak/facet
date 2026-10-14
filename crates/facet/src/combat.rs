@@ -1179,6 +1179,7 @@ fn update_combat(
 ) {
     let _t = crate::profile::scope("combat: update_combat");
     let Ok((me, fp, feet)) = players.single() else { return };
+    let idle = fp.idle;
     // Wield from the eye (the first-person camera; in third person the
     // camera is elsewhere but the weapon is still held from the eye).
     let cam = &fp.eye(feet);
@@ -1191,7 +1192,8 @@ fn update_combat(
         c.lmb_prev = false;
         return;
     }
-    let live = cursor_locked(&cursors);
+    // (Not while the player's attention is elsewhere: the overseer view.)
+    let live = cursor_locked(&cursors) && !idle;
     let (mouse_px, lmb, rmb) = match c.script {
         Some(s) => (s.mouse, s.lmb, s.rmb),
         None if live => (motion.delta, mouse.pressed(MouseButton::Left), mouse.pressed(MouseButton::Right)),

@@ -65,7 +65,7 @@ take on it.
 - Day/night length, raid composition per night, the night-10 boss.
 - Where heroes come from and where they flee to (map edge, camps).
 
-## First playable slice
+## First playable slice (built, 2026-10-14)
 
 1. **The Core item.** Start with it in the inventory. Seat it (place like a
    block); pick it up again. Core Health; drain while carried outside a Domain.

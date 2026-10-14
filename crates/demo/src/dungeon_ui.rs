@@ -5,6 +5,9 @@
 //! - R (near a seated Core, looking at it): pick it up again.
 //! - G: grow a slime mob at the seated Core (once slimes are imprinted;
 //!   costs Essence). Fallen mobs grow back on their own.
+//! - C: become the Core (with it seated): the camera flies free inside the
+//!   Domain (WASD / Space / Ctrl, Shift faster) while the Avatar stands
+//!   idle; C again to go back. `--oversee` starts there (with `--seat`).
 //! - N: call a raid (three heroes come for the Core). Kill a thief and the
 //!   Core drops loose: R to take it back.
 //! - Top left: the Core's health and state, Essence by species, its mobs,
@@ -15,7 +18,7 @@
 
 use bevy::prelude::*;
 use bevy::window::CursorOptions;
-use facet::dungeon::{self, Absorbed, Brood, Core, CoreShattered, Essence, Species};
+use facet::dungeon::{self, Absorbed, Brood, Core, CoreShattered, Essence, Overseer, Species};
 use facet::inventory::{HOTBAR, Inventory, Item};
 use facet::player::cursor_locked;
 use facet::raid::{CallRaid, RaidNews, Raider};
@@ -34,7 +37,7 @@ impl Plugin for DungeonUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Notices>()
             .add_systems(Startup, spawn_core_hud)
-            .add_systems(Update, (seat_at_start, core_input, shatter, notices, core_hud).chain().after(TerrainSet));
+            .add_systems(Update, (seat_at_start, core_input, oversee_input, shatter, notices, core_hud).chain().after(TerrainSet));
     }
 }
 
@@ -192,6 +195,28 @@ fn core_input(
     }
 }
 
+/// C: switch between the Avatar and the Core's overseer view (--oversee:
+/// start in it once the Core is seated).
+fn oversee_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut overseer: ResMut<Overseer>,
+    cores: Query<(&Core, &Transform), Without<FirstPerson>>,
+    mut players: Query<(&mut FirstPerson, &Transform)>,
+    mut notices: ResMut<Notices>,
+    mut started: Local<bool>,
+) {
+    let (Ok((core, ctf)), Ok((mut fp, body))) = (cores.single(), players.single_mut()) else { return };
+    let auto = !*started && core.seated && core.bloom >= 1.0 && std::env::args().any(|a| a == "--oversee");
+    if !keys.just_pressed(KeyCode::KeyC) && !auto {
+        return;
+    }
+    *started = true;
+    let on = !overseer.active;
+    if !dungeon::oversee(on, &mut overseer, core, ctf.translation, &mut fp, body.translation) && on {
+        notices.lines.push(("Seat the Core to watch over its Domain.".into(), NOTICE_TIME));
+    }
+}
+
 /// The Core shattered: the run is over. For now a new Core forms in your
 /// hands, and everything absorbed is lost.
 fn shatter(
@@ -263,6 +288,7 @@ fn core_hud(
     essence: Res<Essence>,
     brood: Res<Brood>,
     raiders: Query<(), With<Raider>>,
+    overseer: Res<Overseer>,
     notices: Res<Notices>,
     mut text: Query<&mut Text, (With<CoreText>, Without<Banner>)>,
     mut fill: Query<(&mut Node, &mut BackgroundColor), With<CoreFill>>,
@@ -288,6 +314,11 @@ fn core_hud(
         "lost".to_string()
     };
     let mut s = format!("CORE {:.0}/{:.0}  {}\n", h.current, h.max, state);
+    if overseer.active {
+        s += "OVERSEEING the Domain: WASD / Space / Ctrl to fly, C: back to the avatar\n";
+    } else if core.seated {
+        s += "C: watch over the Domain as the Core\n";
+    }
     let n = raiders.iter().count();
     s += &if n > 0 { format!("RAID: {n} heroes\n") } else { "N: call a raid\n".to_string() };
     for sp in Species::ALL {

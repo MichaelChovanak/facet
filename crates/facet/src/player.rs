@@ -30,6 +30,9 @@ pub struct FirstPerson {
     pub view_eye: f32,
     /// Camera pulled back over the shoulder (V toggles) to see the body.
     pub third_person: bool,
+    /// Left alone: no look or movement input (the camera is elsewhere, e.g.
+    /// the Core's overseer view). It still falls and gets knocked about.
+    pub idle: bool,
     /// Multipliers on movement speed and jump takeoff (DEX, see `stats`).
     pub speed_scale: f32,
     pub jump_scale: f32,
@@ -92,6 +95,7 @@ impl Default for FirstPerson {
             look_scale: 1.0,
             view_eye: f32::NAN,
             third_person: false,
+            idle: false,
             speed_scale: 1.0,
             jump_scale: 1.0,
             tuning: Tuning::default(),
@@ -182,6 +186,10 @@ fn look(
 ) {
     let locked = cursor_locked(&cursors);
     for (mut fp, mut tf, children) in &mut players {
+        // (Idle: the camera belongs to someone else.)
+        if fp.idle {
+            continue;
+        }
         if locked {
             let k = fp.tuning.mouse_sensitivity * fp.look_scale;
             fp.yaw -= motion.delta.x * k;
@@ -271,7 +279,7 @@ fn walk(
         }
         let t = fp.tuning.clone();
 
-        if fp.flying {
+        if fp.flying && !fp.idle {
             let look = fp.look_dir();
             let right = Quat::from_rotation_y(fp.yaw) * Vec3::X;
             let up = axis(KeyCode::Space, KeyCode::ControlLeft);
@@ -282,7 +290,7 @@ fn walk(
 
         let mut feet = tf.translation;
         let crouch = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-        let moves = Moves { input, jump: keys.just_pressed(KeyCode::Space), sprint, crouch };
+        let moves = if fp.idle { Moves::default() } else { Moves { input, jump: keys.just_pressed(KeyCode::Space), sprint, crouch } };
         step_walking(&mut fp, &mut feet, moves, dt, &terrain, &mut contacts);
         tf.translation = feet;
 

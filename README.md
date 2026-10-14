@@ -197,6 +197,42 @@ own materials' colors. Bigger pieces get bigger cubes and a stronger burst.
 The cubes fall, bounce off the terrain and shrink away within about 2 s.
 Try it with `--fell` (chops the tree under the crosshair).
 
+## Dungeon Core
+
+The game: you are a dungeon Core, played mostly through its Avatar (see
+`docs/design.md`). `dungeon.rs` and `raid.rs`; the demo's controls are in
+`crates/demo/src/dungeon_ui.rs`.
+
+- **Carried or seated** (`dungeon::Core`): one Core entity. Carried
+  (`Item::Core`, hotbar 4 at the start) it's hidden and drains 0.55 health
+  a second (about 3 minutes from full). Hold it and RMB to seat it: a
+  glowing crystal hovers there, heals 1/s and blooms a 14 m **Domain** over
+  2.5 s, shown as ~1100 drifting white motes, thickest at the sphere's edge.
+  R at a seated (or loose) Core picks it up again.
+- **Absorb**: whatever dies inside the Domain, or within 5 m of the Avatar
+  (its **Aura**), flows into the Core as per-species **Essence** (a slime
+  10 × its size, a human 20; wisps arc to the Core). Five of a species
+  **imprints** it.
+- **Mobs** (`dungeon::Mob`, `Brood`): with slimes imprinted, G grows a pale
+  mob slime at the seated Core for 10 Essence. Mobs wander the Domain and
+  hunt wild slimes and humans inside it; wild slimes go for you and your
+  mobs (`Slime::prey`). A fallen mob refunds 75% and regrows after 10 s
+  once the Essence is there. Your strikes pass through your own mobs.
+- **Raids** (`raid::CallRaid`, N in the demo): heroes in great helms set
+  out 42 m off and march on the Core (or on you, if you carry it). They fight
+  mobs and you (`Armed::hostile`), cut through walls in the way
+  (`Armed::breach`: they slash at the wall until it's open), take the Core
+  (held over the thief's head) and run back out. Kill the thief and the Core
+  lies loose where it fell; if the thief gets 60 m off, the run is lost.
+- **Overseer** (C in the demo, with the Core seated): the camera leaves the
+  Avatar (`FirstPerson::idle`: it stands still, still falls and gets hit)
+  and flies free inside the Domain sphere.
+- **Shattered**: at zero health, or stolen away, the run is over. For now a
+  new Core forms in your hands and Essence and mobs are lost.
+- **Demo flags**: `--seat [D]` (start seated D m ahead), `--brood N` (with
+  it: N mob slimes), `--raid [N]` (N heroes on their way), `--oversee`
+  (start in the overseer view).
+
 ## Inventory
 
 `inventory.rs`: what a wielder carries (`Inventory`, a component: the player has one).
