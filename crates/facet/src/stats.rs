@@ -143,12 +143,12 @@ fn apply_stats(
     for (s, mut fp) in &mut players {
         fp.speed_scale = s.speed();
         fp.jump_scale = s.jump();
-        combat.power = s.might();
-        combat.carve = s.carve();
+        combat.power = s.might() * combat.grade.damage();
+        combat.carve = s.carve() * combat.grade.carve();
     }
     for (s, mut a) in &mut armed {
-        a.combat.power = s.might();
-        a.combat.carve = s.carve();
+        a.combat.power = s.might() * a.combat.grade.damage();
+        a.combat.carve = s.carve() * a.combat.grade.carve();
     }
     for (s, mut c) in &mut creatures {
         c.agility = s.speed();

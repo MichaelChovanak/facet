@@ -20,7 +20,7 @@
 use bevy::prelude::*;
 
 use crate::armed::Armed;
-use crate::combat::WeaponKind;
+use crate::combat::{Grade, WeaponKind};
 use crate::debris::Broken;
 use crate::field::MaterialId;
 use crate::palette::mat;
@@ -38,6 +38,10 @@ pub enum Item {
     Sand,
     Snow,
     Brick,
+    /// A branch to swing: a sword's moves, softer blows.
+    WoodenSword,
+    /// A long branch whittled to a point.
+    WoodenSpear,
     Sword,
     Spear,
     Bow,
@@ -76,20 +80,30 @@ impl Item {
     /// The weapon it is, if it's a weapon.
     pub fn weapon(self) -> Option<WeaponKind> {
         Some(match self {
-            Item::Sword => WeaponKind::Sword,
-            Item::Spear => WeaponKind::Spear,
+            Item::Sword | Item::WoodenSword => WeaponKind::Sword,
+            Item::Spear | Item::WoodenSpear => WeaponKind::Spear,
             Item::Bow => WeaponKind::Bow,
             _ => return None,
         })
     }
 
+    /// What a weapon is made of.
+    pub fn grade(self) -> Grade {
+        match self {
+            Item::WoodenSword | Item::WoodenSpear => Grade::Wood,
+            _ => Grade::Steel,
+        }
+    }
+
     /// The item a weapon is (bare fists aren't one).
-    pub fn from_weapon(w: WeaponKind) -> Option<Item> {
-        Some(match w {
-            WeaponKind::Sword => Item::Sword,
-            WeaponKind::Spear => Item::Spear,
-            WeaponKind::Bow => Item::Bow,
-            WeaponKind::Fists => return None,
+    pub fn from_weapon(w: WeaponKind, grade: Grade) -> Option<Item> {
+        Some(match (w, grade) {
+            (WeaponKind::Sword, Grade::Wood) => Item::WoodenSword,
+            (WeaponKind::Spear, Grade::Wood) => Item::WoodenSpear,
+            (WeaponKind::Sword, _) => Item::Sword,
+            (WeaponKind::Spear, _) => Item::Spear,
+            (WeaponKind::Bow, _) => Item::Bow,
+            (WeaponKind::Fists, _) => return None,
         })
     }
 
@@ -102,6 +116,8 @@ impl Item {
             Item::Sand => "Sand",
             Item::Snow => "Snow",
             Item::Brick => "Brick",
+            Item::WoodenSword => "Wooden sword",
+            Item::WoodenSpear => "Wooden spear",
             Item::Sword => "Sword",
             Item::Spear => "Spear",
             Item::Bow => "Bow",
@@ -120,6 +136,10 @@ pub struct Recipe {
 /// Everything that can be crafted. Amounts are soil-voxels' worth (a 1 m
 /// block of dirt is 64, of stone 160).
 pub const RECIPES: &[Recipe] = &[
+    // A stout branch, trimmed.
+    Recipe { makes: Item::WoodenSword, count: 1, needs: &[(Item::Wood, 12)] },
+    // A long branch, its end whittled to a point.
+    Recipe { makes: Item::WoodenSpear, count: 1, needs: &[(Item::Wood, 16)] },
     // A stone blade on a wooden grip.
     Recipe { makes: Item::Sword, count: 1, needs: &[(Item::Stone, 48), (Item::Wood, 16)] },
     // A long shaft with a stone point.
@@ -240,6 +260,11 @@ impl Inventory {
     pub fn weapon(&self) -> WeaponKind {
         self.held().and_then(Item::weapon).unwrap_or(WeaponKind::Fists)
     }
+
+    /// What the weapon in hand is made of.
+    pub fn grade(&self) -> Grade {
+        self.held().map_or(Grade::Steel, Item::grade)
+    }
 }
 
 /// `by` just got `amount` of `item` (for pickup notices).
@@ -287,7 +312,7 @@ pub fn gather(mut broken: MessageReader<Broken>, mut owners: Query<&mut Inventor
 fn loot(mut died: MessageReader<Died>, fallen: Query<&Armed>, mut owners: Query<&mut Inventory>, mut gathered: MessageWriter<Gathered>) {
     for d in died.read() {
         let (Some(by), Ok(armed)) = (d.hit.by, fallen.get(d.entity)) else { continue };
-        let (Ok(mut inv), Some(item)) = (owners.get_mut(by), Item::from_weapon(armed.combat.weapon)) else { continue };
+        let (Ok(mut inv), Some(item)) = (owners.get_mut(by), Item::from_weapon(armed.combat.weapon, armed.combat.grade)) else { continue };
         inv.add(item, 1);
         gathered.write(Gathered { by, item, amount: 1 });
     }
@@ -358,7 +383,7 @@ mod tests {
         inv.add(Item::Wood, 64);
         inv.add(Item::Stone, 60);
         let can: Vec<Item> = inv.craftable().map(|r| r.makes).collect();
-        assert_eq!(can, vec![Item::Sword, Item::Spear]);
+        assert_eq!(can, vec![Item::WoodenSword, Item::WoodenSpear, Item::Sword, Item::Spear]);
         let sword = RECIPES.iter().find(|r| r.makes == Item::Sword).unwrap();
         assert!(inv.craft(sword));
         assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone), inv.count(Item::Wood)), (1, 12, 48));
@@ -366,7 +391,7 @@ mod tests {
         assert!(!inv.craft(sword));
         assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone)), (1, 12));
         let can: Vec<Item> = inv.craftable().map(|r| r.makes).collect();
-        assert!(can.is_empty(), "spear needs 16 stone: {can:?}");
+        assert_eq!(can, vec![Item::WoodenSword, Item::WoodenSpear], "spear needs 16 stone");
         // Every recipe makes something from materials only.
         for r in RECIPES {
             assert!(r.count > 0 && r.needs.iter().all(|(i, n)| i.builds().is_some() && *n > 0));

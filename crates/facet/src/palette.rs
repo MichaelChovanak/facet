@@ -65,6 +65,14 @@ pub mod mat {
     pub fn give(m: MaterialId) -> f32 {
         (1.0 / density(m).sqrt()).clamp(0.6, MAX_GIVE)
     }
+
+    /// `give` to a blow that cuts through `bite` (0..1) of a tough
+    /// material's resistance: an edge bites into rock that bare fists
+    /// barely mark. Soft stuff gives way the same either way.
+    pub fn give_to(m: MaterialId, bite: f32) -> f32 {
+        let g = give(m);
+        if g < 1.0 { g.powf(1.0 - bite.clamp(0.0, 1.0)) } else { g }
+    }
 }
 
 #[derive(Clone)]

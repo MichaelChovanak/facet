@@ -14,7 +14,7 @@
 use bevy::prelude::*;
 
 use crate::armed::Armed;
-use crate::combat::{CombatHit, Hittable, WeaponKind, fist_pose, weapon_pose};
+use crate::combat::{CombatHit, Grade, Hittable, WeaponKind, fist_pose, weapon_pose};
 use crate::debris::Burst;
 use crate::stats::{DamageSet, Died, Health, Stats};
 use crate::creature::{Creature, CreatureSet};
@@ -145,6 +145,9 @@ pub struct HumanAssets {
     /// Weapons carried by armed humans (the player's viewmodel meshes).
     pub sword: Handle<Mesh>,
     pub spear: Handle<Mesh>,
+    /// Wooden ones: branches.
+    pub branch_sword: Handle<Mesh>,
+    pub branch_spear: Handle<Mesh>,
 }
 
 pub struct HumanPlugin;
@@ -171,7 +174,8 @@ fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMat
     let mut b = MeshBuilder::new();
     b.blob(Vec3::ZERO, Vec3::ONE, 0.25, 31, Color::WHITE, |_| true);
     let (sword, spear) = (meshes.add(crate::combat::sword_mesh()), meshes.add(crate::combat::spear_mesh()));
-    commands.insert_resource(HumanAssets { material, fog, mote: meshes.add(b.build()), sword, spear });
+    let (branch_sword, branch_spear) = (meshes.add(crate::combat::branch_sword_mesh()), meshes.add(crate::combat::branch_spear_mesh()));
+    commands.insert_resource(HumanAssets { material, fog, mote: meshes.add(b.build()), sword, spear, branch_sword, branch_spear });
 }
 
 /// One drifting speck of the rice-hat shroud, orbiting the head.
@@ -954,7 +958,12 @@ fn sync_player_body(
         if let Ok((mut vis, mesh)) = parts.get_mut(armed.visual) {
             *vis = if combat.enabled && !matches!(combat.weapon, WeaponKind::Bow | WeaponKind::Fists) { Visibility::Inherited } else { Visibility::Hidden };
             if let Some(mut mesh) = mesh {
-                let want = if combat.weapon == WeaponKind::Spear { &assets.spear } else { &assets.sword };
+                let want = match (combat.weapon, combat.grade) {
+                    (WeaponKind::Spear, Grade::Wood) => &assets.branch_spear,
+                    (WeaponKind::Spear, _) => &assets.spear,
+                    (_, Grade::Wood) => &assets.branch_sword,
+                    _ => &assets.sword,
+                };
                 if mesh.0 != *want {
                     mesh.0 = want.clone();
                 }

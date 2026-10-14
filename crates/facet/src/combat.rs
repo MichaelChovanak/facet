@@ -222,6 +222,41 @@ pub enum WeaponKind {
     Fists,
 }
 
+/// What a sword or spear is made of. A wooden one (a branch, crafted from
+/// a little wood) swings the same but hits softer and carves less.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Grade {
+    #[default]
+    Steel,
+    Wood,
+}
+
+impl Grade {
+    /// Damage multiplier (on top of STR).
+    pub fn damage(self) -> f32 {
+        match self {
+            Grade::Steel => 1.0,
+            Grade::Wood => 0.6,
+        }
+    }
+
+    /// Mark-size multiplier (on top of STR).
+    pub fn carve(self) -> f32 {
+        match self {
+            Grade::Steel => 1.0,
+            Grade::Wood => 0.85,
+        }
+    }
+
+    /// How much of rock's toughness it cuts through (`Terrain::bite`).
+    pub fn bite(self) -> f32 {
+        match self {
+            Grade::Steel => 0.8,
+            Grade::Wood => 0.5,
+        }
+    }
+}
+
 /// Which punch a fist throws, from where the dot is when it's let go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PunchKind {
@@ -434,6 +469,9 @@ pub struct Combat {
     lmb_prev: bool,
     /// Left and right fists.
     pub fists: [Fist; 2],
+    /// What the sword / spear is made of (`apply_stats` scales `power` and
+    /// `carve` by it; kept across `equip`).
+    pub grade: Grade,
     rng: Rng,
 }
 
@@ -478,6 +516,7 @@ impl Default for Combat {
             in_flight: Vec::new(),
             lmb_prev: false,
             fists: [Fist::default(); 2],
+            grade: Grade::Steel,
             rng: Rng(0x9e37_79b9),
         }
     }
@@ -486,7 +525,7 @@ impl Default for Combat {
 impl Combat {
     /// Switch weapons (resets every weapon's state).
     pub fn equip(&mut self, weapon: WeaponKind) {
-        *self = Self { enabled: self.enabled, weapon, elbow_angle: self.elbow_angle, script: self.script, ..default() };
+        *self = Self { enabled: self.enabled, weapon, grade: self.grade, elbow_angle: self.elbow_angle, script: self.script, ..default() };
     }
 
     /// Is the weapon in use (gripped / charging / drawing)? The camera slows.
@@ -927,6 +966,9 @@ enum ViewPart {
 struct ViewAssets {
     arrow: Handle<Mesh>,
     material: Handle<StandardMaterial>,
+    /// Sword and spear, steel and wooden.
+    swords: [Handle<Mesh>; 2],
+    spears: [Handle<Mesh>; 2],
 }
 
 pub struct CombatPlugin;
@@ -966,6 +1008,38 @@ pub fn spear_mesh() -> Mesh {
     let iron = Color::srgb(0.62, 0.63, 0.66);
     b.prism(Vec3::Y * -0.12, Vec3::Y * (SPEAR_LENGTH - 0.18), 0.017, 0.015, 6, 1.0, wood);
     b.prism(Vec3::Y * (SPEAR_LENGTH - 0.2), Vec3::Y * SPEAR_LENGTH, 0.03, 0.002, 4, 0.35, iron);
+    b.build()
+}
+
+/// A crooked branch held as a sword: thick at the grip, tapering to a
+/// splintered tip, with a knot and a broken-off twig.
+pub fn branch_sword_mesh() -> Mesh {
+    let mut b = MeshBuilder::new();
+    let bark = Color::srgb(0.36, 0.25, 0.16);
+    let pale = Color::srgb(0.66, 0.54, 0.36);
+    let bends = [Vec3::new(0.0, -0.08, 0.0), Vec3::new(0.0, 0.18, 0.004), Vec3::new(0.012, 0.42, -0.006), Vec3::new(-0.006, 0.66, 0.008), Vec3::new(0.008, SWORD_LENGTH, 0.0)];
+    let radii = [0.026, 0.024, 0.02, 0.016, 0.006];
+    for k in 0..4 {
+        b.prism(bends[k], bends[k + 1], radii[k], radii[k + 1], 5, 1.0, if k == 3 { pale } else { bark });
+    }
+    b.blob(bends[2], Vec3::splat(0.026), 0.3, 11, bark, |_| true);
+    b.prism(bends[1] + Vec3::Y * 0.1, bends[1] + Vec3::new(0.06, 0.17, 0.0), 0.009, 0.004, 4, 1.0, bark);
+    b.build()
+}
+
+/// A long straight branch with its end whittled to a pale point.
+pub fn branch_spear_mesh() -> Mesh {
+    let mut b = MeshBuilder::new();
+    let bark = Color::srgb(0.38, 0.27, 0.17);
+    let pale = Color::srgb(0.70, 0.58, 0.40);
+    let tip = SPEAR_LENGTH;
+    let bends = [Vec3::new(0.0, -0.12, 0.0), Vec3::new(0.006, tip * 0.35, -0.004), Vec3::new(-0.005, tip * 0.7, 0.005), Vec3::new(0.0, tip - 0.22, 0.0)];
+    for k in 0..3 {
+        b.prism(bends[k], bends[k + 1], 0.019 - 0.002 * k as f32, 0.017 - 0.002 * k as f32, 5, 1.0, bark);
+    }
+    b.prism(bends[3], Vec3::Y * tip, 0.014, 0.001, 5, 1.0, pale);
+    // A stub where a side branch was snapped off.
+    b.prism(bends[1], bends[1] + Vec3::new(-0.05, 0.06, 0.0), 0.008, 0.005, 4, 1.0, bark);
     b.build()
 }
 
@@ -1028,7 +1102,12 @@ fn attach_viewmodel(
                 .id();
             commands.entity(cam).add_child(e);
         }
-        commands.insert_resource(ViewAssets { arrow: meshes.add(arrow_mesh()), material: assets.material.clone() });
+        commands.insert_resource(ViewAssets {
+            arrow: meshes.add(arrow_mesh()),
+            material: assets.material.clone(),
+            swords: [assets.sword.clone(), assets.branch_sword.clone()],
+            spears: [assets.spear.clone(), assets.branch_spear.clone()],
+        });
     }
 }
 
@@ -1107,10 +1186,13 @@ impl Combat {
     /// `view` is the eye: the camera for the player, the head's eye frame
     /// for a human. Hits, terrain marks and arrows go through `world`.
     pub fn step(&mut self, input: WieldInput, dt: f32, view: &GlobalTransform, world: &mut Strikes) {
-        // What this step breaks off is the owner's (see `inventory`).
+        // What this step breaks off is the owner's (see `inventory`), and
+        // a weapon bites into rock that bare fists barely mark.
         world.terrain.sculptor = world.owner;
+        world.terrain.bite = if matches!(self.weapon, WeaponKind::Fists) { 0.0 } else { self.grade.bite() };
         self.wield(input, dt, view, world);
         world.terrain.sculptor = None;
+        world.terrain.bite = 0.0;
     }
 
     fn wield(&mut self, input: WieldInput, dt: f32, view: &GlobalTransform, world: &mut Strikes) {
@@ -1759,7 +1841,12 @@ fn span(tf: &mut Transform, a: Vec3, b: Vec3) {
     tf.scale = Vec3::new(1.0, d.length().max(1e-4), 1.0);
 }
 
-fn pose_viewmodel(combat: Res<Combat>, bodies: Query<(), With<crate::human::PlayerBody>>, mut parts: Query<(&ViewPart, &mut Transform, &mut Visibility)>) {
+fn pose_viewmodel(
+    combat: Res<Combat>,
+    view: Option<Res<ViewAssets>>,
+    bodies: Query<(), With<crate::human::PlayerBody>>,
+    mut parts: Query<(&ViewPart, &mut Transform, &mut Visibility, &mut Mesh3d)>,
+) {
     let c = &*combat;
     // With a body, its own arm and weapon are what you see (the same pose
     // seen from outside); the viewmodel only draws the bow and its string.
@@ -1773,7 +1860,7 @@ fn pose_viewmodel(combat: Res<Combat>, bodies: Query<(), With<crate::human::Play
     let tip_down = hand + bow_rot * (BOW_TIP * Vec3::new(1.0, -1.0, 1.0));
     let nock = hand + Vec3::new(-0.01, 0.0, 0.02 + pull);
 
-    for (part, mut tf, mut vis) in &mut parts {
+    for (part, mut tf, mut vis, mut mesh) in &mut parts {
         let shown = c.enabled
             && match part {
                 ViewPart::Sword => c.weapon == WeaponKind::Sword && !bodied,
@@ -1789,6 +1876,14 @@ fn pose_viewmodel(combat: Res<Combat>, bodies: Query<(), With<crate::human::Play
         match part {
             ViewPart::Forearm => span(&mut tf, elbow, hand),
             ViewPart::Sword | ViewPart::Spear => {
+                // Steel or a branch.
+                if let Some(view) = &view {
+                    let set = if *part == ViewPart::Sword { &view.swords } else { &view.spears };
+                    let want = &set[(c.grade == Grade::Wood) as usize];
+                    if mesh.0 != *want {
+                        mesh.0 = want.clone();
+                    }
+                }
                 let (at, rot) = weapon_pose(c);
                 tf.translation = at;
                 tf.rotation = rot;
@@ -1878,6 +1973,17 @@ mod tests {
 
     /// `plough`, with a post (a trunk) standing just ahead of the eye.
     fn plough_with(carve: f32, pitch: f32, post: bool) -> Vec<Vec3> {
+        plough_over(carve, pitch, post, None, Grade::Steel)
+    }
+
+    /// A level sweep at average STR with a sword of `grade`, over (and into
+    /// a wall of) `floor`.
+    fn plough_graded(grade: Grade, pitch: f32, floor: Option<crate::field::MaterialId>) -> Vec<Vec3> {
+        plough_over(grade.carve(), pitch, false, floor, grade)
+    }
+
+    /// `plough_with` over ground made of `floor` (default soil).
+    fn plough_over(carve: f32, pitch: f32, post: bool, floor: Option<crate::field::MaterialId>, grade: Grade) -> Vec<Vec3> {
         use crate::generate::Flat;
         use crate::mesher::MeshSettings;
         let palette = crate::palette::Palette::default();
@@ -1894,7 +2000,13 @@ mod tests {
             terrain.sculpt(post, Brush::Add(crate::palette::mat::BARK));
             terrain.carved.clear();
         }
-        let mut c = Combat { enabled: true, carve, ..default() };
+        if let Some(m) = floor {
+            terrain.sculpt(Shape::Box { center: Vec3::new(0.0, -1.2, -2.0), half: Vec3::new(4.0, 1.0, 3.5), rotation: Quat::IDENTITY }, Brush::Paint(m));
+            // And a wall of it ahead, for level swings.
+            terrain.sculpt(Shape::Box { center: Vec3::new(0.0, 0.0, -1.6), half: Vec3::new(3.0, 1.5, 0.4), rotation: Quat::IDENTITY }, Brush::Add(m));
+            terrain.carved.clear();
+        }
+        let mut c = Combat { enabled: true, carve, grade, ..default() };
         let (dt, mut yaw) = (1.0 / 60.0, 0.0f32);
         let look = 0.0022 * ENGAGED_LOOK_SCALE;
         for frame in 0..120 {
@@ -2133,6 +2245,47 @@ mod tests {
             let cut = plough_with(carve, 0.0, true).iter().filter(|p| p.y > -1.0).count();
             assert!(cut > 0, "STR carve {carve}: nothing cut from the trunk");
         }
+    }
+
+    #[test]
+    fn a_wooden_sword_breaks_stone_that_fists_barely_mark() {
+        use crate::palette::mat;
+        // One slash across stone at average STR, with a branch.
+        // One level slash into a stone wall at average STR, with a branch.
+        let swing = |grade: Grade| {
+            let mut n = 0.0;
+            for pitch in [0.0, 0.3] {
+                n += plough_graded(grade, pitch, Some(mat::STONE)).len() as f32 * mat::density(mat::STONE) * 0.5;
+            }
+            n
+        };
+        let (slash, steel) = (swing(Grade::Wood), swing(Grade::Steel));
+        // One full-power jab straight down at stone.
+        let mut c = Combat::default();
+        c.equip(WeaponKind::Fists);
+        let jab = {
+            use crate::generate::Flat;
+            use crate::mesher::MeshSettings;
+            let palette = crate::palette::Palette::default();
+            let mut terrain = Terrain::new(std::sync::Arc::new(Flat { height: -0.7 }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
+            for z in -1..=0 {
+                for y in -1..=0 {
+                    for x in -1..=0 {
+                        terrain.load_now(IVec3::new(x, y, z), &palette);
+                    }
+                }
+            }
+            terrain.sculpt(Shape::Box { center: Vec3::new(0.0, -0.7, 0.0), half: Vec3::splat(1.0), rotation: Quat::IDENTITY }, Brush::Paint(mat::STONE));
+            terrain.carved.clear();
+            let view = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)));
+            for frame in 0..90 {
+                let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+                let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
+                c.step(WieldInput { lmb: frame < 60, ..default() }, 1.0 / 60.0, &view, &mut world);
+            }
+            terrain.carved.iter().map(|d| d.samples.len()).sum::<usize>() as f32 * mat::density(mat::STONE)
+        };
+        assert!(slash >= 3.0 * jab.max(2.5) && steel > slash, "STR 10 on stone: a wooden-sword slash gathers {slash}, steel {steel}, a charged jab {jab}");
     }
 
     #[test]

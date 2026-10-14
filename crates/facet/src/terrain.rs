@@ -59,6 +59,10 @@ pub struct Terrain {
     pub sculptor: Option<Entity>,
     /// Samples the last sculpt made solid (what a build used up).
     pub filled: usize,
+    /// How much of a tough material's resistance the current carve cuts
+    /// through (0 bare hands .. 1 all of it; see `mat::give`). Set by
+    /// `Combat::step` from the weapon, like `sculptor`.
+    pub bite: f32,
     pub settings: MeshSettings,
     pub(crate) generator: Arc<dyn Generator>,
     pub(crate) dirty: HashSet<IVec3>,
@@ -75,6 +79,7 @@ impl Terrain {
             carved: Vec::new(),
             sculptor: None,
             filled: 0,
+            bite: 0.0,
             settings,
             generator,
             dirty: HashSet::default(),

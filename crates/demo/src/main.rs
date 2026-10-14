@@ -16,6 +16,7 @@
 //! (it tugs back toward center), release at the peak to shoot.
 //!
 //! Dev flags: --kit (start with every weapon and plenty of each material),
+//! --slot N (start with hotbar slot N in hand),
 //! --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
 
@@ -416,14 +417,16 @@ fn respawn(mut died: MessageReader<Died>, mut players: Query<(&mut FirstPerson, 
 fn starting_kit() -> Inventory {
     let mut inv = Inventory::default();
     if std::env::args().any(|a| a == "--kit") {
-        for item in [Item::Sword, Item::Spear, Item::Bow] {
+        for item in [Item::WoodenSword, Item::WoodenSpear, Item::Sword, Item::Spear, Item::Bow] {
             inv.add(item, 1);
         }
         for item in [Item::Stone, Item::Dirt, Item::Wood, Item::Brick] {
             inv.add(item, 5000);
         }
-        inv.hotbar = [None, Some(Item::Sword), Some(Item::Spear), Some(Item::Stone)];
+        inv.hotbar = [None, Some(Item::WoodenSword), Some(Item::WoodenSpear), Some(Item::Stone)];
     }
+    // --slot N: start with hotbar slot N (1-4) in hand.
+    inv.selected = arg::<usize>("--slot").unwrap_or(1).clamp(1, HOTBAR) - 1;
     inv
 }
 
@@ -770,8 +773,9 @@ fn hold_item(players: Query<&Inventory, With<FirstPerson>>, mut combat: ResMut<f
         }
         None => {
             combat.enabled = true;
-            let w = inv.weapon();
-            if combat.weapon != w {
+            let (w, grade) = (inv.weapon(), inv.grade());
+            if combat.weapon != w || combat.grade != grade {
+                combat.grade = grade;
                 combat.equip(w);
             }
         }

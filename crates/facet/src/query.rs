@@ -175,10 +175,11 @@ pub struct RayHit {
 /// `l0..=l1`. Material carved away from the samples this chunk owns (its
 /// interior, so each is counted once) goes on `carved`; samples it makes
 /// solid are counted on `filled`. A carve reaches `thick` × (`give` − 1)
-/// further into soft materials and less far into dense ones. Returns whether
+/// further into soft materials and less far into dense ones (less so the
+/// more `bite` the blow has). Returns whether
 /// anything changed.
 #[allow(clippy::too_many_arguments)]
-fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, l1: IVec3, shape: &Shape, brush: Brush, stone: StoneId, s: f32, thick: f32, carved: &mut Vec<(Vec3, MaterialId)>, filled: &mut usize) -> bool {
+fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, l1: IVec3, shape: &Shape, brush: Brush, stone: StoneId, s: f32, thick: f32, bite: f32, carved: &mut Vec<(Vec3, MaterialId)>, filled: &mut usize) -> bool {
     const EMPTIEST: i8 = -127;
     // Nothing in an all-air chunk can be carved further or painted.
     if let ChunkData::Uniform { density, material: AIR } = **data
@@ -201,7 +202,7 @@ fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, 
                 let world = (origin + l).as_vec3() * s;
                 let mut dist = shape.distance(world); // meters, <0 inside
                 if brush == Brush::Remove {
-                    dist -= thick * (mat::give(m) - 1.0);
+                    dist -= thick * (mat::give_to(m, bite) - 1.0);
                 }
                 let inside = -dist / s; // voxels, >0 inside
                 let d = dequantize(q);
@@ -256,7 +257,7 @@ impl Terrain {
         self.filled = 0;
         let s = self.voxel_size();
         let (lo, hi) = shape.bounds();
-        let thick = shape.thickness();
+        let (thick, bite) = (shape.thickness(), self.bite);
         // A carve reaches further into soft stuff.
         let give = if brush == Brush::Remove { thick * (mat::MAX_GIVE - 1.0) / s } else { 0.0 };
         let pad = DENSITY_RANGE + 1.0 + give;
@@ -284,7 +285,7 @@ impl Terrain {
             .collect();
         let run = |(c, slot, l0, l1): &mut (IVec3, &mut crate::terrain::Slot, IVec3, IVec3)| {
             let (mut carved, mut filled) = (Vec::new(), 0);
-            let changed = sculpt_chunk(&mut slot.data, chunk_origin(*c), *l0, *l1, &shape, brush, stone, s, thick, &mut carved, &mut filled);
+            let changed = sculpt_chunk(&mut slot.data, chunk_origin(*c), *l0, *l1, &shape, brush, stone, s, thick, bite, &mut carved, &mut filled);
             (*c, changed, carved, filled)
         };
         // Big edits (a strong slash's groove) spread over the cores, a chunk each.
