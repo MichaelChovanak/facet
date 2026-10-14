@@ -3,13 +3,16 @@
 //!
 //! - Core in hand: a sphere previews its Domain where you aim; RMB seats it.
 //! - R (near a seated Core, looking at it): pick it up again.
-//! - Top left: the Core's health and state, Essence by species, and
-//!   notices as deaths are absorbed.
-//! - `--seat [D]`: start with the Core already seated D (5) meters ahead.
+//! - G: grow a slime mob at the seated Core (once slimes are imprinted;
+//!   costs Essence). Fallen mobs grow back on their own.
+//! - Top left: the Core's health and state, Essence by species, its mobs,
+//!   and notices as deaths are absorbed.
+//! - `--seat [D]`: start with the Core already seated D (5) meters ahead;
+//!   with `--brood N`, slimes imprinted and N mob slimes grown.
 
 use bevy::prelude::*;
 use bevy::window::CursorOptions;
-use facet::dungeon::{self, Absorbed, Core, CoreShattered, Essence, Species};
+use facet::dungeon::{self, Absorbed, Brood, Core, CoreShattered, Essence, Species};
 use facet::inventory::{HOTBAR, Inventory, Item};
 use facet::player::cursor_locked;
 use facet::stats::Health;
@@ -81,6 +84,8 @@ fn seat_at_start(
     terrain: Res<Terrain>,
     mut players: Query<(&FirstPerson, &Transform, &mut Inventory)>,
     mut cores: Query<(&mut Core, &mut Transform), Without<FirstPerson>>,
+    mut essence: ResMut<Essence>,
+    mut brood: ResMut<Brood>,
 ) {
     if *done || !std::env::args().any(|a| a == "--seat") {
         return;
@@ -91,6 +96,16 @@ fn seat_at_start(
     inv.take(Item::Core, 1);
     dungeon::seat(&mut core, &mut tf, hit.point);
     *done = true;
+    // --brood N: slimes imprinted, with the Essence for N, grown.
+    if let Some(n) = arg_f32("--brood") {
+        let s = Species::Slime;
+        for _ in 0..s.imprint_after() {
+            essence.absorb(s, s.cost() * n / s.imprint_after() as f32);
+        }
+        for _ in 0..n as usize {
+            dungeon::grow(s, &core, &mut essence, &mut brood);
+        }
+    }
 }
 
 /// Core in hand: RMB seats it where you aim. R near a seated Core picks
@@ -105,6 +120,8 @@ fn core_input(
     cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
     mut cores: Query<(&mut Core, &mut Transform)>,
     mut notices: ResMut<Notices>,
+    mut essence: ResMut<Essence>,
+    mut brood: ResMut<Brood>,
     mut gizmos: Gizmos,
     mut was_locked: Local<bool>,
 ) {
@@ -118,6 +135,26 @@ fn core_input(
     let (Ok((fp, children, mut inv)), Ok((mut core, mut tf))) = (players.single_mut(), cores.single_mut()) else { return };
     let Some(eye) = children.iter().find_map(|c| cams.get(c).ok()).map(|c| c.translation()) else { return };
     let look = fp.look_dir();
+    if keys.just_pressed(KeyCode::KeyG) {
+        let s = Species::Slime;
+        let l = essence.of(s);
+        let why = if !l.imprinted(s) {
+            Some(format!("The Core doesn't know slimes yet: absorb {} more.", s.imprint_after() - l.absorbed))
+        } else if !core.seated {
+            Some("Seat the Core to grow mobs.".to_string())
+        } else if l.essence < s.cost() {
+            Some(format!("Not enough slime essence ({:.0}/{:.0}).", l.essence, s.cost()))
+        } else {
+            None
+        };
+        match why {
+            Some(why) => notices.lines.push((why, NOTICE_TIME)),
+            None => {
+                dungeon::grow(s, &core, &mut essence, &mut brood);
+                notices.lines.push(("A slime wells up from the Core.".into(), NOTICE_TIME));
+            }
+        }
+    }
     if inv.held() == Some(Item::Core) && !core.seated {
         let Some(hit) = terrain.raycast(eye, look, SEAT_REACH) else { return };
         // Where it would hover, and the Domain it would grow.
@@ -150,7 +187,9 @@ fn shatter(
     mut cores: Query<(&mut Core, &mut Health)>,
     mut players: Query<&mut Inventory, With<FirstPerson>>,
     mut essence: ResMut<Essence>,
+    mut brood: ResMut<Brood>,
     mut notices: ResMut<Notices>,
+    mut commands: Commands,
 ) {
     if shattered.read().count() == 0 {
         return;
@@ -166,6 +205,12 @@ fn shatter(
         inv.assign(slot, Some(Item::Core));
     }
     *essence = Essence::default();
+    // Its mobs crumble with it.
+    for place in brood.places.drain(..) {
+        if let Some(e) = place.mob {
+            commands.entity(e).despawn();
+        }
+    }
     notices.banner = Some(("The Core shattered.\nThe run is over: a new Core forms in your hands.".into(), 6.0));
 }
 
@@ -196,6 +241,7 @@ fn core_hud(
     cores: Query<(&Core, &Health, &Transform)>,
     players: Query<(&Transform, &Inventory), With<FirstPerson>>,
     essence: Res<Essence>,
+    brood: Res<Brood>,
     notices: Res<Notices>,
     mut text: Query<&mut Text, (With<CoreText>, Without<Banner>)>,
     mut fill: Query<(&mut Node, &mut BackgroundColor), With<CoreFill>>,
@@ -222,6 +268,14 @@ fn core_hud(
         if l.absorbed > 0 {
             let imprint = if l.imprinted(sp) { "imprinted".to_string() } else { format!("{}/{} to imprint", l.absorbed, sp.imprint_after()) };
             s += &format!("{}: {:.0} essence, {}\n", sp.name(), l.essence, imprint);
+        }
+        let (alive, growing) = brood.count(sp);
+        if alive + growing > 0 {
+            let back = if growing > 0 { format!(", {growing} growing back") } else { String::new() };
+            s += &format!("  {} {}s guarding{}\n", alive, sp.name().to_lowercase(), back);
+        }
+        if sp.growable() && l.imprinted(sp) {
+            s += &format!("  G: grow a {} ({:.0} essence)\n", sp.name().to_lowercase(), sp.cost());
         }
     }
     for (line, _) in &notices.lines {

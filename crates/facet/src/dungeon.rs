@@ -14,6 +14,11 @@
 //!   player), flows into the Core: [`Essence`] of its species (wisps stream
 //!   from the body to the Core). Absorbing `Species::imprint_after` of a
 //!   species **imprints** it (later: the Core can spawn it).
+//! - **Mobs.** With a species imprinted, the Core grows mobs of it
+//!   ([`grow`], costing `Species::cost` Essence): they guard the Domain
+//!   ([`Mob`]; slimes hunt wild things inside it). The [`Brood`] keeps each
+//!   one's place: a mob that dies gives back `REFUND` of its cost and grows
+//!   again at the Core after `REGROW_TIME`, once the Essence is there.
 //! - **Shattered.** At zero health the Core sends [`CoreShattered`]; what
 //!   that means (the run is over) is up to the game.
 
@@ -24,7 +29,7 @@ use crate::human::Human;
 use crate::inventory::{Inventory, Item};
 use crate::lowpoly::{MeshBuilder, Rng};
 use crate::player::FirstPerson;
-use crate::slime::Slime;
+use crate::slime::{Slime, SlimeAssets};
 use crate::stats::{DamageSet, Died, Health};
 
 /// The Core's health.
@@ -91,10 +96,73 @@ impl Species {
     /// Absorbed this many, the Core has its imprint.
     pub fn imprint_after(self) -> u32 {
         match self {
-            Species::Slime => 3,
+            Species::Slime => 5,
             Species::Human => 5,
         }
     }
+
+    /// Essence to grow one as a mob.
+    pub fn cost(self) -> f32 {
+        match self {
+            Species::Slime => 10.0,
+            Species::Human => 40.0,
+        }
+    }
+
+    /// Can the Core grow it yet? (Humans: not in this slice.)
+    pub fn growable(self) -> bool {
+        self == Species::Slime
+    }
+}
+
+/// Share of a mob's cost that comes back to the Core when it dies.
+pub const REFUND: f32 = 0.75;
+/// Seconds before a fallen mob grows again.
+pub const REGROW_TIME: f32 = 10.0;
+/// The size of a mob slime.
+pub const MOB_SLIME_SIZE: f32 = 0.9;
+
+/// One of the Core's creatures (it fights for the Core).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Mob {
+    pub species: Species,
+}
+
+/// One place in the Core's brood: a mob alive, or one growing back.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub species: Species,
+    /// The mob, while it lives.
+    pub mob: Option<Entity>,
+    /// Seconds until it can grow back (once it has fallen).
+    pub regrow: f32,
+}
+
+/// The Core's mobs, alive and fallen.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct Brood {
+    pub places: Vec<Place>,
+}
+
+impl Brood {
+    /// (alive, growing back) of a species.
+    pub fn count(&self, s: Species) -> (usize, usize) {
+        let mine = self.places.iter().filter(|p| p.species == s);
+        let alive = mine.clone().filter(|p| p.mob.is_some()).count();
+        (alive, mine.count() - alive)
+    }
+}
+
+/// Grow a new mob of `species` (if it's imprinted, the Core is seated and
+/// there's the Essence): it takes a place in the brood and appears at the
+/// Core next frame. True if it's growing.
+pub fn grow(species: Species, core: &Core, essence: &mut Essence, brood: &mut Brood) -> bool {
+    let l = essence.of(species);
+    if !core.seated || !species.growable() || !l.imprinted(species) || l.essence < species.cost() {
+        return false;
+    }
+    brood.places.push(Place { species, mob: None, regrow: 0.0 });
+    true
 }
 
 /// What the Core has absorbed of one species.
@@ -121,6 +189,24 @@ pub struct Essence {
 impl Essence {
     pub fn of(&self, s: Species) -> Lore {
         self.lore.iter().find(|(k, _)| *k == s).map_or_else(Lore::default, |(_, l)| *l)
+    }
+
+    /// Spend `n` of a species' Essence (all or nothing).
+    pub fn spend(&mut self, s: Species, n: f32) -> bool {
+        match self.lore.iter_mut().find(|(k, _)| *k == s) {
+            Some((_, l)) if l.essence >= n => {
+                l.essence -= n;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Give Essence back (a fallen mob's refund): not a new absorption.
+    pub fn refund(&mut self, s: Species, n: f32) {
+        if let Some((_, l)) = self.lore.iter_mut().find(|(k, _)| *k == s) {
+            l.essence += n;
+        }
     }
 
     pub fn absorb(&mut self, s: Species, essence: f32) {
@@ -186,11 +272,12 @@ pub struct DungeonPlugin;
 impl Plugin for DungeonPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Essence>()
+            .init_resource::<Brood>()
             .add_message::<Absorbed>()
             .add_message::<CoreShattered>()
             .add_systems(Startup, spawn_core)
-            .add_systems(Update, (carry, bloom, wither, float_core, drift_motes, fly_wisps).chain())
-            .add_systems(PostUpdate, absorb.after(DamageSet).before(crate::human::fall_apart).before(crate::slime::burst_dead));
+            .add_systems(Update, (carry, bloom, wither, float_core, drift_motes, fly_wisps, regrow).chain())
+            .add_systems(PostUpdate, (fallen_mobs, absorb).chain().after(DamageSet).before(crate::human::fall_apart).before(crate::slime::burst_dead));
     }
 }
 
@@ -350,8 +437,8 @@ fn absorb(
     mut died: MessageReader<Died>,
     cores: Query<(&Core, &Transform)>,
     avatars: Query<&GlobalTransform, With<FirstPerson>>,
-    slimes: Query<&Slime>,
-    humans: Query<(), With<Human>>,
+    slimes: Query<&Slime, Without<Mob>>,
+    humans: Query<(), (With<Human>, Without<Mob>)>,
     mut essence: ResMut<Essence>,
     mut absorbed: MessageWriter<Absorbed>,
     assets: Option<Res<DungeonAssets>>,
@@ -388,6 +475,56 @@ fn absorb(
                 ));
             }
         }
+    }
+}
+
+/// A mob fell: most of its cost comes back, and its place waits to grow
+/// it again.
+fn fallen_mobs(mut died: MessageReader<Died>, mobs: Query<&Mob>, mut brood: ResMut<Brood>, mut essence: ResMut<Essence>) {
+    for d in died.read() {
+        let Ok(mob) = mobs.get(d.entity) else { continue };
+        if let Some(place) = brood.places.iter_mut().find(|p| p.mob == Some(d.entity)) {
+            place.mob = None;
+            place.regrow = REGROW_TIME;
+            essence.refund(mob.species, mob.species.cost() * REFUND);
+        }
+    }
+}
+
+/// Places without a mob grow one at the seated Core once their wait is
+/// over and the Essence is there.
+fn regrow(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut brood: ResMut<Brood>,
+    mut essence: ResMut<Essence>,
+    cores: Query<(&Core, &Transform)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    slimes: Option<Res<SlimeAssets>>,
+    mut n: Local<u32>,
+) {
+    let (Some((core, ctf)), Some(slimes)) = (cores.iter().next(), slimes) else { return };
+    let dt = time.delta_secs();
+    for place in &mut brood.places {
+        if place.mob.is_some() {
+            continue;
+        }
+        place.regrow = (place.regrow - dt).max(0.0);
+        if place.regrow > 0.0 || !core.seated || !essence.spend(place.species, place.species.cost()) {
+            continue;
+        }
+        *n += 1;
+        // Dropped from the Core, a little to one side.
+        let a = *n as f32 * 2.399;
+        let at = ctf.translation + Vec3::new(a.cos(), 0.2, a.sin()) * 1.2;
+        let seed = 7000 + *n;
+        let e = crate::slime::spawn_slime_in(&mut commands, &mut meshes, &slimes, slimes.mob_jelly.clone(), at, MOB_SLIME_SIZE, seed);
+        // Guards the Domain: wanders it, never strays far from the Core.
+        let mut c = crate::creature::Creature::new(core.seat, core.radius * 0.45, 1.0, seed);
+        c.driven = true;
+        c.pause = 0.5;
+        commands.entity(e).insert((c, Mob { species: place.species }));
+        place.mob = Some(e);
     }
 }
 
@@ -436,10 +573,27 @@ mod tests {
         assert_eq!(e.of(Species::Human).absorbed, 0);
     }
 
+    #[test]
+    fn growing_a_mob_needs_its_imprint_a_seated_core_and_the_essence() {
+        let mut core = Core { seated: true, radius: 10.0, bloom: 1.0, seat: Vec3::ZERO };
+        let (mut e, mut brood) = (Essence::default(), Brood::default());
+        for _ in 0..Species::Slime.imprint_after() - 1 {
+            e.absorb(Species::Slime, 10.0);
+        }
+        assert!(!grow(Species::Slime, &core, &mut e, &mut brood), "not imprinted yet");
+        e.absorb(Species::Slime, 10.0);
+        core.seated = false;
+        assert!(!grow(Species::Slime, &core, &mut e, &mut brood), "carried: no mobs");
+        core.seated = true;
+        assert!(grow(Species::Slime, &core, &mut e, &mut brood));
+        assert_eq!(brood.count(Species::Slime), (0, 1), "growing at the Core");
+        assert!(!grow(Species::Human, &core, &mut e, &mut brood));
+    }
+
     /// A world with the dungeon running, a Core and a (carried / seated) player.
     fn world(seated: bool) -> (App, Entity) {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::transform::TransformPlugin))
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .add_message::<Died>()
@@ -448,7 +602,7 @@ mod tests {
         if !seated {
             inv.add(Item::Core, 1);
         }
-        app.world_mut().spawn((inv, GlobalTransform::from_translation(Vec3::new(30.0, 0.0, 0.0)), FirstPerson::default()));
+        app.world_mut().spawn((inv, Transform::from_xyz(30.0, 0.0, 0.0), FirstPerson::default()));
         app.update();
         let core = app.world_mut().query_filtered::<Entity, With<Core>>().single(app.world()).unwrap();
         if seated {
@@ -489,5 +643,36 @@ mod tests {
         }
         app.update();
         assert_eq!(app.world().resource::<Essence>().of(Species::Slime).absorbed, 2);
+    }
+
+    #[test]
+    fn a_fallen_mob_gives_most_of_its_cost_back_and_grows_again() {
+        let (mut app, _) = world(true);
+        app.world_mut().insert_resource(SlimeAssets { jelly: Handle::default(), mob_jelly: Handle::default(), core: Handle::default() });
+        {
+            let mut e = app.world_mut().resource_mut::<Essence>();
+            for _ in 0..Species::Slime.imprint_after() {
+                e.absorb(Species::Slime, 4.0);
+            }
+        }
+        // 20 essence: one slime (10).
+        let core = app.world_mut().query::<&Core>().single(app.world()).unwrap().clone();
+        let world = app.world_mut();
+        world.resource_scope(|world, mut brood: Mut<Brood>| {
+            let mut e = world.resource_mut::<Essence>();
+            assert!(grow(Species::Slime, &core, &mut e, &mut brood));
+        });
+        app.update();
+        let mob = app.world().resource::<Brood>().places[0].mob.expect("grown at the Core");
+        assert!(app.world().get::<Mob>(mob).is_some());
+        assert_eq!(app.world().resource::<Essence>().of(Species::Slime).essence, 10.0);
+        // It falls (inside the Domain): 7.5 back, not absorbed as a kill.
+        let at = Vec3::new(2.0, 0.0, 0.0);
+        app.world_mut().write_message(Died { entity: mob, at, hit: crate::combat::CombatHit { target: mob, dir: Vec3::X, point: at, from: at, damage: 1.0, crit: false, technique: false, by: None } });
+        app.update();
+        let e = app.world().resource::<Essence>().of(Species::Slime);
+        assert_eq!((e.essence, e.absorbed), (10.0 + 10.0 * REFUND, Species::Slime.imprint_after()));
+        let place = app.world().resource::<Brood>().places[0];
+        assert!(place.mob.is_none() && place.regrow > 0.0, "waiting to grow back");
     }
 }

@@ -1155,7 +1155,7 @@ fn cursor_locked(cursors: &Query<&CursorOptions>) -> bool {
 // ── The weapon state machines ──────────────────────────────────────────────
 
 /// Snapshot every `Hittable` (except the player) for this frame's strikes.
-pub fn snapshot_targets(targets: &Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>) -> Vec<Target> {
+pub fn snapshot_targets<F: bevy::ecs::query::QueryFilter>(targets: &Query<(Entity, &GlobalTransform, &Hittable), F>) -> Vec<Target> {
     targets.iter().map(|(entity, tf, h)| Target { entity, feet: tf.translation(), hittable: *h }).collect()
 }
 
@@ -1172,7 +1172,8 @@ fn update_combat(
     mut combat: ResMut<Combat>,
     mut terrain: ResMut<Terrain>,
     mut players: Query<(Entity, &mut FirstPerson, &Transform)>,
-    targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    // (Not the Core's own mobs: they're on your side.)
+    targets: Query<(Entity, &GlobalTransform, &Hittable), (Without<FirstPerson>, Without<crate::dungeon::Mob>)>,
     view: Option<Res<ViewAssets>>,
     mut hits: MessageWriter<CombatHit>,
 ) {

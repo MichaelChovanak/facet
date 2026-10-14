@@ -17,12 +17,19 @@
 //! "mass shares" so the total stays about the same whether it's balled up or
 //! stretched out. A dark core floats at the center of mass inside the
 //! translucent jelly. It wanders, and creeps toward the player up close.
+//!
+//! Sides: a wild slime goes after the player and the Core's mobs; a mob
+//! slime (`dungeon::Mob`, pale jelly) hunts wild things (slimes, humans)
+//! inside the Core's Domain and never goes after the player. Either bites
+//! what it caught up with (`Slime::prey`).
 
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-use crate::combat::{CombatHit, Hittable};
+use crate::combat::{CombatHit, Foe, Hittable};
+use crate::dungeon::{Core, Mob};
+use crate::human::Human;
 use crate::creature::{Creature, CreatureSet};
 use crate::debris::Burst;
 use crate::lowpoly::MeshBuilder;
@@ -70,6 +77,8 @@ pub struct Slime {
     hurt: f32,
     /// Seconds until it can bite again.
     bite: f32,
+    /// What it's going after (and bites when it's caught up).
+    pub prey: Option<Entity>,
     body: Handle<Mesh>,
     core: Entity,
 }
@@ -78,6 +87,8 @@ pub struct Slime {
 #[derive(Resource)]
 pub struct SlimeAssets {
     pub jelly: Handle<StandardMaterial>,
+    /// A mob's jelly: pale, the Core's color.
+    pub mob_jelly: Handle<StandardMaterial>,
     pub core: Handle<StandardMaterial>,
 }
 
@@ -100,6 +111,14 @@ fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMat
             reflectance: 0.4,
             ..default()
         }),
+        mob_jelly: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.62, 0.86, 0.98, 0.72),
+            emissive: LinearRgba::rgb(0.05, 0.12, 0.18),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.25,
+            reflectance: 0.4,
+            ..default()
+        }),
         core: materials.add(StandardMaterial {
             base_color: Color::srgb(0.10, 0.30, 0.12),
             perceptual_roughness: 0.6,
@@ -110,6 +129,11 @@ fn setup_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMat
 
 /// Spawn a slime at `at` (it settles onto the terrain once that's loaded).
 pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &SlimeAssets, at: Vec3, size: f32, seed: u32) -> Entity {
+    spawn_slime_in(commands, meshes, assets, assets.jelly.clone(), at, size, seed)
+}
+
+/// `spawn_slime` with its jelly made of `jelly`.
+pub fn spawn_slime_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &SlimeAssets, jelly: Handle<StandardMaterial>, at: Vec3, size: f32, seed: u32) -> Entity {
     let body = meshes.add(Mesh::from(Sphere::new(0.1)));
     let mut core = MeshBuilder::new();
     core.blob(Vec3::ZERO, Vec3::splat(0.11 * size), 0.15, seed, Color::WHITE, |_| true);
@@ -117,7 +141,7 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
         .spawn((Mesh3d(meshes.add(core.build())), MeshMaterial3d(assets.core.clone()), Transform::from_xyz(0.0, 0.25 * size, 0.0)))
         .id();
     let jelly = commands
-        .spawn((Mesh3d(body.clone()), MeshMaterial3d(assets.jelly.clone()), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster))
+        .spawn((Mesh3d(body.clone()), MeshMaterial3d(jelly), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster))
         .id();
     let mut creature = Creature::new(at, 8.0, 1.0, seed);
     creature.pause = 0.5;
@@ -132,6 +156,7 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
         tip: at,
         hurt: 0.0,
         bite: 0.0,
+        prey: None,
         body,
         core,
     };
@@ -147,7 +172,7 @@ impl Slime {
     /// A slime with no body (for tests).
     #[cfg(test)]
     pub(crate) fn bare(size: f32) -> Self {
-        Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, body: Handle::default(), core: Entity::PLACEHOLDER }
+        Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, prey: None, body: Handle::default(), core: Entity::PLACEHOLDER }
     }
 }
 
@@ -176,26 +201,22 @@ fn take_hits(mut hits: MessageReader<CombatHit>, mut slimes: Query<(&mut Slime, 
     }
 }
 
-/// A slime right up against the player bites them now and then.
-fn bite(
-    time: Res<Time>,
-    mut slimes: Query<(&mut Slime, &Stats, &Transform)>,
-    players: Query<(Entity, &Transform, &FirstPerson), With<Health>>,
-    mut hits: MessageWriter<CombatHit>,
-) {
+/// A slime right up against its prey bites it now and then.
+fn bite(time: Res<Time>, mut slimes: Query<(&mut Slime, &Stats, &Transform)>, prey: Query<(&GlobalTransform, Option<&Hittable>, Option<&FirstPerson>), With<Health>>, mut hits: MessageWriter<CombatHit>) {
     let dt = time.delta_secs();
-    let Some((player, ptf, fp)) = players.iter().next() else { return };
-    let p = ptf.translation;
     for (mut slime, stats, tf) in &mut slimes {
         slime.bite = (slime.bite - dt).max(0.0);
+        let Some(target) = slime.prey else { continue };
+        let Ok((ptf, hittable, fp)) = prey.get(target) else { continue };
+        let p = ptf.translation();
         let to = p - tf.translation;
-        let reach = 0.75 + 0.5 * slime.size;
-        if slime.bite > 0.0 || to.with_y(0.0).length() > reach || to.y.abs() > 1.2 + 0.5 * slime.size || fp.flying {
+        let reach = 0.75 + 0.5 * slime.size + hittable.map_or(0.0, |h| h.radius);
+        if slime.bite > 0.0 || to.with_y(0.0).length() > reach || to.y.abs() > 1.2 + 0.5 * slime.size || fp.is_some_and(|f| f.flying) {
             continue;
         }
         slime.bite = BITE_EVERY;
-        let center = p + Vec3::Y * 0.9;
-        hits.write(CombatHit { target: player, dir: to.normalize_or_zero(), point: center, from: tf.translation, damage: BITE * stats.might(), crit: false, technique: false, by: None });
+        let center = hittable.map_or(p + Vec3::Y * 0.9, |h| h.center(p));
+        hits.write(CombatHit { target, dir: to.normalize_or_zero(), point: center, from: tf.translation, damage: BITE * stats.might(), crit: false, technique: false, by: None });
     }
 }
 
@@ -204,18 +225,19 @@ fn bite(
 pub(crate) fn burst_dead(
     mut commands: Commands,
     mut died: MessageReader<Died>,
-    slimes: Query<(&Slime, &Creature, &Transform)>,
+    slimes: Query<(&Slime, &Creature, &Transform, Has<Mob>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<SlimeAssets>,
     mut bursts: MessageWriter<Burst>,
 ) {
     for d in died.read() {
-        let Ok((slime, c, tf)) = slimes.get(d.entity) else { continue };
+        let Ok((slime, c, tf, mob)) = slimes.get(d.entity) else { continue };
         let push = d.hit.push_dir();
         bursts.write(slime_burst(tf.translation, slime.size));
         commands.entity(d.entity).despawn();
+        // A mob bursts whole (the Core grows it back); a wild one splits.
         let child = slime.size * 0.62;
-        if child >= MIN_SPLIT {
+        if child >= MIN_SPLIT && !mob {
             let side = push.cross(Vec3::Y).normalize_or(Vec3::X);
             for (k, sign) in [-1.0f32, 1.0].into_iter().enumerate() {
                 let at = tf.translation + side * sign * 0.35 * slime.size + Vec3::Y * 0.2;
@@ -252,13 +274,45 @@ fn slime_burst(at: Vec3, size: f32) -> Burst {
     Burst { points, size: step }
 }
 
-/// Creep toward the player when they're near; otherwise wander.
-fn slime_ai(mut slimes: Query<(&Slime, &mut Creature, &Transform)>, players: Query<&Transform, With<FirstPerson>>) {
-    let player = players.iter().next().map(|t| t.translation);
-    for (slime, mut c, tf) in &mut slimes {
-        // Head for a spot just short of the player, not into them.
-        c.chase = player.filter(|p| p.distance(tf.translation) < slime.aggro_range).map(|p| {
-            let away = (tf.translation - p).with_y(0.0).normalize_or(Vec3::Z);
+/// Something a slime might go after.
+struct Quarry {
+    entity: Entity,
+    at: Vec3,
+    /// A mob of the Core (wild slimes' prey), or a wild thing (mobs' prey).
+    mob: bool,
+}
+
+/// Creep toward the nearest prey in range; otherwise wander. Wild slimes
+/// hunt the player and the Core's mobs; mobs hunt wild slimes and humans
+/// inside the Domain (leashed to it).
+#[allow(clippy::type_complexity)]
+fn slime_ai(
+    mut slimes: Query<(&mut Slime, &mut Creature, &Transform, Has<Mob>)>,
+    players: Query<(Entity, &Transform, &FirstPerson)>,
+    others: Query<(Entity, &GlobalTransform, Has<Mob>, Has<Foe>, Has<Human>), (With<Health>, With<Hittable>)>,
+    cores: Query<(&Core, &Transform), Without<Slime>>,
+) {
+    let quarry: Vec<Quarry> = others
+        .iter()
+        .filter(|(_, _, mob, foe, human)| *mob || *foe || *human)
+        .map(|(entity, tf, mob, _, _)| Quarry { entity, at: tf.translation(), mob })
+        .collect();
+    let player = players.iter().next().filter(|(_, _, fp)| !fp.flying).map(|(e, tf, _)| (e, tf.translation));
+    let domain = cores.iter().next().filter(|(c, _)| c.seated).map(|(c, tf)| (tf.translation, c.domain()));
+    for (mut slime, mut c, tf, mob) in &mut slimes {
+        let here = tf.translation;
+        let near = |q: &(Entity, Vec3)| q.1.distance(here) < slime.aggro_range;
+        let prey = if mob {
+            // Wild things inside the Domain.
+            let inside = |p: Vec3| domain.is_some_and(|(at, r)| at.distance(p) <= r + 1.0);
+            quarry.iter().filter(|q| !q.mob && inside(q.at)).map(|q| (q.entity, q.at)).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
+        } else {
+            quarry.iter().filter(|q| q.mob).map(|q| (q.entity, q.at)).chain(player).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
+        };
+        slime.prey = prey.map(|(e, _)| e);
+        // Head for a spot just short of it, not into it.
+        c.chase = prey.map(|(_, p)| {
+            let away = (here - p).with_y(0.0).normalize_or(Vec3::Z);
             p + away * (0.5 + 0.45 * slime.size)
         });
     }
