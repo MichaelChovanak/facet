@@ -13,7 +13,9 @@
 //!   angle locks in the hand, the hand's range grows, and you swing it by
 //!   moving the mouse; the blade stays rigid in the hand as the forearm turns
 //!   (parallel transport). Anything the hand or blade passes close to is hit,
-//!   once per grip. Release eases it back to idle. A full-length swing that
+//!   once per grip, harder the faster the blade moves (`Combat::pace`); a
+//!   grip is one slash, spent once it has landed and slows or turns back.
+//!   Release eases it back to idle. A full-length swing that
 //!   connects as the hand crosses the inner circle is a technique crit
 //!   (×1.5; the ring turns green when it's set up).
 //! - **Spear.** Hold LMB and drag the dot outward: the spear pulls back with
@@ -114,6 +116,17 @@ const TECHNIQUE_SWING_THRESHOLD: f32 = 0.16;
 const TECHNIQUE_HIT_WINDOW: f32 = 0.05;
 const PARRY_BOUNCE_DURATION: f32 = 0.30;
 const PARRY_BOUNCE_DIST: f32 = 0.30;
+/// A slash's force comes from its speed: how fast the blade's tip moves
+/// (m/s, relative to the eye, so running doesn't count). Slower than
+/// `SLASH_MIN_SPEED` it does nothing; by `SLASH_FULL_SPEED` (a brisk swing)
+/// it's at full strength, and no faster swing does more.
+const SLASH_MIN_SPEED: f32 = 1.2;
+const SLASH_FULL_SPEED: f32 = 3.0;
+/// The tip's speed is smoothed over about this long (s).
+const SLASH_SPEED_SMOOTH: f32 = 0.05;
+/// A slash is one swing: once it has cut or hit and slows to nothing, or its
+/// aim has swept this far (rad), its force is spent until the grip is let go.
+const SLASH_MAX_TURN: f32 = std::f32::consts::PI;
 
 // ── Spear ──────────────────────────────────────────────────────────────────
 const SPEAR_LENGTH: f32 = 1.50;
@@ -451,6 +464,14 @@ pub struct Combat {
     hit: Vec<Entity>,
     struck_terrain: bool,
     prev_tip: Option<Vec3>,
+    /// The gripped blade's tip relative to the eye last frame, and its
+    /// (smoothed) velocity (m/s): a slash's strength comes from its speed,
+    /// and turning back goes through zero.
+    prev_reach: Option<Vec3>,
+    swing_velocity: Vec3,
+    /// This grip's slash has run its course (slowed after cutting, or swept
+    /// as far as a swing goes): nothing more until it's let go.
+    pub spent: bool,
     /// The (projected) blade this frame and last, world (hand, tip), while
     /// a slash is gripped: what effects draw the slash along.
     pub swept: Option<(Vec3, Vec3)>,
@@ -507,6 +528,9 @@ impl Default for Combat {
             hit: Vec::new(),
             struck_terrain: false,
             prev_tip: None,
+            prev_reach: None,
+            swing_velocity: Vec3::ZERO,
+            spent: false,
             swept: None,
             prev_swept: None,
             dot_scale: DOT_SCALE,
@@ -593,6 +617,19 @@ impl Combat {
     pub fn aim_ray(&self, view: &GlobalTransform) -> (Vec3, Vec3) {
         let o = self.hand_offset * self.dot_scale;
         (view.translation(), view.rotation() * Vec3::new(o.x, o.y, -1.0).normalize())
+    }
+
+    /// How fast the gripped blade is swinging (m/s).
+    pub fn swing_speed(&self) -> f32 {
+        self.swing_velocity.length()
+    }
+
+    /// How much of its strength a gripped slash has from its speed (0..1).
+    pub fn pace(&self) -> f32 {
+        if self.spent {
+            return 0.0;
+        }
+        ((self.swing_speed() - SLASH_MIN_SPEED) / (SLASH_FULL_SPEED - SLASH_MIN_SPEED)).clamp(0.0, 1.0)
     }
 
     /// The groove's full half-width (STR).
@@ -1257,6 +1294,9 @@ impl Combat {
                     c.turned = 0.0;
                     c.prev_aim = None;
                     c.prev_tip = None;
+                    c.prev_reach = None;
+                    c.swing_velocity = Vec3::ZERO;
+                    c.spent = false;
                 }
                 if !lmb_held && c.swing == SwingPhase::Active {
                     c.finish_stroke(world.terrain);
@@ -1275,7 +1315,7 @@ impl Combat {
                         *blade = (Quat::from_rotation_arc(c.forearm_prev, forearm) * *blade).normalize_or(forearm);
                     }
                     c.forearm_prev = forearm;
-                    sword_strike(c, world, view);
+                    sword_strike(c, dt, world, view);
                 }
                 c.return_blend = (c.return_blend - dt / SWORD_RETURN_TIME).max(0.0);
             }
@@ -1635,12 +1675,32 @@ fn stab_step(c: &mut Combat, lmb_held: bool, lmb_pressed: bool, dt: f32, world: 
 /// the aim ray: what the ray sweeps across is hit, weaker with distance,
 /// and where it meets terrain it ploughs the groove on. Once per target
 /// per grip.
-fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
+fn sword_strike(c: &mut Combat, dt: f32, world: &mut Strikes, view: &GlobalTransform) {
     let cam_pos = view.translation();
     let (hand_w, blade) = c.blade_line(view);
     let tip = hand_w + blade * SWORD_LENGTH;
     let tip_motion = c.prev_tip.map_or(Vec3::ZERO, |p| tip - p);
     c.prev_tip = Some(tip);
+    // How fast the swing is going (the tip, as the arm and the turning
+    // body move it).
+    let reach = tip - cam_pos;
+    if let Some(p) = c.prev_reach {
+        let v = (reach - p) / dt.max(1e-4);
+        c.swing_velocity += (v - c.swing_velocity) * (1.0 - (-dt / SLASH_SPEED_SMOOTH).exp());
+    }
+    c.prev_reach = Some(reach);
+    if c.spent {
+        return;
+    }
+    // One swing per grip: it ends once it has landed something and slowed
+    // to nothing, or swept as far as a swing goes.
+    let landed = c.stroke.last.is_some() || !c.hit.is_empty();
+    if (landed && c.pace() == 0.0) || c.turned > SLASH_MAX_TURN {
+        c.finish_stroke(world.terrain);
+        c.spent = true;
+        return;
+    }
+    let pace = c.pace();
     let technique_crit = technique(&c.history, c.time);
     let range = c.range();
     // The aim ray, measured from the hand (where the force sets out).
@@ -1673,7 +1733,7 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
             continue;
         }
         let d = if steel { 0.0 } else { ((center - eye).dot(aim) - behind).max(0.0) };
-        let strength = c.strength_at(d);
+        let strength = c.strength_at(d) * pace;
         if strength < MIN_STRENGTH {
             continue;
         }
@@ -1701,14 +1761,15 @@ fn sword_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
         return;
     };
     let d = (hit.distance - behind).max(0.0);
-    let strength = c.strength_at(d);
-    let full = c.groove_half_width();
+    let strength = c.strength_at(d) * pace;
+    // A slower swing cuts a narrower groove as well as a shallower one.
+    let full = c.groove_half_width() * (0.5 + 0.5 * pace);
     if strength < MIN_STRENGTH {
         c.finish_stroke(world.terrain);
         return;
     }
     // Jumped to another surface (a wall behind a ledge): start afresh.
-    if c.stroke.last.is_some_and(|l| l.at.distance(hit.point) > full * 6.0 + 1.0) {
+    if c.stroke.last.is_some_and(|l| l.at.distance(hit.point) > c.groove_half_width() * 6.0 + 1.0) {
         c.finish_stroke(world.terrain);
     }
     // Narrow as the swing sets off, swelling to full width.
@@ -1737,6 +1798,9 @@ fn slash_trails(time: Res<Time>, combat: Res<Combat>, armed: Query<&crate::armed
     let dt = time.delta_secs().max(1e-4);
     for c in std::iter::once(&*combat).chain(armed.iter().map(|a| &a.combat)) {
         let (Some((tip1, end1)), Some((tip0, end0))) = (c.swept, c.prev_swept) else { continue };
+        if c.pace() == 0.0 {
+            continue;
+        }
         let carve = c.carve.max(1.0);
         // Only a moving slash throws its force.
         let speed = (tip1.distance(tip0) / dt).max(end1.distance(end0) / dt);
@@ -1984,6 +2048,16 @@ mod tests {
 
     /// `plough_with` over ground made of `floor` (default soil).
     fn plough_over(carve: f32, pitch: f32, post: bool, floor: Option<crate::field::MaterialId>, grade: Grade) -> Vec<Vec3> {
+        let input = |frame: usize| match frame {
+            0..20 => (Vec2::new(-12.0, 0.0), false),
+            20..70 => (Vec2::new(14.0, 0.0), true),
+            _ => (Vec2::ZERO, false),
+        };
+        swing_through(carve, pitch, post, floor, grade, 120, input)
+    }
+
+    /// `plough_over`, with the mouse and LMB each frame (for `frames`) from `input`.
+    fn swing_through(carve: f32, pitch: f32, post: bool, floor: Option<crate::field::MaterialId>, grade: Grade, frames: usize, input: impl Fn(usize) -> (Vec2, bool)) -> Vec<Vec3> {
         use crate::generate::Flat;
         use crate::mesher::MeshSettings;
         let palette = crate::palette::Palette::default();
@@ -2009,12 +2083,8 @@ mod tests {
         let mut c = Combat { enabled: true, carve, grade, ..default() };
         let (dt, mut yaw) = (1.0 / 60.0, 0.0f32);
         let look = 0.0022 * ENGAGED_LOOK_SCALE;
-        for frame in 0..120 {
-            let (mouse, lmb) = match frame {
-                0..20 => (Vec2::new(-12.0, 0.0), false),
-                20..70 => (Vec2::new(14.0, 0.0), true),
-                _ => (Vec2::ZERO, false),
-            };
+        for frame in 0..frames {
+            let (mouse, lmb) = input(frame);
             if lmb {
                 yaw -= mouse.x * look;
             }
@@ -2245,6 +2315,50 @@ mod tests {
             let cut = plough_with(carve, 0.0, true).iter().filter(|p| p.y > -1.0).count();
             assert!(cut > 0, "STR carve {carve}: nothing cut from the trunk");
         }
+    }
+
+    #[test]
+    fn a_slow_slash_cuts_less_than_a_brisk_one_and_a_crawl_cuts_nothing() {
+        // The same sweep across a wall of soil, at the usual pace, at a
+        // third of it, and at a crawl (a tenth).
+        let at = |slow: usize| {
+            let input = move |frame: usize| match frame {
+                0..20 => (Vec2::new(-12.0, 0.0), false),
+                f if f < 20 + 50 * slow => (Vec2::new(14.0 / slow as f32, 0.0), true),
+                _ => (Vec2::ZERO, false),
+            };
+            swing_through(1.0, 0.0, false, Some(crate::palette::mat::SOIL), Grade::Steel, 70 + 50 * slow, input).len()
+        };
+        let (brisk, slow, crawl) = (at(1), at(3), at(10));
+        assert!(brisk > 0 && slow * 2 < brisk && crawl == 0, "carved: brisk {brisk}, slow {slow}, crawl {crawl}");
+        // And a faster swing does no more than a brisk one.
+        let fast = swing_through(1.0, 0.0, false, Some(crate::palette::mat::SOIL), Grade::Steel, 120, |frame| match frame {
+            0..20 => (Vec2::new(-12.0, 0.0), false),
+            20..45 => (Vec2::new(28.0, 0.0), true),
+            _ => (Vec2::ZERO, false),
+        })
+        .len();
+        assert!(fast <= brisk * 5 / 4, "carved: fast {fast}, brisk {brisk}");
+    }
+
+    #[test]
+    fn holding_the_grip_is_one_slash_not_a_stream() {
+        // Grip once and sweep back and forth over the ground for 3 s: the
+        // first sweep cuts; once it turns back (slowing through the turn),
+        // the slash is spent.
+        let held = swing_through(2.0, 0.6, false, None, Grade::Steel, 240, |frame| match frame {
+            0..20 => (Vec2::new(-12.0, 0.0), false),
+            f if f < 200 => (Vec2::new(if (f - 20) / 30 % 2 == 0 { 20.0 } else { -20.0 }, 0.0), true),
+            _ => (Vec2::ZERO, false),
+        })
+        .len();
+        let once = swing_through(2.0, 0.6, false, None, Grade::Steel, 120, |frame| match frame {
+            0..20 => (Vec2::new(-12.0, 0.0), false),
+            20..50 => (Vec2::new(20.0, 0.0), true),
+            _ => (Vec2::ZERO, false),
+        })
+        .len();
+        assert!(once > 0 && held <= once * 5 / 4, "carved: held and swept six times {held}, one sweep {once}");
     }
 
     #[test]

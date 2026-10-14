@@ -440,6 +440,17 @@ the weapon in a hand you steer with the mouse.
   - You swing it by moving the mouse. The blade stays rigid in the hand as the
     forearm turns (parallel transport).
   - Anything the hand or blade (1.0 m) passes close to is hit, once per grip.
+  - **Speed is strength:** a slash's force comes from how fast the blade's tip
+    is moving (relative to the eye, smoothed over 0.05 s; `Combat::pace`).
+    Below 1.2 m/s it does nothing; it reaches full strength at 3 m/s (a brisk
+    swing), and swinging faster adds nothing. Hits and grooves (depth, and
+    half the width) scale with it, so a slow-motion slash cuts less, and a
+    crawl cuts nothing.
+  - **One slash per grip:** once a slash has hit or cut something and slows
+    to nothing (stopping, or turning back, which takes the tip's velocity
+    through zero), or its aim has swept 180�, it's spent (`Combat::spent`).
+    Release and grip again to slash again. Holding LMB and waving the
+    mouse is no longer a stream of cuts.
   - Release eases it back to idle (0.18 s).
   - **Technique crit (×1.5):** a full-length swing (the hand reached ≥ 0.16 m
     within 0.4 s) that connects as the hand crosses the inner circle. The

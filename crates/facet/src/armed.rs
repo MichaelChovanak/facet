@@ -635,6 +635,8 @@ mod tests {
         let (past, _) = strike_at(HORIZONTAL_SLASH, 1.0, 1.0, 2.0, 0.0);
         let (gone, _) = strike_at(HORIZONTAL_SLASH, 1.0, 1.0, 2.6, 0.0);
         assert!(near > 0.0 && past > 0.0, "near {near}, past {past}");
+        // A villager's slash is brisk: it lands at full strength.
+        assert!(near >= 15.0 * 0.95, "a close slash hit for only {near}");
         assert!(past < near * 0.6, "past the reach should hit weaker: near {near}, past {past}");
         assert_eq!(gone, 0.0);
     }
