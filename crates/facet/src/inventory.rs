@@ -3,8 +3,10 @@
 //!
 //! - **Gathering.** Whatever a wielder's strikes break off the world (the
 //!   carve's samples, and every piece that falls because of it: a felled
-//!   treetop is all wood and leaves) goes straight into its `Inventory`, a
-//!   sample (one voxel) at a time. `Combat::step` stamps the terrain it
+//!   treetop is all wood and leaves) goes straight into its `Inventory`:
+//!   each sample (voxel) yields its material's `mat::density` (soil 1,
+//!   leaves 0.1, stone 2.5; fractions carry over to the next pickup).
+//!   Amounts are in soil-voxels' worth. `Combat::step` stamps the terrain it
 //!   carves with its owner (`Terrain::sculptor`); `debris` reports each
 //!   owned piece as a [`Broken`]; `gather` sorts it into items.
 //! - **Loot.** Landing the blow that beats an armed human hands you its
@@ -115,7 +117,8 @@ pub struct Recipe {
     pub needs: &'static [(Item, u32)],
 }
 
-/// Everything that can be crafted. Amounts are samples (a 1 m block is 64).
+/// Everything that can be crafted. Amounts are soil-voxels' worth (a 1 m
+/// block of dirt is 64, of stone 160).
 pub const RECIPES: &[Recipe] = &[
     // A stone blade on a wooden grip.
     Recipe { makes: Item::Sword, count: 1, needs: &[(Item::Stone, 48), (Item::Wood, 16)] },
@@ -135,6 +138,8 @@ pub struct Inventory {
     pub hotbar: [Option<Item>; HOTBAR],
     /// The hotbar slot in hand.
     pub selected: usize,
+    /// Fractions of items gathered but not yet whole.
+    pub partial: Vec<(Item, f32)>,
 }
 
 impl Inventory {
@@ -185,6 +190,24 @@ impl Inventory {
             }
         }
         self.hotbar[slot] = item;
+    }
+
+    /// Add `amount` (fractional): whatever makes up a whole item goes in,
+    /// the rest waits for the next. Returns how many whole items went in.
+    pub fn add_partial(&mut self, item: Item, amount: f32) -> u32 {
+        let k = match self.partial.iter().position(|(i, _)| *i == item) {
+            Some(k) => k,
+            None => {
+                self.partial.push((item, 0.0));
+                self.partial.len() - 1
+            }
+        };
+        let total = self.partial[k].1 + amount;
+        // (A hair over, so 10 × 0.1 makes 1.)
+        let whole = (total + 1e-4).floor().max(0.0);
+        self.partial[k].1 = (total - whole).max(0.0);
+        self.add(item, whole as u32);
+        whole as u32
     }
 
     pub fn can_craft(&self, recipe: &Recipe) -> bool {
@@ -242,17 +265,20 @@ impl Plugin for InventoryPlugin {
 pub fn gather(mut broken: MessageReader<Broken>, mut owners: Query<&mut Inventory>, mut gathered: MessageWriter<Gathered>) {
     for b in broken.read() {
         let Ok(mut inv) = owners.get_mut(b.by) else { continue };
-        let mut got: Vec<(Item, u32)> = Vec::new();
+        let mut got: Vec<(Item, f32)> = Vec::new();
         for &(m, n) in &b.materials {
             let Some(item) = Item::from_material(m) else { continue };
+            let amount = n as f32 * mat::density(m);
             match got.iter_mut().find(|(i, _)| *i == item) {
-                Some((_, have)) => *have += n,
-                None => got.push((item, n)),
+                Some((_, have)) => *have += amount,
+                None => got.push((item, amount)),
             }
         }
         for (item, amount) in got {
-            inv.add(item, amount);
-            gathered.write(Gathered { by: b.by, item, amount });
+            let amount = inv.add_partial(item, amount);
+            if amount > 0 {
+                gathered.write(Gathered { by: b.by, item, amount });
+            }
         }
     }
 }
@@ -306,6 +332,23 @@ mod tests {
         assert_eq!(inv.count(Item::Dirt), 0);
         assert_eq!(inv.held(), None);
         assert_eq!(inv.items, vec![(Item::Sword, 1)]);
+    }
+
+    #[test]
+    fn dense_stuff_yields_more_and_leaves_barely_anything() {
+        let mut app = App::new();
+        app.add_plugins(InventoryPlugin);
+        app.world_mut().init_resource::<Messages<Died>>();
+        let me = app.world_mut().spawn(Inventory::default()).id();
+        let broke = |materials: Vec<(MaterialId, u32)>| Broken { by: me, materials };
+        app.world_mut().write_message(broke(vec![(mat::LEAVES[0], 60), (mat::NEEDLES, 45), (mat::SOIL, 100), (mat::STONE, 100), (mat::CUT_STONE[1], 4)]));
+        app.update();
+        let inv = app.world().get::<Inventory>(me).unwrap();
+        assert_eq!((inv.count(Item::Leaves), inv.count(Item::Dirt), inv.count(Item::Stone)), (10, 100, 260));
+        // Half a leaf is kept for later: five more leaf voxels make one.
+        app.world_mut().write_message(broke(vec![(mat::FRONDS, 5)]));
+        app.update();
+        assert_eq!(app.world().get::<Inventory>(me).unwrap().count(Item::Leaves), 11);
     }
 
     #[test]

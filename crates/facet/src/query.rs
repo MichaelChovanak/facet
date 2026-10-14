@@ -83,6 +83,17 @@ impl Shape {
         }
     }
 
+    /// About how thick the shape is (its smallest half-extent): how far a
+    /// material's `give` grows or shrinks it.
+    pub fn thickness(&self) -> f32 {
+        match *self {
+            Shape::Sphere { radius, .. } => radius,
+            Shape::Box { half, .. } => half.min_element(),
+            Shape::Slash(s) => (s.width * 0.5).min(s.depth),
+            Shape::Groove(g) => g.half_width[0].max(g.half_width[1]).min(g.depth[0].max(g.depth[1])),
+        }
+    }
+
     /// Radius of a sphere that contains the whole shape.
     pub fn bound_radius(&self) -> f32 {
         match *self {
@@ -163,10 +174,11 @@ pub struct RayHit {
 /// One chunk's part of a `sculpt`: apply the brush to its local samples
 /// `l0..=l1`. Material carved away from the samples this chunk owns (its
 /// interior, so each is counted once) goes on `carved`; samples it makes
-/// solid are counted on `filled`. Returns whether
+/// solid are counted on `filled`. A carve reaches `thick` × (`give` − 1)
+/// further into soft materials and less far into dense ones. Returns whether
 /// anything changed.
 #[allow(clippy::too_many_arguments)]
-fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, l1: IVec3, shape: &Shape, brush: Brush, stone: StoneId, s: f32, carved: &mut Vec<(Vec3, MaterialId)>, filled: &mut usize) -> bool {
+fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, l1: IVec3, shape: &Shape, brush: Brush, stone: StoneId, s: f32, thick: f32, carved: &mut Vec<(Vec3, MaterialId)>, filled: &mut usize) -> bool {
     const EMPTIEST: i8 = -127;
     // Nothing in an all-air chunk can be carved further or painted.
     if let ChunkData::Uniform { density, material: AIR } = **data
@@ -187,7 +199,10 @@ fn sculpt_chunk(data: &mut std::sync::Arc<ChunkData>, origin: IVec3, l0: IVec3, 
                     _ => {}
                 }
                 let world = (origin + l).as_vec3() * s;
-                let dist = shape.distance(world); // meters, <0 inside
+                let mut dist = shape.distance(world); // meters, <0 inside
+                if brush == Brush::Remove {
+                    dist -= thick * (mat::give(m) - 1.0);
+                }
                 let inside = -dist / s; // voxels, >0 inside
                 let d = dequantize(q);
                 let (nd, nm) = match brush {
@@ -241,7 +256,10 @@ impl Terrain {
         self.filled = 0;
         let s = self.voxel_size();
         let (lo, hi) = shape.bounds();
-        let pad = DENSITY_RANGE + 1.0;
+        let thick = shape.thickness();
+        // A carve reaches further into soft stuff.
+        let give = if brush == Brush::Remove { thick * (mat::MAX_GIVE - 1.0) / s } else { 0.0 };
+        let pad = DENSITY_RANGE + 1.0 + give;
         let min = (lo / s - pad).floor().as_ivec3();
         let max = (hi / s + pad).ceil().as_ivec3();
         if !self.is_loaded(min, max) {
@@ -266,7 +284,7 @@ impl Terrain {
             .collect();
         let run = |(c, slot, l0, l1): &mut (IVec3, &mut crate::terrain::Slot, IVec3, IVec3)| {
             let (mut carved, mut filled) = (Vec::new(), 0);
-            let changed = sculpt_chunk(&mut slot.data, chunk_origin(*c), *l0, *l1, &shape, brush, stone, s, &mut carved, &mut filled);
+            let changed = sculpt_chunk(&mut slot.data, chunk_origin(*c), *l0, *l1, &shape, brush, stone, s, thick, &mut carved, &mut filled);
             (*c, changed, carved, filled)
         };
         // Big edits (a strong slash's groove) spread over the cores, a chunk each.
@@ -655,5 +673,38 @@ mod tests {
         let (ps, pt) = closest_segment_triangle(Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.0, 1.5, 0.0), &tri);
         assert!((ps - Vec3::new(0.0, 0.3, 0.0)).length() < 1e-4);
         assert!(pt.y.abs() < 1e-4);
+    }
+
+    /// Carve the same sphere into flat ground made of `m` (painted over the
+    /// soil): how many samples it breaks.
+    fn broken_by_a_blow(m: MaterialId, radius: f32) -> usize {
+        use crate::generate::Flat;
+        use crate::mesher::MeshSettings;
+        let palette = crate::palette::Palette::default();
+        let mut terrain = Terrain::new(std::sync::Arc::new(Flat { height: 0.0 }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
+        for z in -1..=0 {
+            for y in -1..=0 {
+                for x in -1..=0 {
+                    terrain.load_now(IVec3::new(x, y, z), &palette);
+                }
+            }
+        }
+        assert!(terrain.sculpt(Shape::Box { center: Vec3::ZERO, half: Vec3::splat(2.5), rotation: Quat::IDENTITY }, Brush::Paint(m)));
+        terrain.carved.clear();
+        assert!(terrain.sculpt(Shape::Sphere { center: Vec3::new(0.1, 0.0, 0.1), radius }, Brush::Remove));
+        terrain.carved.iter().map(|d| d.samples.len()).sum()
+    }
+
+    #[test]
+    fn dense_ground_stands_up_to_a_blow_that_soft_ground_gives_way_to() {
+        for radius in [0.8, 1.4] {
+            let (leaves, wood, soil, stone) =
+                (broken_by_a_blow(mat::LEAVES[1], radius), broken_by_a_blow(mat::WOOD, radius), broken_by_a_blow(mat::SOIL, radius), broken_by_a_blow(mat::STONE, radius));
+            assert!(leaves > wood && wood > soil && soil > stone && stone > 0, "r {radius}: leaves {leaves} wood {wood} soil {soil} stone {stone}");
+            // About the cube of the give: stone a quarter of soil, leaves ~5x.
+            assert!((stone as f32) < 0.45 * soil as f32 && (leaves as f32) > 3.0 * soil as f32, "r {radius}: {leaves} {soil} {stone}");
+        }
+        // A light blow barely marks stone.
+        assert!(broken_by_a_blow(mat::STONE, 0.2) <= 2);
     }
 }

@@ -1891,7 +1891,7 @@ mod tests {
         }
         if post {
             let post = Shape::Box { center: Vec3::new(0.0, 0.0, -1.3), half: Vec3::new(0.3, 1.5, 0.3), rotation: Quat::IDENTITY };
-            terrain.sculpt(post, Brush::Add(crate::palette::mat::STONE));
+            terrain.sculpt(post, Brush::Add(crate::palette::mat::BARK));
             terrain.carved.clear();
         }
         let mut c = Combat { enabled: true, carve, ..default() };

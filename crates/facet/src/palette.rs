@@ -36,6 +36,35 @@ pub mod mat {
     pub fn is_tree(m: MaterialId) -> bool {
         (BARK..=FRONDS).contains(&m)
     }
+
+    /// How much stuff a sample of `m` holds, relative to soil (1): what
+    /// breaking it yields, what building a block of it costs, and (see
+    /// `give`) how well it stands up to a blow. Foliage is a wisp; stone
+    /// and brick are packed.
+    pub fn density(m: MaterialId) -> f32 {
+        match m {
+            NEEDLES | FRONDS => 0.1,
+            m if LEAVES.contains(&m) => 0.1,
+            SNOW => 0.3,
+            WOOD | BARK | PALM_BARK => 0.8,
+            SAND => 0.9,
+            BRICK => 2.0,
+            STONE => 2.5,
+            m if CUT_STONE.contains(&m) => 2.5,
+            _ => 1.0,
+        }
+    }
+
+    /// The most a carve can give way in anything (`give`'s ceiling).
+    pub const MAX_GIVE: f32 = 1.7;
+
+    /// How much of a blow `m` gives way to, relative to soil: a carve is
+    /// this many times as thick where it meets `m`. Soft stuff (foliage,
+    /// snow) gives way to more of it, dense stuff (stone, brick) to less,
+    /// so a weak blow barely marks rock.
+    pub fn give(m: MaterialId) -> f32 {
+        (1.0 / density(m).sqrt()).clamp(0.6, MAX_GIVE)
+    }
 }
 
 #[derive(Clone)]

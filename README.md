@@ -201,7 +201,11 @@ Try it with `--fell` (chops the tree under the crosshair).
 
 `inventory.rs`: what a wielder carries (`Inventory`, a component: the player has one).
 
-- **Items:** materials (Wood, Leaves, Dirt, Stone, Sand, Snow, Brick) counted in samples (one voxel, 0.25 m: a 1 m block is 64), and weapons (Sword, Spear, Bow). Bark and planks give Wood, foliage Leaves, soil Dirt, rock and cut stone Stone.
+- **Density** (`mat::density`, soil = 1): every material holds a different amount of stuff per sample. Foliage 0.1, snow 0.3, wood and bark 0.8, sand 0.9, brick 2, stone 2.5. It sets three things:
+  - **Yield:** breaking a sample gives its density in items (fractions carry over), so a felled crown gives a little Leaves, a rock face a lot of Stone.
+  - **Toughness:** `mat::give` (1/√density, clamped 0.6–1.7) is how much of a blow a material gives way to. `sculpt` grows or shrinks a carve by `Shape::thickness` × (give − 1) per sample, so the same strike tears ~5× as much out of leaves as soil and ~¼ as much out of stone, and a weak blow barely marks rock. Strength still scales the blow, so high STR breaks anything.
+  - **Build cost:** a block costs the samples it fills × density (a 1 m block: 64 dirt, 160 stone, 7 leaves). Leaves make cheap, flimsy early walls; stone and brick cost more and hold.
+- **Items:** materials (Wood, Leaves, Dirt, Stone, Sand, Snow, Brick) counted in soil-samples' worth (one 0.25 m voxel of soil is 1), and weapons (Sword, Spear, Bow). Bark and planks give Wood, foliage Leaves, soil Dirt, rock and cut stone Stone.
 - **Gathering:** `Combat::step` sets `Terrain::sculptor` to its owner while it runs, so everything that step carves, and every piece that falls because of it, is stamped with who broke it (`Debris::by`). `debris` reports each owned piece as a `Broken` message and `gather` adds it to the owner's inventory (a `Gathered` message per item, for pickup notices). A felled treetop is all yours: hundreds of wood and leaves at once. Armed villagers carve too, but have no inventory.
 - **Loot:** every `CombatHit` carries `by`, the striker. Land the blow that beats an armed human and its weapon goes into your inventory.
 - **Crafting:** `RECIPES` (sword: 48 stone + 16 wood; spear: 48 wood + 16 stone; bow: 40 wood + 24 leaves; 16 brick: 32 dirt). `Inventory::craftable` lists the ones you have enough for and `craft` spends the materials. The demo's panel shows only those, in a column down the left; click one to make it.
