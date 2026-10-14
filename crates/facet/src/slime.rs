@@ -143,6 +143,14 @@ pub fn spawn_slime(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &
         .id()
 }
 
+impl Slime {
+    /// A slime with no body (for tests).
+    #[cfg(test)]
+    pub(crate) fn bare(size: f32) -> Self {
+        Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, body: Handle::default(), core: Entity::PLACEHOLDER }
+    }
+}
+
 /// Smallest slime a split can make; smaller ones just burst.
 const MIN_SPLIT: f32 = 0.4;
 
@@ -193,7 +201,7 @@ fn bite(
 
 /// Out of health: the slime bursts, splitting into two smaller slimes if
 /// it's big enough.
-fn burst_dead(
+pub(crate) fn burst_dead(
     mut commands: Commands,
     mut died: MessageReader<Died>,
     slimes: Query<(&Slime, &Creature, &Transform)>,

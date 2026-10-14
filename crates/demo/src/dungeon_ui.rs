@@ -1,0 +1,236 @@
+//! The Core in the demo: seating and picking it up, its health and
+//! Essence on screen, and what happens when it shatters.
+//!
+//! - Core in hand: a sphere previews its Domain where you aim; RMB seats it.
+//! - R (near a seated Core, looking at it): pick it up again.
+//! - Top left: the Core's health and state, Essence by species, and
+//!   notices as deaths are absorbed.
+//! - `--seat [D]`: start with the Core already seated D (5) meters ahead.
+
+use bevy::prelude::*;
+use bevy::window::CursorOptions;
+use facet::dungeon::{self, Absorbed, Core, CoreShattered, Essence, Species};
+use facet::inventory::{HOTBAR, Inventory, Item};
+use facet::player::cursor_locked;
+use facet::stats::Health;
+use facet::{FirstPerson, FirstPersonCamera, Terrain, TerrainSet};
+
+/// How far away you can seat the Core (m), and pick it up.
+const SEAT_REACH: f32 = 8.0;
+const PICK_REACH: f32 = 4.0;
+/// Seconds a notice stays up.
+const NOTICE_TIME: f32 = 4.0;
+
+pub struct DungeonUiPlugin;
+
+impl Plugin for DungeonUiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Notices>()
+            .add_systems(Startup, spawn_core_hud)
+            .add_systems(Update, (seat_at_start, core_input, shatter, notices, core_hud).chain().after(TerrainSet));
+    }
+}
+
+#[derive(Resource, Default)]
+struct Notices {
+    lines: Vec<(String, f32)>,
+    /// A big centered message (the Core shattered) and its time left.
+    banner: Option<(String, f32)>,
+}
+
+#[derive(Component)]
+struct CoreText;
+#[derive(Component)]
+struct CoreFill;
+#[derive(Component)]
+struct Banner;
+
+fn spawn_core_hud(mut commands: Commands) {
+    let panel = commands
+        .spawn(Node { position_type: PositionType::Absolute, left: px(12), top: px(10), flex_direction: FlexDirection::Column, row_gap: px(4), ..default() })
+        .id();
+    let bar = commands
+        .spawn((
+            Node { width: px(220), height: px(10), border: UiRect::all(px(1.5)), ..default() },
+            BorderColor::all(Color::srgba(0.8, 0.95, 1.0, 0.7)),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+        ))
+        .with_children(|b| {
+            b.spawn((CoreFill, Node { width: percent(100), height: percent(100), ..default() }, BackgroundColor(Color::srgb(0.55, 0.85, 1.0))));
+        })
+        .id();
+    let text = commands.spawn((CoreText, Text::new(""), TextFont { font_size: bevy::text::FontSize::Px(15.0), ..default() }, TextColor(Color::srgb(0.88, 0.96, 1.0)))).id();
+    commands.entity(panel).add_children(&[bar, text]);
+    commands.spawn((
+        Banner,
+        Text::new(""),
+        TextFont { font_size: bevy::text::FontSize::Px(30.0), ..default() },
+        TextColor(Color::srgb(0.85, 0.95, 1.0)),
+        TextLayout::justify(Justify::Center),
+        Node { position_type: PositionType::Absolute, top: percent(30), width: percent(100), justify_content: JustifyContent::Center, ..default() },
+    ));
+}
+
+fn arg_f32(name: &str) -> Option<f32> {
+    std::env::args().skip_while(|a| a != name).nth(1).and_then(|s| s.parse().ok())
+}
+
+/// --seat: the Core starts seated a few meters ahead of the spawn.
+fn seat_at_start(
+    mut done: Local<bool>,
+    terrain: Res<Terrain>,
+    mut players: Query<(&FirstPerson, &Transform, &mut Inventory)>,
+    mut cores: Query<(&mut Core, &mut Transform), Without<FirstPerson>>,
+) {
+    if *done || !std::env::args().any(|a| a == "--seat") {
+        return;
+    }
+    let (Ok((fp, body, mut inv)), Ok((mut core, mut tf))) = (players.single_mut(), cores.single_mut()) else { return };
+    let ahead = body.translation + fp.look_dir().with_y(0.0).normalize_or(Vec3::NEG_Z) * arg_f32("--seat").unwrap_or(5.0);
+    let Some(hit) = terrain.raycast(ahead.with_y(100.0), Vec3::NEG_Y, 200.0) else { return };
+    inv.take(Item::Core, 1);
+    dungeon::seat(&mut core, &mut tf, hit.point);
+    *done = true;
+}
+
+/// Core in hand: RMB seats it where you aim. R near a seated Core picks
+/// it up into the hand.
+#[allow(clippy::too_many_arguments)]
+fn core_input(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    cursors: Query<&CursorOptions>,
+    terrain: Res<Terrain>,
+    mut players: Query<(&FirstPerson, &Children, &mut Inventory)>,
+    cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
+    mut cores: Query<(&mut Core, &mut Transform)>,
+    mut notices: ResMut<Notices>,
+    mut gizmos: Gizmos,
+    mut was_locked: Local<bool>,
+) {
+    // The click that captures the mouse shouldn't also seat it.
+    let locked = cursor_locked(&cursors);
+    let fresh = locked && !*was_locked;
+    *was_locked = locked;
+    if !locked || fresh {
+        return;
+    }
+    let (Ok((fp, children, mut inv)), Ok((mut core, mut tf))) = (players.single_mut(), cores.single_mut()) else { return };
+    let Some(eye) = children.iter().find_map(|c| cams.get(c).ok()).map(|c| c.translation()) else { return };
+    let look = fp.look_dir();
+    if inv.held() == Some(Item::Core) && !core.seated {
+        let Some(hit) = terrain.raycast(eye, look, SEAT_REACH) else { return };
+        // Where it would hover, and the Domain it would grow.
+        let at = hit.point + Vec3::Y * dungeon::HOVER;
+        gizmos.sphere(Isometry3d::from_translation(at), 0.3, Color::srgb(0.6, 0.9, 1.0));
+        gizmos.sphere(Isometry3d::from_translation(at), core.radius, Color::srgba(1.0, 1.0, 1.0, 0.25));
+        if mouse.just_pressed(MouseButton::Right) {
+            inv.take(Item::Core, 1);
+            dungeon::seat(&mut core, &mut tf, hit.point);
+            notices.lines.push(("The Core takes root.".into(), NOTICE_TIME));
+        }
+    } else if core.seated && keys.just_pressed(KeyCode::KeyR) {
+        // Looking at it, close enough.
+        let to = tf.translation - eye;
+        let off_ray = (to - look * to.dot(look)).length();
+        if to.length() <= PICK_REACH && to.dot(look) > 0.0 && off_ray < 0.8 {
+            dungeon::pick_up(&mut core);
+            inv.add(Item::Core, 1);
+            let slot = if inv.held().is_none() { inv.selected } else { (0..HOTBAR).find(|&s| inv.hotbar[s].is_none()).unwrap_or(inv.selected) };
+            inv.assign(slot, Some(Item::Core));
+            notices.lines.push(("The Core's roots pull up: it withers while you carry it.".into(), NOTICE_TIME));
+        }
+    }
+}
+
+/// The Core shattered: the run is over. For now a new Core forms in your
+/// hands, and everything absorbed is lost.
+fn shatter(
+    mut shattered: MessageReader<CoreShattered>,
+    mut cores: Query<(&mut Core, &mut Health)>,
+    mut players: Query<&mut Inventory, With<FirstPerson>>,
+    mut essence: ResMut<Essence>,
+    mut notices: ResMut<Notices>,
+) {
+    if shattered.read().count() == 0 {
+        return;
+    }
+    let (Ok((mut core, mut h)), Ok(mut inv)) = (cores.single_mut(), players.single_mut()) else { return };
+    *h = Health::full(h.max);
+    if core.seated {
+        dungeon::pick_up(&mut core);
+    }
+    if inv.count(Item::Core) == 0 {
+        inv.add(Item::Core, 1);
+        let slot = (0..HOTBAR).find(|&s| inv.hotbar[s].is_none()).unwrap_or(HOTBAR - 1);
+        inv.assign(slot, Some(Item::Core));
+    }
+    *essence = Essence::default();
+    notices.banner = Some(("The Core shattered.\nThe run is over: a new Core forms in your hands.".into(), 6.0));
+}
+
+/// Absorbed deaths and imprints, as notices.
+fn notices(time: Res<Time>, mut absorbed: MessageReader<Absorbed>, mut notices: ResMut<Notices>) {
+    for a in absorbed.read() {
+        notices.lines.push((format!("+{:.0} {} essence", a.essence, a.species.name()), NOTICE_TIME));
+        if a.imprinted {
+            notices.lines.push((format!("{} imprinted: the Core knows its shape.", a.species.name()), NOTICE_TIME * 1.5));
+        }
+    }
+    let dt = time.delta_secs();
+    notices.lines.iter_mut().for_each(|(_, t)| *t -= dt);
+    notices.lines.retain(|(_, t)| *t > 0.0);
+    let n = notices.lines.len();
+    if n > 6 {
+        notices.lines.drain(..n - 6);
+    }
+    if let Some((_, t)) = &mut notices.banner {
+        *t -= dt;
+        if *t <= 0.0 {
+            notices.banner = None;
+        }
+    }
+}
+
+fn core_hud(
+    cores: Query<(&Core, &Health, &Transform)>,
+    players: Query<(&Transform, &Inventory), With<FirstPerson>>,
+    essence: Res<Essence>,
+    notices: Res<Notices>,
+    mut text: Query<&mut Text, (With<CoreText>, Without<Banner>)>,
+    mut fill: Query<(&mut Node, &mut BackgroundColor), With<CoreFill>>,
+    mut banner: Query<&mut Text, (With<Banner>, Without<CoreText>)>,
+) {
+    let (Ok((core, h, tf)), Ok((body, inv))) = (cores.single(), players.single()) else { return };
+    if let Ok((mut node, mut color)) = fill.single_mut() {
+        node.width = percent(h.fraction() * 100.0);
+        // Pales as it withers.
+        let base = Color::srgb(0.55, 0.85, 1.0);
+        color.0 = if core.seated { base } else { base.mix(&Color::srgb(0.9, 0.5, 0.4), 0.5 + 0.5 * (1.0 - h.fraction())) };
+    }
+    let state = if core.seated {
+        let home = core.holds(tf.translation, body.translation);
+        format!("seated, Domain {:.0} m{}   (R at the Core: pick it up)", core.domain(), if home { " - you're home" } else { "" })
+    } else if inv.count(Item::Core) > 0 {
+        "carried: withering (hold it, RMB to seat it)".to_string()
+    } else {
+        "lost".to_string()
+    };
+    let mut s = format!("CORE {:.0}/{:.0}  {}\n", h.current, h.max, state);
+    for sp in Species::ALL {
+        let l = essence.of(sp);
+        if l.absorbed > 0 {
+            let imprint = if l.imprinted(sp) { "imprinted".to_string() } else { format!("{}/{} to imprint", l.absorbed, sp.imprint_after()) };
+            s += &format!("{}: {:.0} essence, {}\n", sp.name(), l.essence, imprint);
+        }
+    }
+    for (line, _) in &notices.lines {
+        s += &format!("{line}\n");
+    }
+    if let Ok(mut t) = text.single_mut() {
+        **t = s;
+    }
+    if let Ok(mut t) = banner.single_mut() {
+        **t = notices.banner.as_ref().map_or(String::new(), |(b, _)| b.clone());
+    }
+}

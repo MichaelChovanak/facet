@@ -48,6 +48,8 @@ pub enum Item {
     Sword,
     Spear,
     Bow,
+    /// The dungeon Core, carried (see `dungeon`).
+    Core,
 }
 
 impl Item {
@@ -125,6 +127,7 @@ impl Item {
             Item::Sword => "Sword",
             Item::Spear => "Spear",
             Item::Bow => "Bow",
+            Item::Core => "Core",
         }
     }
 }

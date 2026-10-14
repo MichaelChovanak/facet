@@ -2,6 +2,9 @@
 //!
 //! Click: capture mouse   Esc: release   WASD/Space/Shift: move, jump, sprint
 //! F: fly   Q: sword slash (alternating swings)   E: claw rake
+//! You are a dungeon Core's avatar: the Core (hotbar 4) withers while you
+//! carry it; hold it and RMB to seat it, and it grows a Domain (white motes)
+//! where whatever dies is absorbed. R at a seated Core picks it up again.
 //! You start with nothing but your fists. Whatever your strikes break off
 //! (dirt, stone, a whole felled tree) goes into your inventory; beat an
 //! armed villager and its weapon is yours.
@@ -16,7 +19,7 @@
 //! (it tugs back toward center), release at the peak to shoot.
 //!
 //! Dev flags: --kit (start with every weapon and plenty of each material),
-//! --slot N (start with hotbar slot N in hand),
+//! --slot N (start with hotbar slot N in hand), --seat (the Core starts seated ahead),
 //! --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
 
@@ -30,6 +33,7 @@ use facet::stats::{Died, Health, Stats};
 use facet::inventory::{HOTBAR, Inventory, Item};
 use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Shape, Terrain, TerrainSet, mat};
 
+mod dungeon_ui;
 mod inventory_ui;
 
 const SEA_LEVEL: f32 = 1.2;
@@ -70,7 +74,7 @@ fn main() {
         }))
         .add_plugins(terrain_plugin(seed))
         .init_resource::<Tool>()
-        .add_plugins(inventory_ui::InventoryUiPlugin)
+        .add_plugins((inventory_ui::InventoryUiPlugin, dungeon_ui::DungeonUiPlugin))
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
         .add_systems(PostStartup, spawn_creatures)
         .add_systems(Update, respawn)
@@ -423,8 +427,11 @@ fn starting_kit() -> Inventory {
         for item in [Item::Stone, Item::Dirt, Item::Wood, Item::Brick] {
             inv.add(item, 5000);
         }
-        inv.hotbar = [None, Some(Item::WoodenSword), Some(Item::WoodenSpear), Some(Item::Stone)];
+        inv.hotbar = [None, Some(Item::WoodenSword), Some(Item::Stone), None];
     }
+    // The dungeon Core: yours to carry until you seat it.
+    inv.add(Item::Core, 1);
+    inv.assign(HOTBAR - 1, Some(Item::Core));
     // --slot N: start with hotbar slot N (1-4) in hand.
     inv.selected = arg::<usize>("--slot").unwrap_or(1).clamp(1, HOTBAR) - 1;
     inv
@@ -767,6 +774,8 @@ fn hold_item(players: Query<&Inventory, With<FirstPerson>>, mut combat: ResMut<f
     }
     *was = Some(held);
     match held.and_then(Item::builds) {
+        // The Core in hand: no weapon (RMB seats it).
+        None if held == Some(Item::Core) => combat.enabled = false,
         Some(m) => {
             combat.enabled = false;
             tool.material = m;
@@ -869,7 +878,7 @@ fn sculpt(
         return;
     }
     let Some((fp, body, children, mut inv)) = players.iter_mut().next() else { return };
-    let Some(item) = inv.held() else { return };
+    let Some(item) = inv.held().filter(|i| i.builds().is_some()) else { return };
     let Some(cam) = children.iter().find_map(|c| cams.get(c).ok()) else { return };
     let Some(hit) = terrain.raycast(cam.translation(), fp.look_dir(), REACH) else { return };
 

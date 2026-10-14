@@ -28,6 +28,7 @@
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
 //! - `stats`      STR / DEX / VIT and health
 //! - `inventory`  materials gathered from what you break, weapons, hotbar
+//! - `dungeon`    the dungeon Core: carried or seated, its Domain, absorbing deaths
 //! - `profile`    wall-clock scopes for benchmarks
 
 pub mod armed;
@@ -35,6 +36,7 @@ pub mod atmosphere;
 pub mod combat;
 pub mod creature;
 pub mod debris;
+pub mod dungeon;
 pub mod field;
 pub mod generate;
 pub mod human;
@@ -100,6 +102,7 @@ impl Plugin for FacetPlugin {
             debris::DebrisPlugin,
             stats::StatsPlugin,
             inventory::InventoryPlugin,
+            dungeon::DungeonPlugin,
         ));
     }
 }
