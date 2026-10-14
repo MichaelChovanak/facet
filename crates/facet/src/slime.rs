@@ -21,8 +21,19 @@
 //! Sides: a wild slime goes after the player and the Core's mobs; a wild
 //! slime goes for the Core too (seated or loose) and bites it. A mob
 //! slime (`dungeon::Mob`, pale jelly) hunts wild things (slimes, humans)
-//! inside the Core's Domain and never goes after the player. Either bites
-//! what it caught up with (`Slime::prey`).
+//! inside the Core's Domain and never goes after the player. Either
+//! attacks what it caught up with (`Slime::prey`).
+//!
+//! The attack ([`Attack`]) is choreographed so it reads (and can be dodged):
+//! the slime stops and **shakes** for half a second, winding back and
+//! trembling harder, tracking its prey (but not for the last 0.15 s: step
+//! aside then and it misses); then its body shoots out a tapering
+//! **spike** at where the prey was (a quick 0.12 s lunge), **holds** it a
+//! moment and **draws it back** in. The blow lands at full stretch, only
+//! on what is still on the spike's line.
+//!
+//! Re-meshing is the cost of many slimes: each one's field is marched on the
+//! task pool in parallel, and far ones are meshed coarser and less often.
 
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
@@ -78,8 +89,10 @@ pub struct Slime {
     hurt: f32,
     /// Seconds until it can bite again.
     bite: f32,
-    /// What it's going after (and bites when it's caught up).
+    /// What it's going after (and attacks when it's caught up).
     pub prey: Option<Entity>,
+    /// The spike attack under way, if any.
+    pub attack: Option<Attack>,
     body: Handle<Mesh>,
     core: Entity,
 }
@@ -158,6 +171,7 @@ pub fn spawn_slime_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets
         hurt: 0.0,
         bite: 0.0,
         prey: None,
+        attack: None,
         body,
         core,
     };
@@ -173,7 +187,7 @@ impl Slime {
     /// A slime with no body (for tests).
     #[cfg(test)]
     pub(crate) fn bare(size: f32) -> Self {
-        Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, prey: None, body: Handle::default(), core: Entity::PLACEHOLDER }
+        Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, prey: None, attack: None, body: Handle::default(), core: Entity::PLACEHOLDER }
     }
 }
 
@@ -188,10 +202,71 @@ pub fn slime_stats(size: f32) -> Stats {
     Stats::new(stat(6.0 + 4.0 * size), stat(13.0 - 3.0 * size), stat(4.0 * size))
 }
 
-/// Bite damage at average STR.
-const BITE: f32 = 8.0;
-/// Seconds between bites.
-const BITE_EVERY: f32 = 1.2;
+/// Spike damage at average STR.
+const BITE: f32 = 10.0;
+/// Seconds after an attack before the next can start.
+const BITE_EVERY: f32 = 0.9;
+/// The attack's beats (s): shaking, the lunge, holding the spike out,
+/// drawing it back.
+const SHAKE: f32 = 0.5;
+const LUNGE: f32 = 0.12;
+const HOLD: f32 = 0.1;
+const RETRACT: f32 = 0.3;
+/// Into the shaking (0..1), the aim stops following the prey.
+const AIM_LOCK: f32 = 0.7;
+
+/// Where the spike sets out from (local, from the feet): the body's middle.
+fn spike_root(size: f32) -> Vec3 {
+    Vec3::Y * 0.3 * size
+}
+
+/// How far a slime's spike reaches from its body's middle (m).
+pub fn spike_reach(size: f32) -> f32 {
+    0.6 + 1.1 * size
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackPhase {
+    Shake,
+    Lunge,
+    Hold,
+    Retract,
+}
+
+impl AttackPhase {
+    fn duration(self) -> f32 {
+        match self {
+            AttackPhase::Shake => SHAKE,
+            AttackPhase::Lunge => LUNGE,
+            AttackPhase::Hold => HOLD,
+            AttackPhase::Retract => RETRACT,
+        }
+    }
+}
+
+/// A spike attack in progress.
+#[derive(Clone, Copy, Debug)]
+pub struct Attack {
+    pub phase: AttackPhase,
+    /// Progress through the phase, 0..1.
+    pub t: f32,
+    pub target: Entity,
+    /// Where the spike goes (world): follows the prey for most of the
+    /// shaking, then holds still (a quick step aside dodges).
+    pub aim: Vec3,
+}
+
+impl Attack {
+    /// How far out the spike is (0..1 of its full length).
+    pub fn extended(&self) -> f32 {
+        match self.phase {
+            AttackPhase::Shake => 0.0,
+            AttackPhase::Lunge => 1.0 - (1.0 - self.t) * (1.0 - self.t),
+            AttackPhase::Hold => 1.0,
+            AttackPhase::Retract => 1.0 - smooth(self.t),
+        }
+    }
+}
 
 /// Hits squash and shove the slime (`stats` takes the health).
 fn take_hits(mut hits: MessageReader<CombatHit>, mut slimes: Query<(&mut Slime, &mut Creature)>) {
@@ -202,22 +277,84 @@ fn take_hits(mut hits: MessageReader<CombatHit>, mut slimes: Query<(&mut Slime, 
     }
 }
 
-/// A slime right up against its prey bites it now and then.
-fn bite(time: Res<Time>, mut slimes: Query<(&mut Slime, &Stats, &Transform)>, prey: Query<(&GlobalTransform, Option<&Hittable>, Option<&FirstPerson>), With<Health>>, mut hits: MessageWriter<CombatHit>) {
+/// Where to aim at a target: its middle (things without a body: a little
+/// above their feet).
+fn aim_point(at: Vec3, hittable: Option<&Hittable>) -> Vec3 {
+    hittable.map_or(at + Vec3::Y * 0.9, |h| h.center(at))
+}
+
+/// Attack prey within spike reach: stop and shake, lunge, hold, draw back.
+/// The blow lands at full stretch on prey still near the spike's line.
+#[allow(clippy::type_complexity)]
+fn bite(
+    time: Res<Time>,
+    mut slimes: Query<(&mut Slime, &mut Creature, &Stats, &Transform)>,
+    prey: Query<(&GlobalTransform, Option<&Hittable>, Option<&FirstPerson>), With<Health>>,
+    mut hits: MessageWriter<CombatHit>,
+) {
     let dt = time.delta_secs();
-    for (mut slime, stats, tf) in &mut slimes {
+    for (mut slime, mut c, stats, tf) in &mut slimes {
         slime.bite = (slime.bite - dt).max(0.0);
-        let Some(target) = slime.prey else { continue };
-        let Ok((ptf, hittable, fp)) = prey.get(target) else { continue };
-        let p = ptf.translation();
-        let to = p - tf.translation;
-        let reach = 0.75 + 0.5 * slime.size + hittable.map_or(0.0, |h| h.radius);
-        if slime.bite > 0.0 || to.with_y(0.0).length() > reach || to.y.abs() > 1.2 + 0.5 * slime.size || fp.is_some_and(|f| f.flying) {
+        let root = tf.translation + spike_root(slime.size);
+        let reach = spike_reach(slime.size);
+        let face = |c: &mut Creature, to: Vec3| {
+            let to = to.with_y(0.0);
+            if to.length_squared() > 1e-4 {
+                c.yaw = (-to.x).atan2(-to.z);
+            }
+        };
+        let Some(mut a) = slime.attack else {
+            // Ready, at rest, and the prey's in reach: start shaking.
+            let Some(target) = slime.prey else { continue };
+            let Ok((ptf, hittable, fp)) = prey.get(target) else { continue };
+            let aim = aim_point(ptf.translation(), hittable);
+            if slime.bite > 0.0 || slime.stage != Stage::Rest || fp.is_some_and(|f| f.flying) || aim.distance(root) > reach * 0.85 {
+                continue;
+            }
+            slime.attack = Some(Attack { phase: AttackPhase::Shake, t: 0.0, target, aim });
+            face(&mut c, aim - root);
             continue;
+        };
+        a.t += dt / a.phase.duration();
+        if a.phase == AttackPhase::Shake && a.t < AIM_LOCK {
+            // Keep tracking it while winding up (not at the very end: a
+            // quick step aside then dodges the spike).
+            if let Ok((ptf, hittable, _)) = prey.get(a.target) {
+                a.aim = aim_point(ptf.translation(), hittable);
+                face(&mut c, a.aim - root);
+            }
         }
-        slime.bite = BITE_EVERY;
-        let center = hittable.map_or(p + Vec3::Y * 0.9, |h| h.center(p));
-        hits.write(CombatHit { target, dir: to.normalize_or_zero(), point: center, from: tf.translation, damage: BITE * stats.might(), crit: false, technique: false, by: None });
+        if a.t >= 1.0 {
+            a.t = 0.0;
+            let next = match a.phase {
+                AttackPhase::Shake => Some(AttackPhase::Lunge),
+                AttackPhase::Lunge => {
+                    // Full stretch: does the spike find it?
+                    let dir = (a.aim - root).normalize_or(Vec3::NEG_Z);
+                    let tip = root + dir * reach.min((a.aim - root).length() + 0.3);
+                    if let Ok((ptf, hittable, fp)) = prey.get(a.target) {
+                        let center = aim_point(ptf.translation(), hittable);
+                        let (miss, _) = crate::query::segment_distance(root, tip, center, center);
+                        let body = hittable.map_or(0.35, |h| h.radius) + 0.25 * slime.size.max(0.6);
+                        if miss <= body && !fp.is_some_and(|f| f.flying) {
+                            hits.write(CombatHit { target: a.target, dir, point: center, from: tf.translation, damage: BITE * stats.might(), crit: false, technique: false, by: None });
+                        }
+                    }
+                    Some(AttackPhase::Hold)
+                }
+                AttackPhase::Hold => Some(AttackPhase::Retract),
+                AttackPhase::Retract => None,
+            };
+            match next {
+                Some(p) => a.phase = p,
+                None => {
+                    slime.attack = None;
+                    slime.bite = BITE_EVERY;
+                    continue;
+                }
+            }
+        }
+        slime.attack = Some(a);
     }
 }
 
@@ -371,17 +508,38 @@ fn field(balls: &[Ball], q: Vec3) -> f32 {
     sum - 1.0
 }
 
-/// Run the ooze cycle: shape the body, move the slime during Gather, re-mesh.
+/// One slime's body to march this frame.
+struct Remesh {
+    mesh: Handle<Mesh>,
+    balls: Vec<Ball>,
+    min: Vec3,
+    dims: UVec3,
+    cell: f32,
+}
+
+/// Beyond these distances from the camera (m) a slime is meshed coarser and
+/// less often: (distance, cell size, every how many frames).
+const MESH_LOD: [(f32, f32, u32); 3] = [(0.0, 0.1, 1), (25.0, 0.14, 2), (50.0, 0.2, 4)];
+
+/// Run the ooze cycle: shape the body, move the slime during Gather; then
+/// re-mesh every body (in parallel).
+#[allow(clippy::too_many_arguments)]
 fn ooze(
     time: Res<Time>,
     terrain: Res<Terrain>,
-    mut slimes: Query<(&mut Slime, &mut Creature, &mut Transform)>,
-    mut cores: Query<&mut Transform, Without<Slime>>,
+    mut slimes: Query<(Entity, &mut Slime, &mut Creature, &mut Transform)>,
+    mut cores: Query<&mut Transform, (Without<Slime>, Without<crate::player::FirstPersonCamera>)>,
+    cams: Query<&GlobalTransform, With<crate::player::FirstPersonCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut frame: Local<u32>,
 ) {
+    let _t = crate::profile::scope("slime: ooze");
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs();
-    for (mut slime, mut c, mut tf) in &mut slimes {
+    *frame = frame.wrapping_add(1);
+    let eye = cams.iter().next().map(|c| c.translation());
+    let mut jobs: Vec<Remesh> = Vec::new();
+    for (entity, mut slime, mut c, mut tf) in &mut slimes {
         let s = slime.size;
         let here = tf.translation;
         // Squash on a hit: flatten and bulge, then spring back.
@@ -391,6 +549,11 @@ fn ooze(
         slime.t += dt / slime.stage.duration();
         c.velocity = Vec3::ZERO;
 
+        // Attacking: it holds still (its body is the attack).
+        if slime.attack.is_some() {
+            slime.stage = Stage::Rest;
+            slime.t = 0.0;
+        }
         // Stage transitions.
         if slime.t >= 1.0 {
             slime.t = 0.0;
@@ -443,29 +606,28 @@ fn ooze(
             let a = now * 1.6 + k + slime.size * 3.0;
             bs.push((center + Vec3::new(a.cos() * 0.14 * s, 0.18 * s + 0.03 * s * (now * 2.3 + k).sin(), a.sin() * 0.14 * s), 0.09 * s));
         }
-
-        // Re-mesh: a box around the chain (it reaches forward along -Z).
-        let cell = 0.1;
-        let front = tip.z.min(0.0) - 0.6 * s;
-        let min = Vec3::new(-0.7 * s, -0.1, front);
-        let max = Vec3::new(0.7 * s, 0.75 * s, 0.6 * s);
-        let dims = ((max - min) / cell).ceil().as_uvec3();
-        let tris = march(|q| field(&bs, q), min, dims, cell);
-        let mut positions = Vec::with_capacity(tris.len() * 3);
-        let mut normals = Vec::with_capacity(tris.len() * 3);
-        for [a, b, c] in tris {
-            let n = (b - a).cross(c - a).normalize_or_zero().to_array();
-            for p in [a, b, c] {
-                positions.push(p.to_array());
-                normals.push(n);
-            }
+        if let Some(attack) = slime.attack {
+            attack_shape(&mut bs, &attack, s, to_local(attack.aim), now);
         }
-        if let Some(mut mesh) = meshes.get_mut(&slime.body) {
-            mesh.remove_indices();
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-            mesh.remove_attribute(Mesh::ATTRIBUTE_UV_0);
-            mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
+
+        // Far off: coarser, and not every frame.
+        let dist = eye.map_or(0.0, |e| e.distance(here));
+        let (_, cell, every) = MESH_LOD.iter().rev().find(|(d, _, _)| dist >= *d).copied().unwrap_or(MESH_LOD[0]);
+        if (*frame + entity.to_bits() as u32) % every == 0 {
+            // A box around the body (it reaches forward along -Z), grown
+            // to take in the spike. Finer while it's spiking up close.
+            let cell = if slime.attack.is_some() && cell <= MESH_LOD[0].1 { 0.06 } else { cell };
+            let front = tip.z.min(0.0) - 0.6 * s;
+            let (mut min, mut max) = (Vec3::new(-0.7 * s, -0.1, front), Vec3::new(0.7 * s, 0.75 * s, 0.6 * s));
+            if slime.attack.is_some_and(|a| a.extended() > 0.0) {
+                for (c, _) in &bs {
+                    min = min.min(*c - Vec3::splat(SPIKE_ROOT * s + cell));
+                    max = max.max(*c + Vec3::splat(SPIKE_ROOT * s + cell));
+                }
+            }
+            min = min.with_y(-0.1);
+            let dims = ((max - min) / cell).ceil().as_uvec3();
+            jobs.push(Remesh { mesh: slime.body.clone(), balls: bs, min, dims, cell });
         }
         // The core rides at the center of mass, bobbing.
         if let Ok(mut core) = cores.get_mut(slime.core) {
@@ -475,5 +637,126 @@ fn ooze(
             let spin = Quat::from_rotation_y(now * 0.7) * Quat::from_rotation_x(now * 0.4);
             core.rotation = Quat::from_rotation_y(c.yaw).inverse() * spin;
         }
+    }
+
+    // March every body at once on the task pool, then hand the meshes over.
+    let built = bevy::tasks::ComputeTaskPool::get().scope(|scope| {
+        for job in &jobs {
+            scope.spawn(async move {
+                let tris = march(|q| field(&job.balls, q), job.min, job.dims, job.cell);
+                let mut positions = Vec::with_capacity(tris.len() * 3);
+                let mut normals = Vec::with_capacity(tris.len() * 3);
+                for [a, b, c] in tris {
+                    let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+                    for p in [a, b, c] {
+                        positions.push(p.to_array());
+                        normals.push(n);
+                    }
+                }
+                (positions, normals)
+            });
+        }
+    });
+    for (job, (positions, normals)) in jobs.iter().zip(built) {
+        if let Some(mut mesh) = meshes.get_mut(&job.mesh) {
+            mesh.remove_indices();
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+            mesh.remove_attribute(Mesh::ATTRIBUTE_UV_0);
+            mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
+        }
+    }
+}
+
+/// Shape the attack into the body (`aim` local): shaking, it winds back and
+/// trembles harder and harder; then a spike shoots from its middle toward
+/// the aim, thick at the root and tapering to a point, and draws back.
+fn attack_shape(bs: &mut Vec<Ball>, attack: &Attack, s: f32, aim: Vec3, now: f32) {
+    let root = spike_root(s);
+    let to = aim - root;
+    let dir = to.normalize_or(Vec3::NEG_Z);
+    if attack.phase == AttackPhase::Shake {
+        // Wind back from the aim and tremble, harder as it goes, swelling.
+        let back = -dir.with_y(0.0).normalize_or(Vec3::NEG_Z);
+        let t = attack.t;
+        let amp = (0.02 + 0.07 * t) * s;
+        for (i, (c, r)) in bs.iter_mut().enumerate() {
+            let k = i as f32 * 1.7;
+            let jitter = Vec3::new((now * 61.0 + k).sin(), 0.5 * (now * 47.0 + k * 1.3).sin(), (now * 53.0 + k * 0.7).cos());
+            *c += back * 0.12 * s * smooth(t) + jitter * amp;
+            *r *= 1.0 + 0.06 * t;
+        }
+        return;
+    }
+    let e = attack.extended();
+    let len = spike_reach(s).min(to.length() + 0.3) * e;
+    // The body leans in behind it.
+    for (c, _) in bs.iter_mut() {
+        *c += dir.with_y(0.0) * 0.1 * s * e;
+    }
+    // A close-set line of balls, tapering. Their fields add up: a line of
+    // balls of radius r every h reads as a tube about pi r^2 / h thick, so
+    // each is sized for the tube's thickness there, not its own.
+    let n = ((len / SPIKE_STEP).ceil() as usize).clamp(2, 48);
+    let h = len / n as f32;
+    for i in 1..=n {
+        let u = i as f32 / n as f32;
+        let thick = SPIKE_ROOT * s * (1.0 - u) + SPIKE_TIP * u;
+        bs.push((root + dir * len * u, (thick * h / std::f32::consts::PI).sqrt()));
+    }
+}
+
+/// The spike's thickness (m): at the root (times the slime's size), at the
+/// tip; and how closely its balls are set.
+const SPIKE_ROOT: f32 = 0.24;
+const SPIKE_TIP: f32 = 0.06;
+const SPIKE_STEP: f32 = 0.05;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+
+    /// A size-1 slime at the origin with prey (a post 1.2 m ahead) that,
+    /// with `dodge`, steps aside while it's shaking. Returns the blows that
+    /// landed over two seconds, and whether a spike went out.
+    fn spike_at_post(dodge: bool) -> (usize, bool) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / 60.0)))
+            .add_message::<CombatHit>()
+            .add_systems(Update, bite);
+        let post = app.world_mut().spawn((GlobalTransform::from_translation(Vec3::new(0.0, 0.0, -1.2)), Hittable { radius: 0.2, height: 1.7 }, Health::full(1e6))).id();
+        let mut slime = Slime::bare(1.0);
+        slime.prey = Some(post);
+        let me = app.world_mut().spawn((slime, Creature::new(Vec3::ZERO, 0.0, 1.0, 1), Stats::default(), Transform::default())).id();
+        let (mut blows, mut spiked) = (0, false);
+        for frame in 0..120 {
+            app.update();
+            let a = app.world().get::<Slime>(me).unwrap().attack;
+            spiked |= a.is_some_and(|a| a.extended() > 0.5);
+            // Once the aim has locked, it steps two meters aside.
+            if dodge && a.is_some_and(|a| a.phase == AttackPhase::Shake && a.t > AIM_LOCK) {
+                app.world_mut().get_mut::<Slime>(me).unwrap().prey = Some(post);
+                *app.world_mut().get_mut::<GlobalTransform>(post).unwrap() = GlobalTransform::from_translation(Vec3::new(2.0, 0.0, -1.2));
+            }
+            blows += app.world().resource::<Messages<CombatHit>>().iter_current_update_messages().count();
+            let _ = frame;
+        }
+        (blows, spiked)
+    }
+
+    #[test]
+    fn a_slime_shakes_then_spikes_what_is_in_reach() {
+        let (blows, spiked) = spike_at_post(false);
+        assert!(spiked, "no spike");
+        // Shake .5 + lunge .12 + hold .1 + draw back .3 + rest .9: one or two in 2 s.
+        assert!((1..=2).contains(&blows), "{blows} blows");
+    }
+
+    #[test]
+    fn stepping_out_of_line_while_it_shakes_dodges_the_spike() {
+        let (blows, spiked) = spike_at_post(true);
+        assert!(spiked && blows == 0, "{blows} blows");
     }
 }

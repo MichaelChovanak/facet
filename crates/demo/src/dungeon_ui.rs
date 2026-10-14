@@ -41,6 +41,8 @@ impl Plugin for DungeonUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Notices>()
             .add_systems(Startup, spawn_core_hud)
+            .add_systems(PostStartup, spawn_spike_post)
+            .add_systems(Last, bench_horde.run_if(|| arg_f32("--bench-horde").is_some()))
             .add_systems(Update, (seat_at_start, core_input, oversee_input, shatter, notices, core_hud).chain().after(TerrainSet));
     }
 }
@@ -83,6 +85,75 @@ fn spawn_core_hud(mut commands: Commands) {
         TextLayout::justify(Justify::Center),
         Node { position_type: PositionType::Absolute, top: percent(30), width: percent(100), justify_content: JustifyContent::Center, ..default() },
     ));
+}
+
+/// --spike (with --duel): a training post beside the duel slime, on the
+/// Core's side, so the slime shakes and spikes at it side-on to the camera.
+fn spawn_spike_post(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, humans: Res<facet::human::HumanAssets>, mut players: Query<&mut FirstPerson>) {
+    if !std::env::args().any(|a| a == "--spike") {
+        return;
+    }
+    // (Flying: the slime leaves you be and goes for the post.)
+    for mut fp in &mut players {
+        fp.flying = true;
+    }
+    let (x0, z0) = (arg_f32("--x").unwrap_or(0.0), arg_f32("--z").unwrap_or(0.0));
+    let mut b = facet::lowpoly::MeshBuilder::new();
+    let wood = Color::srgb(0.5, 0.36, 0.22);
+    b.prism(Vec3::ZERO, Vec3::Y * 1.55, 0.09, 0.08, 7, 1.0, wood);
+    b.blob(Vec3::Y * 1.6, Vec3::new(0.11, 0.13, 0.11), 0.06, 3, Color::srgb(0.78, 0.68, 0.45), |_| true);
+    let at = Vec3::new(x0 + 1.9, 60.0, z0 - 2.4);
+    let mut post = facet::creature::Creature::new(at.with_y(0.0), 0.0, 0.0, 99);
+    post.pause = 1e9;
+    commands.spawn((
+        Mesh3d(meshes.add(b.build())),
+        MeshMaterial3d(humans.material.clone()),
+        Transform::from_translation(at),
+        Visibility::Hidden,
+        post,
+        facet::combat::Hittable { radius: 0.2, height: 1.7 },
+        Health::full(1e6),
+        dungeon::Mob { species: Species::Slime },
+    ));
+}
+
+/// --bench-horde SECS (with --seat, and --time to pick the stage): let the
+/// horde fill up for 20 s, then time SECS of frames and print the stats and
+/// the costliest profile scopes.
+fn bench_horde(time: Res<Time>, waves: Res<Waves>, horde: Query<(), With<Horde>>, mut frames: Local<Vec<f32>>, mut counts: Local<Vec<usize>>, mut exit: MessageWriter<AppExit>, mut started: Local<Option<f32>>) {
+    let secs = arg_f32("--bench-horde").unwrap_or(10.0);
+    if !waves.running {
+        return;
+    }
+    let start = *started.get_or_insert(waves.time);
+    let t = waves.time - start;
+    if t < 20.0 {
+        return;
+    }
+    if frames.is_empty() {
+        facet::profile::enable();
+    }
+    facet::profile::end_frame();
+    frames.push(time.delta_secs() * 1e3);
+    counts.push(horde.iter().count());
+    if t < 20.0 + secs {
+        return;
+    }
+    let mut v = frames.clone();
+    v.sort_by(|a, b| a.total_cmp(b));
+    let avg = v.iter().sum::<f32>() / v.len() as f32;
+    let horde = counts.iter().sum::<usize>() as f32 / counts.len() as f32;
+    println!(
+        "HORDE BENCH {} frames, ~{horde:.0} horde slimes: avg {avg:.2} ms ({:.0} fps), p50 {:.2}, p99 {:.2}, worst {:.2}, >25 ms: {}",
+        v.len(),
+        1e3 / avg,
+        v[v.len() / 2],
+        v[v.len() * 99 / 100],
+        v[v.len() - 1],
+        v.iter().filter(|&&f| f > 25.0).count()
+    );
+    print!("{}", facet::profile::report(v.len()));
+    exit.write(AppExit::Success);
 }
 
 fn arg_f32(name: &str) -> Option<f32> {
