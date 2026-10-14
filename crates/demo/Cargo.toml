@@ -6,3 +6,7 @@ edition = "2024"
 [dependencies]
 bevy = { workspace = true }
 facet = { path = "../facet" }
+
+[features]
+# Chrome trace of every system (cargo run --features trace): writes trace-*.json.
+trace = ["bevy/trace_chrome"]
