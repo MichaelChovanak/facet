@@ -24,6 +24,10 @@ pub mod mat {
     /// Leaf shades, dark (shaded, low in the crown) to light (sunlit top).
     pub const LEAVES: [MaterialId; 3] = [14, 15, 16];
     pub const FRONDS: MaterialId = 17;
+    /// Built from what's gathered: dirt rammed into blocks, leaves bundled
+    /// into thatch. (Wood builds as `WOOD` planks, stone as `CUT_STONE`.)
+    pub const EARTH: MaterialId = 18;
+    pub const THATCH: MaterialId = 19;
 
     /// Natural ground: what everything else stands on. A piece of the world
     /// that no longer touches any of it (a felled treetop, a cut-off wall)
@@ -37,21 +41,42 @@ pub mod mat {
         (BARK..=FRONDS).contains(&m)
     }
 
-    /// How much stuff a sample of `m` holds, relative to soil (1): what
-    /// breaking it yields, what building a block of it costs, and (see
-    /// `give`) how well it stands up to a blow. Foliage is a wisp; stone
-    /// and brick are packed.
+    /// How packed a sample of `m` is, relative to soil (1): (see `give`)
+    /// how well it stands up to a blow. Foliage is a wisp; stone and brick
+    /// are packed.
     pub fn density(m: MaterialId) -> f32 {
         match m {
             NEEDLES | FRONDS => 0.1,
             m if LEAVES.contains(&m) => 0.1,
+            THATCH => 0.15,
             SNOW => 0.3,
             WOOD | BARK | PALM_BARK => 0.8,
             SAND => 0.9,
+            EARTH => 1.2,
             BRICK => 2.0,
             STONE => 2.5,
             m if CUT_STONE.contains(&m) => 2.5,
             _ => 1.0,
+        }
+    }
+
+    /// What one built sample costs (and gives back when it's broken): a
+    /// 1 m block of anything is 16.
+    pub const BUILT: f32 = 0.25;
+
+    /// What breaking a sample of `m` yields. Built things give back what
+    /// they cost (`BUILT`); the wild world gives more, the denser the
+    /// richer: a felled tree's whole crown is ten bundles of thatch, its
+    /// trunk a few blocks of planks, and a few slashes break a block's
+    /// worth of earth or rock.
+    pub fn yield_of(m: MaterialId) -> f32 {
+        match m {
+            NEEDLES | FRONDS => 0.02,
+            m if LEAVES.contains(&m) => 0.02,
+            BARK | PALM_BARK => 0.5,
+            SOIL => 0.75,
+            STONE => 0.8,
+            _ => BUILT,
         }
     }
 
@@ -139,6 +164,8 @@ impl Default for Palette {
                 internal("leaves", Color::srgb(0.40, 0.60, 0.23), Color::srgb(0.35, 0.54, 0.21)),
                 internal("leaves light", Color::srgb(0.50, 0.65, 0.25), Color::srgb(0.44, 0.59, 0.23)),
                 internal("fronds", Color::srgb(0.38, 0.62, 0.22), Color::srgb(0.32, 0.55, 0.20)),
+                look("packed earth", Color::srgb(0.58, 0.44, 0.30), Color::srgb(0.50, 0.37, 0.25)),
+                look("thatch", Color::srgb(0.55, 0.58, 0.27), Color::srgb(0.47, 0.50, 0.23)),
             ],
             top_threshold: 0.72,
             facet_jitter: 0.08,

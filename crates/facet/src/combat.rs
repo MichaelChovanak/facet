@@ -2369,7 +2369,7 @@ mod tests {
         let swing = |grade: Grade| {
             let mut n = 0.0;
             for pitch in [0.0, 0.3] {
-                n += plough_graded(grade, pitch, Some(mat::STONE)).len() as f32 * mat::density(mat::STONE) * 0.5;
+                n += plough_graded(grade, pitch, Some(mat::STONE)).len() as f32 * mat::yield_of(mat::STONE) * 0.5;
             }
             n
         };
@@ -2397,9 +2397,38 @@ mod tests {
                 let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
                 c.step(WieldInput { lmb: frame < 60, ..default() }, 1.0 / 60.0, &view, &mut world);
             }
-            terrain.carved.iter().map(|d| d.samples.len()).sum::<usize>() as f32 * mat::density(mat::STONE)
+            terrain.carved.iter().map(|d| d.samples.len()).sum::<usize>() as f32 * mat::yield_of(mat::STONE)
         };
-        assert!(slash >= 3.0 * jab.max(2.5) && steel > slash, "STR 10 on stone: a wooden-sword slash gathers {slash}, steel {steel}, a charged jab {jab}");
+        assert!(slash >= 3.0 * jab.max(0.8) && steel > slash, "STR 10 on stone: a wooden-sword slash gathers {slash}, steel {steel}, a charged jab {jab}");
+    }
+
+    #[test]
+    #[ignore]
+    fn economy_census() {
+        use crate::palette::mat;
+        let jab_on = |m: crate::field::MaterialId| {
+            use crate::generate::Flat;
+            use crate::mesher::MeshSettings;
+            let mut c = Combat::default();
+            c.equip(WeaponKind::Fists);
+            let palette = crate::palette::Palette::default();
+            let mut terrain = Terrain::new(std::sync::Arc::new(Flat { height: -0.7 }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
+            for z in -1..=0 { for y in -1..=0 { for x in -1..=0 { terrain.load_now(IVec3::new(x, y, z), &palette); } } }
+            terrain.sculpt(Shape::Box { center: Vec3::new(0.0, -0.7, 0.0), half: Vec3::splat(1.0), rotation: Quat::IDENTITY }, Brush::Paint(m));
+            terrain.carved.clear();
+            let view = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)));
+            for frame in 0..90 {
+                let (mut hits, mut arrows) = (Vec::new(), Vec::new());
+                let mut world = Strikes { terrain: &mut terrain, targets: &[], owner: None, hits: &mut hits, arrows: &mut arrows };
+                c.step(WieldInput { lmb: frame < 60, ..default() }, 1.0 / 60.0, &view, &mut world);
+            }
+            terrain.carved.iter().map(|d| d.samples.len()).sum::<usize>() as f32
+        };
+        for (name, m) in [("leaves", mat::LEAVES[0]), ("bark", mat::BARK), ("soil", mat::SOIL), ("stone", mat::STONE)] {
+            let slash = |g: Grade| [0.0, 0.3].iter().map(|&p| plough_graded(g, p, Some(m)).len() as f32 * 0.5).sum::<f32>();
+            let per = |n: f32| 16.0 / (n * mat::yield_of(m)).max(1e-3);
+            eprintln!("{name}: blows per 1 m block at STR 10: charged jab {:.1}, wooden slash {:.1}, steel slash {:.1}", per(jab_on(m)), per(slash(Grade::Wood)), per(slash(Grade::Steel)));
+        }
     }
 
     #[test]

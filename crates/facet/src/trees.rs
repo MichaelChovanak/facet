@@ -1023,6 +1023,28 @@ mod tests {
         assert!(!t.debris.is_empty(), "held up by an edge contact");
     }
 
+    #[test]
+    #[ignore]
+    fn tree_materials() {
+        use crate::field::{ChunkData, SAMPLES3};
+        let forest = Forest::new(Hills::new(7), TreeConfig { seed: 7, shore: 1.5, ..default() });
+        let mut trees = 0;
+        for z in -2..2 { for x in -2..2 { trees += forest.plants(IVec2::new(x, z)).len(); } }
+        let (mut wood, mut leaves) = (0usize, 0usize);
+        for z in -8..8 { for x in -8..8 { for y in -3..8 {
+            if let ChunkData::Dense(d) = forest.generate(IVec3::new(x, y, z), 0.25) {
+                for i in 0..SAMPLES3 {
+                    if d.density[i] > 0 {
+                        let m = d.material[i];
+                        if matches!(m, mat::WOOD | mat::BARK | mat::PALM_BARK) { wood += 1 } else if mat::is_tree(m) { leaves += 1 }
+                    }
+                }
+            }
+        } } }
+        let (w, l) = (wood as f32 / trees.max(1) as f32, leaves as f32 / trees.max(1) as f32);
+        eprintln!("{trees} trees: per tree {w:.0} wood samples ({:.0} Wood), {l:.0} leaf samples ({:.0} Leaves)", w * mat::yield_of(mat::BARK), l * mat::yield_of(mat::LEAVES[0]));
+    }
+
     /// `cargo test --release -p facet tree_census -- --ignored --nocapture`
     #[test]
     #[ignore]

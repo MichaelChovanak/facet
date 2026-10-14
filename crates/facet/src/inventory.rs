@@ -4,9 +4,12 @@
 //! - **Gathering.** Whatever a wielder's strikes break off the world (the
 //!   carve's samples, and every piece that falls because of it: a felled
 //!   treetop is all wood and leaves) goes straight into its `Inventory`:
-//!   each sample (voxel) yields its material's `mat::density` (soil 1,
-//!   leaves 0.1, stone 2.5; fractions carry over to the next pickup).
-//!   Amounts are in soil-voxels' worth. `Combat::step` stamps the terrain it
+//!   each sample (voxel) yields its material's `mat::yield_of` (fractions
+//!   carry over to the next pickup). A 1 m block of anything costs 16
+//!   (`mat::BUILT` a sample) and gives that back when broken; the wild
+//!   world gives more, the denser the richer (stone 0.8 a sample, soil
+//!   0.75, a trunk 0.5, leaves 0.02: a whole crown is ten bundles of
+//!   thatch). `Combat::step` stamps the terrain it
 //!   carves with its owner (`Terrain::sculptor`); `debris` reports each
 //!   owned piece as a [`Broken`]; `gather` sorts it into items.
 //! - **Loot.** Landing the blow that beats an armed human hands you its
@@ -51,7 +54,8 @@ impl Item {
     /// What breaking a sample of `m` yields.
     pub fn from_material(m: MaterialId) -> Option<Item> {
         Some(match m {
-            mat::SOIL => Item::Dirt,
+            mat::SOIL | mat::EARTH => Item::Dirt,
+            mat::THATCH => Item::Leaves,
             mat::STONE => Item::Stone,
             m if mat::CUT_STONE.contains(&m) => Item::Stone,
             mat::SAND => Item::Sand,
@@ -67,8 +71,8 @@ impl Item {
     pub fn builds(self) -> Option<MaterialId> {
         Some(match self {
             Item::Wood => mat::WOOD,
-            Item::Leaves => mat::LEAVES[1],
-            Item::Dirt => mat::SOIL,
+            Item::Leaves => mat::THATCH,
+            Item::Dirt => mat::EARTH,
             Item::Stone => mat::STONE,
             Item::Sand => mat::SAND,
             Item::Snow => mat::SNOW,
@@ -133,21 +137,20 @@ pub struct Recipe {
     pub needs: &'static [(Item, u32)],
 }
 
-/// Everything that can be crafted. Amounts are soil-voxels' worth (a 1 m
-/// block of dirt is 64, of stone 160).
+/// Everything that can be crafted. A 1 m block of any material is 16.
 pub const RECIPES: &[Recipe] = &[
     // A stout branch, trimmed.
-    Recipe { makes: Item::WoodenSword, count: 1, needs: &[(Item::Wood, 12)] },
+    Recipe { makes: Item::WoodenSword, count: 1, needs: &[(Item::Wood, 6)] },
     // A long branch, its end whittled to a point.
-    Recipe { makes: Item::WoodenSpear, count: 1, needs: &[(Item::Wood, 16)] },
+    Recipe { makes: Item::WoodenSpear, count: 1, needs: &[(Item::Wood, 8)] },
     // A stone blade on a wooden grip.
-    Recipe { makes: Item::Sword, count: 1, needs: &[(Item::Stone, 48), (Item::Wood, 16)] },
+    Recipe { makes: Item::Sword, count: 1, needs: &[(Item::Stone, 24), (Item::Wood, 6)] },
     // A long shaft with a stone point.
-    Recipe { makes: Item::Spear, count: 1, needs: &[(Item::Wood, 48), (Item::Stone, 16)] },
+    Recipe { makes: Item::Spear, count: 1, needs: &[(Item::Wood, 20), (Item::Stone, 8)] },
     // A bent stave strung with twisted leaf fibre.
-    Recipe { makes: Item::Bow, count: 1, needs: &[(Item::Wood, 40), (Item::Leaves, 24)] },
-    // Fired clay.
-    Recipe { makes: Item::Brick, count: 16, needs: &[(Item::Dirt, 32)] },
+    Recipe { makes: Item::Bow, count: 1, needs: &[(Item::Wood, 16), (Item::Leaves, 12)] },
+    // Fired clay: a block of bricks from a block and a half of dirt.
+    Recipe { makes: Item::Brick, count: 16, needs: &[(Item::Dirt, 24)] },
 ];
 
 /// Everything one wielder carries, and its hotbar.
@@ -293,7 +296,7 @@ pub fn gather(mut broken: MessageReader<Broken>, mut owners: Query<&mut Inventor
         let mut got: Vec<(Item, f32)> = Vec::new();
         for &(m, n) in &b.materials {
             let Some(item) = Item::from_material(m) else { continue };
-            let amount = n as f32 * mat::density(m);
+            let amount = n as f32 * mat::yield_of(m);
             match got.iter_mut().find(|(i, _)| *i == item) {
                 Some((_, have)) => *have += amount,
                 None => got.push((item, amount)),
@@ -331,9 +334,25 @@ mod tests {
         assert_eq!(Item::from_material(mat::SOIL), Some(Item::Dirt));
         assert_eq!(Item::from_material(mat::CUT_STONE[0]), Some(Item::Stone));
         assert_eq!(Item::from_material(crate::field::AIR), None);
-        // What you gather builds what you broke.
-        for m in [mat::SOIL, mat::STONE, mat::SAND, mat::SNOW, mat::WOOD, mat::BRICK] {
+        // What you build gives back what it's made of.
+        for m in [mat::EARTH, mat::THATCH, mat::STONE, mat::SAND, mat::SNOW, mat::WOOD, mat::BRICK] {
             assert_eq!(Item::from_material(m).and_then(Item::builds), Some(m));
+        }
+    }
+
+    #[test]
+    fn a_built_block_gives_back_exactly_what_it_cost() {
+        // (No gathering for free by building and breaking.) Stone builds
+        // as cut stone.
+        for item in [Item::Wood, Item::Leaves, Item::Dirt, Item::Stone, Item::Sand, Item::Snow, Item::Brick] {
+            let m = item.builds().unwrap();
+            let placed = if m == mat::STONE { mat::CUT_STONE[0] } else { m };
+            assert_eq!(mat::yield_of(placed), mat::BUILT, "{}", item.name());
+            assert_eq!(Item::from_material(placed), Some(item));
+        }
+        // The wild world gives at least as much.
+        for m in [mat::SOIL, mat::STONE, mat::BARK, mat::SAND] {
+            assert!(mat::yield_of(m) >= mat::BUILT);
         }
     }
 
@@ -369,29 +388,30 @@ mod tests {
         app.world_mut().write_message(broke(vec![(mat::LEAVES[0], 60), (mat::NEEDLES, 45), (mat::SOIL, 100), (mat::STONE, 100), (mat::CUT_STONE[1], 4)]));
         app.update();
         let inv = app.world().get::<Inventory>(me).unwrap();
-        assert_eq!((inv.count(Item::Leaves), inv.count(Item::Dirt), inv.count(Item::Stone)), (10, 100, 260));
-        // Half a leaf is kept for later: five more leaf voxels make one.
-        app.world_mut().write_message(broke(vec![(mat::FRONDS, 5)]));
+        assert_eq!((inv.count(Item::Leaves), inv.count(Item::Dirt), inv.count(Item::Stone)), (2, 75, 81));
+        // The rest of a leaf is kept for later: a hundred more leaf voxels
+        // make two more.
+        app.world_mut().write_message(broke(vec![(mat::FRONDS, 100)]));
         app.update();
-        assert_eq!(app.world().get::<Inventory>(me).unwrap().count(Item::Leaves), 11);
+        assert_eq!(app.world().get::<Inventory>(me).unwrap().count(Item::Leaves), 4);
     }
 
     #[test]
     fn only_what_you_have_enough_for_is_craftable() {
         let mut inv = Inventory::default();
         assert_eq!(inv.craftable().count(), 0);
-        inv.add(Item::Wood, 64);
-        inv.add(Item::Stone, 60);
+        inv.add(Item::Wood, 30);
+        inv.add(Item::Stone, 30);
         let can: Vec<Item> = inv.craftable().map(|r| r.makes).collect();
         assert_eq!(can, vec![Item::WoodenSword, Item::WoodenSpear, Item::Sword, Item::Spear]);
         let sword = RECIPES.iter().find(|r| r.makes == Item::Sword).unwrap();
         assert!(inv.craft(sword));
-        assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone), inv.count(Item::Wood)), (1, 12, 48));
+        assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone), inv.count(Item::Wood)), (1, 6, 24));
         // Not enough stone for another, and a failed craft takes nothing.
         assert!(!inv.craft(sword));
-        assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone)), (1, 12));
+        assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone)), (1, 6));
         let can: Vec<Item> = inv.craftable().map(|r| r.makes).collect();
-        assert_eq!(can, vec![Item::WoodenSword, Item::WoodenSpear], "spear needs 16 stone");
+        assert_eq!(can, vec![Item::WoodenSword, Item::WoodenSpear], "spear needs 8 stone");
         // Every recipe makes something from materials only.
         for r in RECIPES {
             assert!(r.count > 0 && r.needs.iter().all(|(i, n)| i.builds().is_some() && *n > 0));
@@ -441,7 +461,7 @@ mod tests {
         }
         app.update();
         let inv = app.world().get::<Inventory>(me).unwrap();
-        assert_eq!(inv.count(Item::Dirt), broke);
+        assert_eq!(inv.count(Item::Dirt), (broke as f32 * mat::yield_of(mat::SOIL)) as u32);
         assert!(app.world().get::<Inventory>(bystander).unwrap().items.is_empty());
     }
 

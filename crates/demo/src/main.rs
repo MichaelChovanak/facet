@@ -832,15 +832,15 @@ fn strike(
     terrain.sculpt(mark, Brush::Remove);
 }
 
-/// What a block of edge `size` costs: about how many samples it fills, by
-/// the material's density.
-fn block_cost(size: f32, voxel: f32, material: MaterialId) -> u32 {
-    fill_cost(((size / voxel).powi(3)).round() as usize, material)
+/// What a block of edge `size` costs: about how many samples it fills
+/// (16 for a 1 m block of anything).
+fn block_cost(size: f32, voxel: f32) -> u32 {
+    fill_cost(((size / voxel).powi(3)).round() as usize)
 }
 
-/// What filling this many samples of `material` uses up (its density).
-fn fill_cost(samples: usize, material: MaterialId) -> u32 {
-    (samples as f32 * mat::density(material)).ceil() as u32
+/// What filling this many samples uses up.
+fn fill_cost(samples: usize) -> u32 {
+    (samples as f32 * mat::BUILT).ceil() as u32
 }
 
 /// With a material in hand, RMB builds a block of it, using up as much as
@@ -881,7 +881,7 @@ fn sculpt(
     let t = &fp.tuning;
     let feet = body.translation;
     let blocked = shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05);
-    let short = inv.count(item) < block_cost(tool.size, terrain.voxel_size(), tool.material);
+    let short = inv.count(item) < block_cost(tool.size, terrain.voxel_size());
     if let Shape::Box { center, half, rotation } = shape {
         let color = if blocked || short { Color::srgb(1.0, 0.25, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.7) };
         gizmos.cube(Transform { translation: center, rotation, scale: half * 2.0 }, color);
@@ -897,7 +897,7 @@ fn sculpt(
     tool.placed += 1;
     if terrain.sculpt(shape, build_brush(tool.material, tool.placed)) {
         tool.cooldown = BUILD_INTERVAL;
-        let used = fill_cost(terrain.filled, tool.material).min(inv.count(item));
+        let used = fill_cost(terrain.filled).min(inv.count(item));
         inv.take(item, used);
     }
 }
@@ -924,7 +924,7 @@ fn update_hud(
     let p = tf.translation;
     let hand = match inv.and_then(Inventory::held) {
         Some(item) if item.builds().is_some() => {
-            format!("{}: RMB place a {:.1}m block ({} each, wheel: size)", item.name(), tool.size, block_cost(tool.size, terrain.voxel_size(), tool.material))
+            format!("{}: RMB place a {:.1}m block ({} each, wheel: size)", item.name(), tool.size, block_cost(tool.size, terrain.voxel_size()))
         }
         Some(item) => item.name().to_string(),
         None => "fists".to_string(),
