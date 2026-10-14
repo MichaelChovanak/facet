@@ -9,6 +9,8 @@
 //!   owned piece as a [`Broken`]; `gather` sorts it into items.
 //! - **Loot.** Landing the blow that beats an armed human hands you its
 //!   weapon.
+//! - **Crafting.** `RECIPES` turn materials into weapons and building
+//!   stuff; `Inventory::craftable` lists the ones you have enough for.
 //! - **Hotbar.** `HOTBAR` slots, each empty (bare fists) or holding an
 //!   item; `selected` is the one in hand. Items stay in the hotbar until
 //!   they run out.
@@ -105,6 +107,26 @@ impl Item {
     }
 }
 
+/// Turns `needs` into `count` of `makes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recipe {
+    pub makes: Item,
+    pub count: u32,
+    pub needs: &'static [(Item, u32)],
+}
+
+/// Everything that can be crafted. Amounts are samples (a 1 m block is 64).
+pub const RECIPES: &[Recipe] = &[
+    // A stone blade on a wooden grip.
+    Recipe { makes: Item::Sword, count: 1, needs: &[(Item::Stone, 48), (Item::Wood, 16)] },
+    // A long shaft with a stone point.
+    Recipe { makes: Item::Spear, count: 1, needs: &[(Item::Wood, 48), (Item::Stone, 16)] },
+    // A bent stave strung with twisted leaf fibre.
+    Recipe { makes: Item::Bow, count: 1, needs: &[(Item::Wood, 40), (Item::Leaves, 24)] },
+    // Fired clay.
+    Recipe { makes: Item::Brick, count: 16, needs: &[(Item::Dirt, 32)] },
+];
+
 /// Everything one wielder carries, and its hotbar.
 #[derive(Component, Clone, Debug, Default)]
 pub struct Inventory {
@@ -163,6 +185,27 @@ impl Inventory {
             }
         }
         self.hotbar[slot] = item;
+    }
+
+    pub fn can_craft(&self, recipe: &Recipe) -> bool {
+        recipe.needs.iter().all(|&(item, n)| self.count(item) >= n)
+    }
+
+    /// The recipes there's enough for, in `RECIPES` order.
+    pub fn craftable(&self) -> impl Iterator<Item = &'static Recipe> + '_ {
+        RECIPES.iter().filter(|r| self.can_craft(r))
+    }
+
+    /// Use up a recipe's materials for what it makes (all or nothing).
+    pub fn craft(&mut self, recipe: &Recipe) -> bool {
+        if !self.can_craft(recipe) {
+            return false;
+        }
+        for &(item, n) in recipe.needs {
+            self.take(item, n);
+        }
+        self.add(recipe.makes, recipe.count);
+        true
     }
 
     /// The item in hand (`None`: bare fists).
@@ -263,6 +306,28 @@ mod tests {
         assert_eq!(inv.count(Item::Dirt), 0);
         assert_eq!(inv.held(), None);
         assert_eq!(inv.items, vec![(Item::Sword, 1)]);
+    }
+
+    #[test]
+    fn only_what_you_have_enough_for_is_craftable() {
+        let mut inv = Inventory::default();
+        assert_eq!(inv.craftable().count(), 0);
+        inv.add(Item::Wood, 64);
+        inv.add(Item::Stone, 60);
+        let can: Vec<Item> = inv.craftable().map(|r| r.makes).collect();
+        assert_eq!(can, vec![Item::Sword, Item::Spear]);
+        let sword = RECIPES.iter().find(|r| r.makes == Item::Sword).unwrap();
+        assert!(inv.craft(sword));
+        assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone), inv.count(Item::Wood)), (1, 12, 48));
+        // Not enough stone for another, and a failed craft takes nothing.
+        assert!(!inv.craft(sword));
+        assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone)), (1, 12));
+        let can: Vec<Item> = inv.craftable().map(|r| r.makes).collect();
+        assert!(can.is_empty(), "spear needs 16 stone: {can:?}");
+        // Every recipe makes something from materials only.
+        for r in RECIPES {
+            assert!(r.count > 0 && r.needs.iter().all(|(i, n)| i.builds().is_some() && *n > 0));
+        }
     }
 
     #[test]

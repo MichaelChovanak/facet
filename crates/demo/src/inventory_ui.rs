@@ -4,12 +4,14 @@
 //!
 //! In the panel the mouse is free: click an item, then a hotbar slot to put
 //! it there (or hover an item and press 1-4). Clicking a slot with nothing
-//! picked empties it (bare fists).
+//! picked empties it (bare fists). Down the left is what you can craft
+//! right now (recipes you lack the materials for are hidden): click one to
+//! make it.
 
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use facet::FirstPerson;
-use facet::inventory::{Gathered, HOTBAR, Inventory, Item};
+use facet::inventory::{Gathered, HOTBAR, Inventory, Item, RECIPES};
 use facet::player::CursorFree;
 
 pub struct InventoryUiPlugin;
@@ -21,7 +23,7 @@ impl Plugin for InventoryUiPlugin {
         app.insert_resource(Panel { open, picked: None })
             .init_resource::<Notices>()
             .add_systems(Startup, spawn_ui)
-            .add_systems(Update, (toggle_panel, pick_slot, click_items, click_slots, rebuild_grid, show_hotbar, show_panel, notice).chain());
+            .add_systems(Update, (toggle_panel, pick_slot, click_items, click_slots, click_recipes, rebuild_lists, show_hotbar, show_panel, hover_recipes, notice).chain());
     }
 }
 
@@ -45,6 +47,11 @@ struct Notices(Vec<(Item, u32, f32)>);
 struct PanelRoot;
 #[derive(Component)]
 struct ItemGrid;
+#[derive(Component)]
+struct CraftList;
+/// Crafts `RECIPES[i]`.
+#[derive(Component)]
+struct CraftButton(usize);
 #[derive(Component)]
 struct ItemButton(Item);
 #[derive(Component)]
@@ -97,8 +104,8 @@ fn spawn_ui(mut commands: Commands) {
                 position_type: PositionType::Absolute,
                 left: percent(50),
                 top: percent(18),
-                width: px(560),
-                margin: UiRect::left(px(-280)),
+                width: px(800),
+                margin: UiRect::left(px(-400)),
                 padding: UiRect::all(px(14)),
                 border: UiRect::all(px(2)),
                 flex_direction: FlexDirection::Column,
@@ -112,11 +119,21 @@ fn spawn_ui(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((Text::new("Inventory"), font(20.0)));
             p.spawn((
-                Text::new("Click an item, then a hotbar slot (or hover it and press 1-4). Click a slot to empty it. Tab: close"),
+                Text::new("Click a recipe to craft it. Click an item, then a hotbar slot (or hover it and press 1-4); click a slot to empty it. Tab: close"),
                 font(13.0),
                 TextColor(Color::srgba(1.0, 1.0, 1.0, 0.65)),
             ));
-            p.spawn((ItemGrid, Node { flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), ..default() }));
+            p.spawn(Node { column_gap: px(14), align_items: AlignItems::FlexStart, ..default() }).with_children(|row| {
+                // Crafting: a column down the left.
+                row.spawn(Node { width: px(230), flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|col| {
+                    col.spawn((Text::new("Crafting"), font(16.0), TextColor(Color::srgb(1.0, 0.85, 0.3))));
+                    col.spawn((CraftList, Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }));
+                });
+                row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), flex_grow: 1.0, ..default() }).with_children(|col| {
+                    col.spawn((Text::new("Items"), font(16.0), TextColor(Color::srgb(1.0, 0.85, 0.3))));
+                    col.spawn((ItemGrid, Node { flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), ..default() }));
+                });
+            });
         });
 }
 
@@ -181,20 +198,65 @@ fn click_slots(mut panel: ResMut<Panel>, slots: Query<(&Interaction, &SlotButton
     }
 }
 
-/// Re-lay the item grid whenever what's in it (or what's picked) changes.
-fn rebuild_grid(
+/// Click a recipe to craft it.
+fn click_recipes(
+    recipes: Query<(&Interaction, &CraftButton), Changed<Interaction>>,
+    mut players: Query<(Entity, &mut Inventory), With<FirstPerson>>,
+    mut gathered: MessageWriter<Gathered>,
+) {
+    let Ok((me, mut inv)) = players.single_mut() else { return };
+    for (i, b) in &recipes {
+        let recipe = &RECIPES[b.0];
+        if *i == Interaction::Pressed && inv.craft(recipe) {
+            gathered.write(Gathered { by: me, item: recipe.makes, amount: recipe.count });
+        }
+    }
+}
+
+fn hover_recipes(mut recipes: Query<(&Interaction, &mut BackgroundColor), With<CraftButton>>) {
+    for (i, mut bg) in &mut recipes {
+        bg.0 = Color::srgba(1.0, 1.0, 1.0, if *i == Interaction::None { 0.06 } else { 0.18 });
+    }
+}
+
+/// Re-lay the crafting list and item grid whenever what's in them (or
+/// what's picked) changes.
+fn rebuild_lists(
     mut commands: Commands,
     panel: Res<Panel>,
     grid: Query<Entity, With<ItemGrid>>,
+    crafts: Query<Entity, With<CraftList>>,
     players: Query<&Inventory, With<FirstPerson>>,
     mut shown: Local<Option<(Vec<(Item, u32)>, [Option<Item>; HOTBAR], Option<Item>)>>,
 ) {
-    let (Ok(inv), Ok(grid)) = (players.single(), grid.single()) else { return };
+    let (Ok(inv), Ok(grid), Ok(crafts)) = (players.single(), grid.single(), crafts.single()) else { return };
     let now = (inv.items.clone(), inv.hotbar, panel.picked);
     if shown.as_ref() == Some(&now) {
         return;
     }
     *shown = Some(now);
+    commands.entity(crafts).despawn_children().with_children(|c| {
+        let mut any = false;
+        for (k, recipe) in RECIPES.iter().enumerate().filter(|(_, r)| inv.can_craft(r)) {
+            any = true;
+            let makes = if recipe.count > 1 { format!("{} x{}", recipe.makes.name(), recipe.count) } else { recipe.makes.name().to_string() };
+            let needs = recipe.needs.iter().map(|(item, n)| format!("{n} {}", item.name())).collect::<Vec<_>>().join(", ");
+            c.spawn((
+                CraftButton(k),
+                Button,
+                Node { width: percent(100), flex_direction: FlexDirection::Column, border: UiRect::all(px(2)), padding: UiRect::all(px(6)), ..default() },
+                BorderColor::all(Color::srgba(1.0, 0.85, 0.3, 0.5)),
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.06)),
+            ))
+            .with_children(|b| {
+                b.spawn((Text::new(makes), font(15.0)));
+                b.spawn((Text::new(needs), font(12.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
+            });
+        }
+        if !any {
+            c.spawn((Text::new("Nothing you can make yet."), font(13.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
+        }
+    });
     commands.entity(grid).despawn_children().with_children(|g| {
         if inv.items.is_empty() {
             g.spawn((Text::new("Nothing yet: break trees, dirt or stone to gather them."), font(14.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
