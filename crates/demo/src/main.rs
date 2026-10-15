@@ -900,6 +900,7 @@ fn sculpt(
     mut tool: ResMut<Tool>,
     mut players: Query<(&FirstPerson, &Transform, &Children, &mut Inventory)>,
     cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
+    cores: Query<(&facet::dungeon::Core, &Transform), Without<FirstPerson>>,
     mut gizmos: Gizmos,
     mut was_locked: Local<bool>,
 ) {
@@ -914,6 +915,10 @@ fn sculpt(
         return;
     }
     let Some((fp, body, children, mut inv)) = players.iter_mut().next() else { return };
+    // (Not while the Core is looking on.)
+    if fp.idle {
+        return;
+    }
     let Some(item) = inv.held().filter(|i| i.builds().is_some()) else { return };
     let Some(cam) = children.iter().find_map(|c| cams.get(c).ok()) else { return };
     let Some(hit) = terrain.raycast(cam.translation(), fp.look_dir(), REACH) else { return };
@@ -927,6 +932,8 @@ fn sculpt(
     let feet = body.translation;
     let blocked = shape.overlaps_capsule(feet + Vec3::Y * t.radius, feet + Vec3::Y * (t.height - t.radius), t.radius + 0.05);
     let short = inv.count(item) < block_cost(tool.size, terrain.voxel_size());
+    // Never right up against the Core (walls round it are fine).
+    let blocked = blocked || cores.iter().any(|(core, ctf)| facet::dungeon::crowds(core, ctf.translation, &shape));
     if let Shape::Box { center, half, rotation } = shape {
         let color = if blocked || short { Color::srgb(1.0, 0.25, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.7) };
         gizmos.cube(Transform { translation: center, rotation, scale: half * 2.0 }, color);

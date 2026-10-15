@@ -207,7 +207,10 @@ The game: you are a dungeon Core, played mostly through its Avatar (see
   (`Item::Core`, hotbar 4 at the start) it's hidden and drains 0.55 health
   a second (about 3 minutes from full). Hold it and RMB to seat it: a
   glowing crystal hovers there, heals 1/s and blooms a 14 m **Domain** over
-  2.5 s, shown as ~1100 drifting white motes, thickest at the sphere's edge.
+  2.5 s, shown as ~1100 white motes: half hang on the sphere's edge, half
+  drift steadily inward and crowd round the Core, so the Domain points the
+  way to it. Nothing can be built within 1.5 m of the Core
+  (`dungeon::crowds`: walling it in is fine, burying it isn't).
   R at a seated (or loose) Core picks it up again.
 - **Absorb**: whatever dies inside the Domain, or within 5 m of the Avatar
   (its **Aura**), flows into the Core as per-species **Essence** (a slime
@@ -239,6 +242,12 @@ The game: you are a dungeon Core, played mostly through its Avatar (see
 - **Overseer** (C in the demo, with the Core seated): the camera leaves the
   Avatar (`FirstPerson::idle`: it stands still, still falls and gets hit)
   and flies free inside the Domain sphere.
+- **Moving mobs** (overseer view): the Core's mobs are outlined in white
+  through walls, and the Core has its own hotbar (1-4, one kind of creature
+  a slot, replacing the Avatar's while it looks on). LMB on a mob picks it
+  up into the Core (`dungeon::stash`); RMB sets the selected kind down
+  inside the Domain (`dungeon::post`), already paid for: it guards 3 m
+  round that post and regrows there when it falls.
 - **Shattered**: at zero health, or stolen away, the run is over. For now a
   new Core forms in your hands and Essence and mobs are lost.
 - **Demo flags**: `--seat [D]` (start seated D m ahead), `--brood N` (with

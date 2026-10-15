@@ -45,6 +45,9 @@ struct Notices(Vec<(Item, u32, f32)>);
 
 #[derive(Component)]
 struct PanelRoot;
+/// The Avatar's hotbar (hidden while the Core looks on: it has its own).
+#[derive(Component)]
+struct HotbarRoot;
 #[derive(Component)]
 struct ItemGrid;
 #[derive(Component)]
@@ -68,14 +71,14 @@ fn font(size: f32) -> TextFont {
 fn spawn_ui(mut commands: Commands) {
     // Hotbar: bottom center.
     commands
-        .spawn(Node {
+        .spawn((HotbarRoot, Node {
             position_type: PositionType::Absolute,
             bottom: px(12),
             left: percent(50),
             margin: UiRect::left(px(-(SLOT + 6.0) * HOTBAR as f32 * 0.5)),
             column_gap: px(6),
             ..default()
-        })
+        }))
         .with_children(|bar| {
             for i in 0..HOTBAR {
                 bar.spawn((
@@ -167,8 +170,12 @@ fn toggle_panel(keys: Res<ButtonInput<KeyCode>>, mut panel: ResMut<Panel>, mut f
 
 /// 1-4: the slot in hand (panel closed), or put the hovered item there
 /// (panel open).
-fn pick_slot(keys: Res<ButtonInput<KeyCode>>, panel: Res<Panel>, items: Query<(&Interaction, &ItemButton)>, mut players: Query<&mut Inventory, With<FirstPerson>>) {
-    let Ok(mut inv) = players.single_mut() else { return };
+fn pick_slot(keys: Res<ButtonInput<KeyCode>>, panel: Res<Panel>, items: Query<(&Interaction, &ItemButton)>, mut players: Query<(&mut Inventory, &FirstPerson)>) {
+    let Ok((mut inv, fp)) = players.single_mut() else { return };
+    // (The Core's view has its own slots.)
+    if fp.idle {
+        return;
+    }
     for (slot, key) in DIGITS.into_iter().enumerate() {
         if !keys.just_pressed(key) {
             continue;
@@ -283,11 +290,15 @@ fn rebuild_lists(
 
 fn show_hotbar(
     panel: Res<Panel>,
-    players: Query<&Inventory, With<FirstPerson>>,
+    players: Query<(&Inventory, &FirstPerson)>,
+    mut root: Query<&mut Visibility, With<HotbarRoot>>,
     mut slots: Query<(&SlotButton, &Interaction, &mut BorderColor, &mut BackgroundColor)>,
     mut texts: Query<(&SlotText, &mut Text)>,
 ) {
-    let Ok(inv) = players.single() else { return };
+    let Ok((inv, fp)) = players.single() else { return };
+    if let Ok(mut v) = root.single_mut() {
+        *v = if fp.idle { Visibility::Hidden } else { Visibility::Inherited };
+    }
     for (s, interaction, mut border, mut bg) in &mut slots {
         let selected = s.0 == inv.selected;
         let hover = panel.open && *interaction != Interaction::None;

@@ -8,6 +8,10 @@
 //! - C: become the Core (with it seated): the camera flies free inside the
 //!   Domain (WASD / Space / Ctrl, Shift faster) while the Avatar stands
 //!   idle; C again to go back. `--oversee` starts there (with `--seat`).
+//!   There the Core's mobs are outlined in white (through walls), and it
+//!   has its own hotbar (1-4): LMB on a mob picks it up into it, RMB sets
+//!   the selected kind down where you look, inside the Domain: it guards
+//!   (and regrows at) that spot from then on.
 //! - The horde (`facet::waves`) starts once the Core is first seated: the
 //!   run's clock, the horde's size and the next special wave show top left.
 //!   `--time S` starts the clock S seconds in (to try a later stage).
@@ -40,7 +44,10 @@ pub struct DungeonUiPlugin;
 impl Plugin for DungeonUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Notices>()
-            .add_systems(Startup, spawn_core_hud)
+            .init_resource::<CoreHand>()
+            .init_gizmo_group::<Outlines>()
+            .add_systems(Startup, (spawn_core_hud, spawn_core_bar, outlines_on_top))
+            .add_systems(Update, (overseer_hands, show_core_bar).chain().after(oversee_input))
             .add_systems(PostStartup, spawn_spike_post)
             .add_systems(Last, bench_horde.run_if(|| arg_f32("--bench-horde").is_some()))
             .add_systems(Update, (seat_at_start, core_input, oversee_input, shatter, notices, core_hud).chain().after(TerrainSet));
@@ -292,6 +299,161 @@ fn oversee_input(
     }
 }
 
+/// Outlines of the Core's creatures, seen through walls.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct Outlines;
+
+fn outlines_on_top(mut store: ResMut<GizmoConfigStore>) {
+    let (config, _) = store.config_mut::<Outlines>();
+    config.depth_bias = -1.0;
+    config.line.width = 2.5;
+}
+
+/// The Core's own hotbar: which kind of creature is in its hand.
+#[derive(Resource, Default)]
+struct CoreHand {
+    selected: usize,
+}
+
+#[derive(Component)]
+struct CoreBar;
+#[derive(Component)]
+struct CoreSlot(usize);
+
+/// The Core's hotbar: bottom center, in place of the Avatar's while it
+/// looks on. One slot per kind of creature.
+fn spawn_core_bar(mut commands: Commands) {
+    const SLOT: f32 = 76.0;
+    commands
+        .spawn((
+            CoreBar,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(12),
+                left: percent(50),
+                margin: UiRect::left(px(-(SLOT + 6.0) * HOTBAR as f32 * 0.5)),
+                column_gap: px(6),
+                ..default()
+            },
+            Visibility::Hidden,
+        ))
+        .with_children(|bar| {
+            for i in 0..HOTBAR {
+                bar.spawn((
+                    CoreSlot(i),
+                    Text::new(""),
+                    TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() },
+                    TextColor(Color::srgb(0.88, 0.96, 1.0)),
+                    Node { width: px(SLOT), height: px(SLOT), border: UiRect::all(px(2)), padding: UiRect::all(px(4)), ..default() },
+                    BorderColor::all(Color::srgba(0.8, 0.95, 1.0, 0.35)),
+                    BackgroundColor(Color::srgba(0.0, 0.05, 0.1, 0.5)),
+                ));
+            }
+        });
+}
+
+/// The Core's hotbar: shown while it looks on; each slot a kind of
+/// creature, how many wait in the Core and how many stand guard.
+fn show_core_bar(
+    overseer: Res<Overseer>,
+    hand: Res<CoreHand>,
+    brood: Res<Brood>,
+    mut bar: Query<&mut Visibility, With<CoreBar>>,
+    mut slots: Query<(&CoreSlot, &mut Text, &mut BorderColor)>,
+) {
+    if let Ok(mut v) = bar.single_mut() {
+        *v = if overseer.active { Visibility::Inherited } else { Visibility::Hidden };
+    }
+    for (slot, mut text, mut border) in &mut slots {
+        **text = match Species::ALL.get(slot.0) {
+            Some(&s) => {
+                let (alive, _) = brood.count(s);
+                format!("{}\n{}\n{} held\n{} out", slot.0 + 1, s.name(), brood.stored(s), alive)
+            }
+            None => format!("{}", slot.0 + 1),
+        };
+        *border = BorderColor::all(if slot.0 == hand.selected { Color::srgb(0.6, 0.9, 1.0) } else { Color::srgba(0.8, 0.95, 1.0, 0.35) });
+    }
+}
+
+/// While the Core looks on: outline its creatures; LMB picks the one in
+/// the crosshair up into the Core, RMB sets the selected kind down where
+/// you look (inside the Domain); 1-4 pick the kind.
+#[allow(clippy::too_many_arguments)]
+fn overseer_hands(
+    mut commands: Commands,
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    cursors: Query<&CursorOptions>,
+    overseer: Res<Overseer>,
+    terrain: Res<Terrain>,
+    mut hand: ResMut<CoreHand>,
+    mut brood: ResMut<Brood>,
+    cores: Query<(&Core, &Transform), Without<FirstPerson>>,
+    mobs: Query<(Entity, &dungeon::Mob, &GlobalTransform, &facet::combat::Hittable)>,
+    mut notices: ResMut<Notices>,
+    mut outlines: Gizmos<Outlines>,
+) {
+    if !overseer.active {
+        return;
+    }
+    let Ok((core, ctf)) = cores.single() else { return };
+    for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4].into_iter().enumerate() {
+        if keys.just_pressed(key) {
+            hand.selected = i;
+        }
+    }
+    let eye = overseer.at;
+    let look = Quat::from_euler(EulerRot::YXZ, overseer.yaw, overseer.pitch, 0.0) * Vec3::NEG_Z;
+    // The creature in the crosshair: nearest along the look that it passes close to.
+    let hovered = mobs
+        .iter()
+        .filter_map(|(e, _, tf, h)| {
+            let center = h.center(tf.translation());
+            let along = (center - eye).dot(look);
+            let off = (center - eye - look * along).length();
+            (along > 0.0 && along < 40.0 && off < h.radius + 0.35).then_some((e, along))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(e, _)| e);
+    // Every creature of the Core's, outlined (the one in the crosshair brighter).
+    for (e, _, tf, h) in &mobs {
+        let center = h.center(tf.translation());
+        let lit = Some(e) == hovered;
+        let color = if lit { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.55) };
+        let r = h.radius + if lit { 0.18 } else { 0.1 };
+        outlines.sphere(Isometry3d::from_translation(center), r, color);
+        if lit {
+            outlines.circle(Isometry3d::new(tf.translation() + Vec3::Y * 0.05, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), r * 1.3, color);
+        }
+    }
+    let locked = cursor_locked(&cursors);
+    if locked && mouse.just_pressed(MouseButton::Left) {
+        if let Some(e) = hovered.filter(|&e| dungeon::stash(&mut brood, e)) {
+            let kind = mobs.get(e).map(|m| m.1.species.name()).unwrap_or("creature");
+            commands.entity(e).despawn();
+            notices.lines.push((format!("{kind} picked up into the Core."), NOTICE_TIME));
+        }
+    }
+    // Where the selected kind would go.
+    let Some(&species) = Species::ALL.get(hand.selected) else { return };
+    if brood.stored(species) == 0 {
+        return;
+    }
+    let Some(hit) = terrain.raycast(eye, look, 60.0) else { return };
+    let inside = core.holds(ctf.translation, hit.point);
+    let color = if inside { Color::srgb(0.6, 0.9, 1.0) } else { Color::srgb(1.0, 0.3, 0.25) };
+    outlines.circle(Isometry3d::new(hit.point + Vec3::Y * 0.05, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), 0.5, color);
+    outlines.circle(Isometry3d::new(hit.point + Vec3::Y * 0.05, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), dungeon::POST_RADIUS, color.with_alpha(0.35));
+    if locked && mouse.just_pressed(MouseButton::Right) {
+        if !inside {
+            notices.lines.push(("Only inside the Domain.".into(), NOTICE_TIME));
+        } else if dungeon::post(&mut brood, species, hit.point) {
+            notices.lines.push((format!("{} set down: it guards that spot.", species.name()), NOTICE_TIME));
+        }
+    }
+}
+
 /// The Core shattered: the run is over. For now a new Core forms in your
 /// hands, and everything absorbed is lost.
 fn shatter(
@@ -416,6 +578,7 @@ fn core_hud(
     let mut s = format!("CORE {:.0}/{:.0}  {}\n", h.current, h.max, state);
     if overseer.active {
         s += "OVERSEEING the Domain: WASD / Space / Ctrl to fly, C: back to the avatar\n";
+        s += "  LMB: pick a creature up, RMB: set the selected kind down (1-4)\n";
     } else if core.seated {
         s += "C: watch over the Domain as the Core\n";
     }

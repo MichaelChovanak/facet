@@ -7,8 +7,14 @@
 //!   Seated ([`seat`]) it hovers over the spot, grows its **Domain** (a
 //!   sphere `Core::radius` across, blooming out over `BLOOM_TIME` as it
 //!   lays roots) and slowly heals. [`pick_up`] pulls the roots up again.
-//! - **The Domain** shows as white motes drifting in the sphere ([`Mote`]),
-//!   thicker near its edge so the boundary reads.
+//! - **The Domain** shows as white motes ([`Mote`]): half hang on its
+//!   edge so the boundary reads, half drift steadily inward and crowd
+//!   round the Core, so the Domain itself points the way to it.
+//! - **Kept clear** ([`crowds`]): nothing can be built within `CLEARANCE`
+//!   of the Core (walling it in is fine; burying it isn't).
+//! - **Moving mobs.** From the overseer view the Core can [`stash`] a mob
+//!   into its own inventory (stored places in the [`Brood`]) and [`post`]
+//!   it somewhere else in the Domain: it guards (and regrows at) that spot.
 //! - **Absorb.** Whatever dies inside the Domain, or inside the Avatar's
 //!   **Aura** (`AURA_RADIUS` around whoever carries the Core, or the
 //!   player), flows into the Core: [`Essence`] of its species (wisps stream
@@ -55,6 +61,18 @@ pub const BLOOM_TIME: f32 = 2.5;
 pub const HOVER: f32 = 1.3;
 /// White motes showing the Domain.
 const MOTES: usize = 1100;
+/// How fast the inward motes drift toward the Core (m/s).
+const MOTE_FLOW: f32 = 0.8;
+/// Nothing can be built this close to the Core (m from its center).
+pub const CLEARANCE: f32 = 1.5;
+/// A posted mob guards this far around its post (m).
+pub const POST_RADIUS: f32 = 3.0;
+
+/// Would building `shape` crowd the Core (at `core_at`)? Walls round it are
+/// fine; burying it isn't.
+pub fn crowds(core: &Core, core_at: Vec3, shape: &crate::query::Shape) -> bool {
+    (core.seated || core.loose) && shape.distance(core_at) < CLEARANCE
+}
 
 #[derive(Component, Clone, Debug)]
 pub struct Core {
@@ -145,6 +163,12 @@ pub struct Place {
     pub mob: Option<Entity>,
     /// Seconds until it can grow back (once it has fallen).
     pub regrow: f32,
+    /// Where it guards and regrows (else at the Core).
+    pub post: Option<Vec3>,
+    /// Picked up into the Core's inventory: waiting to be posted.
+    pub stored: bool,
+    /// Its Essence has been spent (a fallen mob's must be paid again).
+    pub paid: bool,
 }
 
 /// The Core's mobs, alive and fallen.
@@ -158,8 +182,34 @@ impl Brood {
     pub fn count(&self, s: Species) -> (usize, usize) {
         let mine = self.places.iter().filter(|p| p.species == s);
         let alive = mine.clone().filter(|p| p.mob.is_some()).count();
-        (alive, mine.count() - alive)
+        let stored = mine.clone().filter(|p| p.stored).count();
+        (alive, mine.count() - alive - stored)
     }
+
+    /// How many of a species wait in the Core's inventory.
+    pub fn stored(&self, s: Species) -> usize {
+        self.places.iter().filter(|p| p.species == s && p.stored).count()
+    }
+}
+
+/// Pick a living mob up into the Core's inventory (the caller despawns
+/// it). True if it was one of the brood.
+pub fn stash(brood: &mut Brood, mob: Entity) -> bool {
+    let Some(place) = brood.places.iter_mut().find(|p| p.mob == Some(mob)) else { return false };
+    place.mob = None;
+    place.stored = true;
+    place.regrow = 0.0;
+    true
+}
+
+/// Set a stored mob of `species` down at `at`: it grows there at once (it
+/// was already paid for) and guards that spot from now on.
+pub fn post(brood: &mut Brood, species: Species, at: Vec3) -> bool {
+    let Some(place) = brood.places.iter_mut().find(|p| p.species == species && p.stored) else { return false };
+    place.stored = false;
+    place.post = Some(at);
+    place.regrow = 0.0;
+    true
 }
 
 /// Grow a new mob of `species` (if it's imprinted, the Core is seated and
@@ -170,7 +220,7 @@ pub fn grow(species: Species, core: &Core, essence: &mut Essence, brood: &mut Br
     if !core.seated || !species.growable() || !l.imprinted(species) || l.essence < species.cost() {
         return false;
     }
-    brood.places.push(Place { species, mob: None, regrow: 0.0 });
+    brood.places.push(Place { species, mob: None, regrow: 0.0, post: None, stored: false, paid: false });
     true
 }
 
@@ -343,6 +393,8 @@ pub struct Mote {
     pub spin: f32,
     pub phase: f32,
     pub size: f32,
+    /// Drifts in toward the Core (else hangs on the edge).
+    pub inward: bool,
 }
 
 /// A wisp of essence flying from a death to the Core.
@@ -410,8 +462,7 @@ fn spawn_core(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     let mote_mesh = meshes.add(Mesh::from(Sphere::new(1.0).mesh().ico(0).unwrap()));
     let mut rng = Rng(0x5eed_c0de);
     for i in 0..MOTES {
-        // Half fill the ball evenly; half crowd its edge so the boundary
-        // reads.
+        // Half hang on its edge so the boundary reads; half drift in.
         let dir = loop {
             let v = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
             if v.length_squared() <= 1.0 && v.length_squared() > 1e-4 {
@@ -419,7 +470,7 @@ fn spawn_core(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
             }
         };
         let r = if i % 2 == 0 { rng.range(0.95, 1.0) } else { rng.f().cbrt() };
-        let m = Mote { at: dir * r, spin: rng.range(0.04, 0.12) * if rng.f() < 0.5 { -1.0 } else { 1.0 }, phase: rng.range(0.0, std::f32::consts::TAU), size: rng.range(0.045, 0.085) };
+        let m = Mote { at: dir * r, spin: rng.range(0.04, 0.12) * if rng.f() < 0.5 { -1.0 } else { 1.0 }, phase: rng.range(0.0, std::f32::consts::TAU), size: rng.range(0.045, 0.085), inward: i % 2 == 1 };
         commands.spawn((m, Mesh3d(mote_mesh.clone()), MeshMaterial3d(mote.clone()), Transform::from_scale(Vec3::ZERO), Visibility::Hidden, NotShadowCaster));
     }
     commands.insert_resource(DungeonAssets { mote_mesh, mote, wisp });
@@ -536,9 +587,17 @@ fn drift_motes(time: Res<Time>, cores: Query<(&Core, &Transform), Without<Mote>>
         }
         let turn = Quat::from_rotation_y(t * m.spin + m.phase);
         let bob = Vec3::Y * 0.06 * (t * 0.7 + m.phase * 3.0).sin();
-        tf.translation = center + turn * m.at * r + bob;
+        // Inward motes slide from the edge to the Core and start again
+        // (so they crowd round it), shrinking away as they arrive.
+        let (at, fade) = if m.inward {
+            let u = 1.0 - (m.phase / std::f32::consts::TAU + t * MOTE_FLOW / r.max(1.0)).fract();
+            (m.at.normalize_or(Vec3::Y) * u, (u / 0.15).min(1.0))
+        } else {
+            (m.at, 1.0)
+        };
+        tf.translation = center + turn * at * r + bob;
         let twinkle = 0.55 + 0.45 * (t * 2.3 + m.phase * 5.0).sin().abs();
-        tf.scale = Vec3::splat(m.size * twinkle * core.bloom.min(1.0));
+        tf.scale = Vec3::splat(m.size * twinkle * core.bloom.min(1.0) * fade);
         let _ = ctf;
     }
 }
@@ -608,6 +667,7 @@ fn fallen_mobs(mut died: MessageReader<Died>, mobs: Query<&Mob>, mut brood: ResM
         if let Some(place) = brood.places.iter_mut().find(|p| p.mob == Some(d.entity)) {
             place.mob = None;
             place.regrow = REGROW_TIME;
+            place.paid = false;
             essence.refund(mob.species, mob.species.cost() * REFUND);
         }
     }
@@ -628,21 +688,30 @@ fn regrow(
     let (Some((core, ctf)), Some(slimes)) = (cores.iter().next(), slimes) else { return };
     let dt = time.delta_secs();
     for place in &mut brood.places {
-        if place.mob.is_some() {
+        if place.mob.is_some() || place.stored {
             continue;
         }
         place.regrow = (place.regrow - dt).max(0.0);
-        if place.regrow > 0.0 || !core.seated || !essence.spend(place.species, place.species.cost()) {
+        if place.regrow > 0.0 || !core.seated {
             continue;
         }
+        if !place.paid {
+            if !essence.spend(place.species, place.species.cost()) {
+                continue;
+            }
+            place.paid = true;
+        }
         *n += 1;
-        // Dropped from the Core, a little to one side.
+        // At its post, or dropped from the Core a little to one side.
         let a = *n as f32 * 2.399;
-        let at = ctf.translation + Vec3::new(a.cos(), 0.2, a.sin()) * 1.2;
+        let at = place.post.map_or(ctf.translation + Vec3::new(a.cos(), 0.2, a.sin()) * 1.2, |p| p + Vec3::Y * 0.5);
         let seed = 7000 + *n;
         let e = crate::slime::spawn_slime_in(&mut commands, &mut meshes, &slimes, slimes.mob_jelly.clone(), at, MOB_SLIME_SIZE, seed);
-        // Guards the Domain: wanders it, never strays far from the Core.
-        let mut c = crate::creature::Creature::new(core.seat, core.radius * 0.45, 1.0, seed);
+        // Guards its post, or the Domain round the Core.
+        let mut c = match place.post {
+            Some(p) => crate::creature::Creature::new(p, POST_RADIUS, 1.0, seed),
+            None => crate::creature::Creature::new(core.seat, core.radius * 0.45, 1.0, seed),
+        };
         c.driven = true;
         c.pause = 0.5;
         commands.entity(e).insert((c, Mob { species: place.species }));
@@ -710,6 +779,30 @@ mod tests {
         assert!(grow(Species::Slime, &core, &mut e, &mut brood));
         assert_eq!(brood.count(Species::Slime), (0, 1), "growing at the Core");
         assert!(!grow(Species::Human, &core, &mut e, &mut brood));
+    }
+
+    #[test]
+    fn a_stashed_mob_waits_in_the_core_and_posting_it_needs_no_more_essence() {
+        let mob = Entity::from_raw_u32(7).unwrap();
+        let mut brood = Brood { places: vec![Place { species: Species::Slime, mob: Some(mob), regrow: 0.0, post: None, stored: false, paid: true }] };
+        assert!(!stash(&mut brood, Entity::from_raw_u32(8).unwrap()), "not one of ours");
+        assert!(stash(&mut brood, mob));
+        assert_eq!((brood.stored(Species::Slime), brood.count(Species::Slime)), (1, (0, 0)));
+        assert!(!post(&mut brood, Species::Human, Vec3::X));
+        assert!(post(&mut brood, Species::Slime, Vec3::X));
+        let p = brood.places[0];
+        assert!(!p.stored && p.paid && p.post == Some(Vec3::X), "grows at its post, already paid for");
+    }
+
+    #[test]
+    fn nothing_is_built_right_up_against_the_core() {
+        use crate::query::Shape;
+        let core = Core { seated: true, radius: 10.0, bloom: 1.0, seat: Vec3::ZERO, taken: None, loose: false };
+        let at = Vec3::Y * HOVER;
+        let block = |x: f32| Shape::Box { center: at + Vec3::X * x, half: Vec3::splat(0.5), rotation: Quat::IDENTITY };
+        assert!(crowds(&core, at, &block(0.8)), "a block over the Core");
+        assert!(!crowds(&core, at, &block(2.2)), "a wall beside it is fine");
+        assert!(!crowds(&Core { seated: false, ..core.clone() }, at, &block(0.8)), "carried: build anywhere");
     }
 
     #[test]
