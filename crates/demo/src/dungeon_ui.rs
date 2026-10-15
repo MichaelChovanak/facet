@@ -437,9 +437,6 @@ fn overseer_hands(
         let (r, h) = body(place.species);
         outlines.sphere(Isometry3d::from_translation(post + Vec3::Y * h), r, color);
         outlines.circle(Isometry3d::new(post + Vec3::Y * 0.05, flat), r * 1.25, color);
-        if lit {
-            outlines.circle(Isometry3d::new(post + Vec3::Y * 0.05, flat), dungeon::POST_RADIUS, color.with_alpha(0.35));
-        }
         if let Some(at) = place.mob.and_then(|m| mobs.get(m).ok()) {
             outlines.line(post + Vec3::Y * h, at.translation() + Vec3::Y * h, color.with_alpha(0.25));
         }
@@ -461,12 +458,11 @@ fn overseer_hands(
     let inside = core.holds(ctf.translation, hit.point);
     let color = if inside { Color::srgb(0.6, 0.9, 1.0) } else { Color::srgb(1.0, 0.3, 0.25) };
     outlines.circle(Isometry3d::new(hit.point + Vec3::Y * 0.05, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), 0.5, color);
-    outlines.circle(Isometry3d::new(hit.point + Vec3::Y * 0.05, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), dungeon::POST_RADIUS, color.with_alpha(0.35));
     if locked && mouse.just_pressed(MouseButton::Right) {
         if !inside {
             notices.lines.push(("Only inside the Domain.".into(), NOTICE_TIME));
         } else if dungeon::post(&mut brood, species, hit.point) {
-            notices.lines.push((format!("{} respawn point set down: it guards (and regrows) there.", species.name()), NOTICE_TIME));
+            notices.lines.push((format!("{} respawn point set down: it waits (and regrows) there.", species.name()), NOTICE_TIME));
         }
     }
 }

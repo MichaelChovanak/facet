@@ -242,12 +242,15 @@ The game: you are a dungeon Core, played mostly through its Avatar (see
 - **Overseer** (C in the demo, with the Core seated): the camera leaves the
   Avatar (`FirstPerson::idle`: it stands still, still falls and gets hit)
   and flies free inside the Domain sphere.
-- **Moving mobs** (overseer view): the Core's mobs are outlined in white
-  through walls, and the Core has its own hotbar (1-4, one kind of creature
-  a slot, replacing the Avatar's while it looks on). LMB on a mob picks it
-  up into the Core (`dungeon::stash`); RMB sets the selected kind down
-  inside the Domain (`dungeon::post`), already paid for: it guards 3 m
-  round that post and regrows there when it falls.
+- **Respawn points** (overseer view): every mob has a point it regrows at
+  and goes back to when there's nothing to hunt (`Place::post`; a new
+  one's beside the Core), shown as a white outline of the creature
+  (through walls) with a faint thread to the mob. The Core has its own
+  hotbar (1-4, a kind of creature a slot, replacing the Avatar's while it
+  looks on). LMB on a point picks it up into the Core (`dungeon::stash`):
+  the mob lives on, but won't regrow if it falls. RMB sets a held point
+  down inside the Domain (`dungeon::post`): the mob goes there to wait, or
+  regrows there.
 - **Shattered**: at zero health, or stolen away, the run is over. For now a
   new Core forms in your hands and Essence and mobs are lost.
 - **Demo flags**: `--seat [D]` (start seated D m ahead), `--brood N` (with

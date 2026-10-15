@@ -12,8 +12,9 @@
 //!   round the Core, so the Domain itself points the way to it.
 //! - **Kept clear** ([`crowds`]): nothing can be built within `CLEARANCE`
 //!   of the Core (walling it in is fine; burying it isn't).
-//! - **Respawn points.** Every mob has a point it regrows at and guards
-//!   round (`Place::post`; a new one's is beside the Core). From the
+//! - **Respawn points.** Every mob has a point it regrows at and goes back
+//!   to when there's nothing to hunt (`Place::post`; a new one's is beside
+//!   the Core). From the
 //!   overseer view the Core can pick a point up into its own inventory
 //!   ([`stash`]: the mob lives on, but won't regrow if it falls) and [`post`]
 //!   it somewhere else in the Domain (the mob, if alive, moves its guard
@@ -68,8 +69,6 @@ const MOTES: usize = 1100;
 const MOTE_FLOW: f32 = 0.8;
 /// Nothing can be built this close to the Core (m from its center).
 pub const CLEARANCE: f32 = 1.5;
-/// A posted mob guards this far around its post (m).
-pub const POST_RADIUS: f32 = 3.0;
 
 /// Would building `shape` crowd the Core (at `core_at`)? Walls round it are
 /// fine; burying it isn't.
@@ -699,7 +698,7 @@ fn regrow(
             if let (Some(post), Ok(mut c)) = (place.post, guards.get_mut(mob)) {
                 if c.home != post {
                     c.home = post;
-                    c.wander_radius = POST_RADIUS;
+                    c.wander_radius = 0.0;
                     c.target = None;
                 }
             }
@@ -730,8 +729,8 @@ fn regrow(
         let _ = ctf;
         let seed = 7000 + *n;
         let e = crate::slime::spawn_slime_in(&mut commands, &mut meshes, &slimes, slimes.mob_jelly.clone(), at, MOB_SLIME_SIZE, seed);
-        // Guards round its point.
-        let mut c = crate::creature::Creature::new(place.post.unwrap_or(core.seat), POST_RADIUS, 1.0, seed);
+        // Waits at its point (it goes back there when there's nothing to hunt).
+        let mut c = crate::creature::Creature::new(place.post.unwrap_or(core.seat), 0.0, 1.0, seed);
         c.driven = true;
         c.pause = 0.5;
         commands.entity(e).insert((c, Mob { species: place.species }));

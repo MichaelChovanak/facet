@@ -21,7 +21,8 @@
 //! Sides: a wild slime goes after the player and the Core's mobs; a wild
 //! slime goes for the Core too (seated or loose) and bites it. A mob
 //! slime (`dungeon::Mob`, pale jelly) hunts wild things (slimes, humans)
-//! inside the Core's Domain and never goes after the player. Either
+//! inside the Core's Domain and never goes after the player; with nothing
+//! to hunt it goes back to its respawn point and waits there. Either
 //! attacks what it caught up with (`Slime::prey`).
 //!
 //! The attack ([`Attack`]) is choreographed so it reads (and can be dodged):
@@ -412,6 +413,9 @@ fn slime_burst(at: Vec3, size: f32) -> Burst {
     Burst { points, size: step }
 }
 
+/// A mob this close to its respawn point (m) is home.
+const HOME_SLACK: f32 = 0.7;
+
 /// Something a slime might go after.
 struct Quarry {
     entity: Entity,
@@ -450,11 +454,15 @@ fn slime_ai(
             quarry.iter().filter(|q| q.mob).map(|q| (q.entity, q.at)).chain(player).chain(core).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
         };
         slime.prey = prey.map(|(e, _)| e);
-        // Head for a spot just short of it, not into it.
+        // Head for a spot just short of it, not into it. A mob with nothing
+        // to go after goes back to its respawn point (its home) and waits.
         c.chase = prey.map(|(_, p)| {
             let away = (here - p).with_y(0.0).normalize_or(Vec3::Z);
             p + away * (0.5 + 0.45 * slime.size)
         });
+        if mob && c.chase.is_none() && (c.home - here).with_y(0.0).length() > HOME_SLACK {
+            c.chase = Some(c.home);
+        }
     }
 }
 
@@ -758,5 +766,29 @@ mod tests {
     fn stepping_out_of_line_while_it_shakes_dodges_the_spike() {
         let (blows, spiked) = spike_at_post(true);
         assert!(spiked && blows == 0, "{blows} blows");
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn a_mob_with_nothing_to_hunt_goes_back_to_its_respawn_point() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_systems(Update, slime_ai);
+        let home = Vec3::new(5.0, 0.0, 0.0);
+        let mob = app
+            .world_mut()
+            .spawn((Slime::bare(1.0), Creature::new(home, 0.0, 1.0, 1), Transform::default(), Mob { species: crate::dungeon::Species::Slime }))
+            .id();
+        let wild = app.world_mut().spawn((Slime::bare(1.0), Creature::new(Vec3::ZERO, 4.0, 1.0, 2), Transform::default())).id();
+        app.update();
+        assert_eq!(app.world().get::<Creature>(mob).unwrap().chase, Some(home), "heads home");
+        assert_eq!(app.world().get::<Creature>(wild).unwrap().chase, None, "a wild one just wanders");
+        // Home: it waits.
+        app.world_mut().get_mut::<Transform>(mob).unwrap().translation = home;
+        app.update();
+        assert_eq!(app.world().get::<Creature>(mob).unwrap().chase, None);
     }
 }
