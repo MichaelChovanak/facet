@@ -435,7 +435,8 @@ fn auto_shot(
         shot.count += 1;
         shot.taken = shot.count >= burst;
     }
-    if shot.taken && shot.timer > 7.5 + burst as f32 * 0.2 {
+    // (A moment after the last shot, so it gets written.)
+    if shot.taken && shot.timer > arg("--shot-delay").unwrap_or(6.0) + burst as f32 * arg("--shot-every").unwrap_or(0.2) + 1.5 {
         exit.write(AppExit::Success);
     }
 }

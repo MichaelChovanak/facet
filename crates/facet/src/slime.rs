@@ -613,7 +613,7 @@ fn ooze(
         // Far off: coarser, and not every frame.
         let dist = eye.map_or(0.0, |e| e.distance(here));
         let (_, cell, every) = MESH_LOD.iter().rev().find(|(d, _, _)| dist >= *d).copied().unwrap_or(MESH_LOD[0]);
-        if (*frame + entity.to_bits() as u32) % every == 0 {
+        if frame.wrapping_add(entity.to_bits() as u32) % every == 0 {
             // A box around the body (it reaches forward along -Z), grown
             // to take in the spike. Finer while it's spiking up close.
             let cell = if slime.attack.is_some() && cell <= MESH_LOD[0].1 { 0.06 } else { cell };
