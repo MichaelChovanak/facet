@@ -33,6 +33,10 @@
 //! moment and **draws it back** in. The blow lands at full stretch, only
 //! on what is still on the spike's line.
 //!
+//! A blow carves a **dent** into the jelly where it lands (a negative
+//! metaball, deeper for harder blows) that flows back out over
+//! `DENT_TIME`, and knocks a few bits of jelly flying.
+//!
 //! Re-meshing is the cost of many slimes: each one's field is marched on the
 //! task pool in parallel, and far ones are meshed coarser and less often.
 
@@ -93,6 +97,8 @@ pub struct Slime {
     pub prey: Option<Entity>,
     /// The spike attack under way, if any.
     pub attack: Option<Attack>,
+    /// Dents knocked into it, flowing back out.
+    pub dents: Vec<Dent>,
     body: Handle<Mesh>,
     core: Entity,
 }
@@ -172,6 +178,7 @@ pub fn spawn_slime_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets
         bite: 0.0,
         prey: None,
         attack: None,
+        dents: Vec::new(),
         body,
         core,
     };
@@ -187,7 +194,7 @@ impl Slime {
     /// A slime with no body (for tests).
     #[cfg(test)]
     pub(crate) fn bare(size: f32) -> Self {
-        Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, prey: None, attack: None, body: Handle::default(), core: Entity::PLACEHOLDER }
+        Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, prey: None, attack: None, dents: Vec::new(), body: Handle::default(), core: Entity::PLACEHOLDER }
     }
 }
 
@@ -268,12 +275,38 @@ impl Attack {
     }
 }
 
-/// Hits squash and shove the slime (`stats` takes the health).
-fn take_hits(mut hits: MessageReader<CombatHit>, mut slimes: Query<(&mut Slime, &mut Creature)>) {
+/// A dent knocked into a slime: where (local, on its surface), how deep,
+/// and how long ago.
+#[derive(Clone, Copy, Debug)]
+pub struct Dent {
+    pub at: Vec3,
+    pub radius: f32,
+    pub age: f32,
+}
+
+/// Seconds a dent takes to flow back out.
+const DENT_TIME: f32 = 0.6;
+
+/// Hits squash and shove the slime, carve a dent where they land and knock
+/// bits of jelly off (`stats` takes the health).
+fn take_hits(mut hits: MessageReader<CombatHit>, mut slimes: Query<(&mut Slime, &mut Creature, &Transform, Has<Mob>)>, mut bursts: MessageWriter<Burst>) {
     for hit in hits.read() {
-        let Ok((mut slime, mut c)) = slimes.get_mut(hit.target) else { continue };
-        c.knock += hit.push_dir() * 3.0;
+        let Ok((mut slime, mut c, tf, mob)) = slimes.get_mut(hit.target) else { continue };
+        let push = hit.push_dir();
+        c.knock += push * 3.0;
         slime.hurt = 1.0;
+        // On the surface facing the blow.
+        let s = slime.size;
+        let from = tf.rotation.inverse() * -push.with_y(0.0).normalize_or(Vec3::Z);
+        let at = Vec3::new(from.x * 0.4 * s, 0.32 * s, from.z * 0.4 * s);
+        let strength = (hit.damage / 15.0).clamp(0.5, 1.8);
+        slime.dents.push(Dent { at, radius: 0.2 * s * strength.sqrt(), age: 0.0 });
+        if slime.dents.len() > 4 {
+            slime.dents.remove(0);
+        }
+        let jelly = if mob { Color::srgb(0.62, 0.86, 0.98) } else { Color::srgb(0.38, 0.86, 0.36) };
+        let world = tf.translation + tf.rotation * at;
+        bursts.write(crate::debris::spray(world, push, &[jelly, jelly.mix(&Color::WHITE, 0.3)], (5.0 + 4.0 * strength) as usize, 0.05 * s.max(0.6)));
     }
 }
 
@@ -409,7 +442,7 @@ fn slime_burst(at: Vec3, size: f32) -> Burst {
             }
         }
     }
-    Burst { points, size: step }
+    Burst { points, size: step, fling: Vec3::ZERO }
 }
 
 /// A mob this close to its respawn point (m) is home.
@@ -473,6 +506,7 @@ fn chain(size: f32, tip: Vec3, shares: [f32; N]) -> Vec<Ball> {
         .collect()
 }
 
+/// The body's field (a ball with a negative radius carves: a dent).
 fn field(balls: &[Ball], q: Vec3) -> f32 {
     // Flat underside where it sits on the ground.
     if q.y < 0.0 {
@@ -480,7 +514,7 @@ fn field(balls: &[Ball], q: Vec3) -> f32 {
     }
     // Spread wide and low: measure height as if it were taller (a squat jelly).
     let q = Vec3::new(q.x, q.y * 1.35, q.z);
-    let sum: f32 = balls.iter().map(|(c, r)| r * r / (q.distance_squared(Vec3::new(c.x, c.y * 1.35, c.z)) + 1e-4)).sum();
+    let sum: f32 = balls.iter().map(|(c, r)| r * r.abs() / (q.distance_squared(Vec3::new(c.x, c.y * 1.35, c.z)) + 1e-4)).sum();
     sum - 1.0
 }
 
@@ -584,6 +618,15 @@ fn ooze(
         }
         if let Some(attack) = slime.attack {
             attack_shape(&mut bs, &attack, s, to_local(attack.aim), now);
+        }
+        // Dents: carved in hard, flowing back out (easing off at the end).
+        for d in &mut slime.dents {
+            d.age += dt;
+        }
+        slime.dents.retain(|d| d.age < DENT_TIME);
+        for d in &slime.dents {
+            let left = 1.0 - d.age / DENT_TIME;
+            bs.push((d.at, -d.radius * left * left * (3.0 - 2.0 * left)));
         }
 
         // Far off: coarser, and not every frame.

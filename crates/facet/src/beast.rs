@@ -122,6 +122,8 @@ pub struct Beast {
     pub phase: f32,
     pub parts: BeastParts,
     pub seed: u32,
+    /// The body knocked about by blows.
+    pub flinch: crate::debris::Flinch,
 }
 
 #[derive(Resource, Clone)]
@@ -179,7 +181,7 @@ pub fn spawn_wolf(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &B
     let mut c = Creature::new(at, 6.0, 4.2, seed);
     c.pause = rng.range(0.2, 1.5);
     let stats = wolf_stats(size);
-    let beast = Beast { kind: BeastKind::Wolf, size, aggro: 14.0, prey: None, pounce: None, cooldown: 0.0, home: at, velocity: Vec3::ZERO, phase: 0.0, parts: BeastParts { trunk, limbs: legs }, seed };
+    let beast = Beast { kind: BeastKind::Wolf, size, aggro: 14.0, prey: None, pounce: None, cooldown: 0.0, home: at, velocity: Vec3::ZERO, phase: 0.0, parts: BeastParts { trunk, limbs: legs }, seed, flinch: Default::default() };
     let e = commands
         .spawn((
             Name::new("wolf"),
@@ -261,7 +263,7 @@ pub fn spawn_bat(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &Be
     let right = commands.spawn((Mesh3d(wing), MeshMaterial3d(material), Transform::from_xyz(0.05, 0.02, 0.0).with_scale(Vec3::new(-1.0, 1.0, 1.0)))).id();
     let stats = bat_stats();
     // (It hangs about over home: a little below where it starts.)
-    let beast = Beast { kind: BeastKind::Bat, size, aggro: 16.0, prey: None, pounce: None, cooldown: 0.0, home: at - Vec3::Y * 1.5, velocity: Vec3::ZERO, phase: seed as f32, parts: BeastParts { trunk, limbs: [left, right, left, right] }, seed };
+    let beast = Beast { kind: BeastKind::Bat, size, aggro: 16.0, prey: None, pounce: None, cooldown: 0.0, home: at - Vec3::Y * 1.5, velocity: Vec3::ZERO, phase: seed as f32, parts: BeastParts { trunk, limbs: [left, right, left, right] }, seed, flinch: Default::default() };
     let e = commands
         .spawn((
             Name::new("bat"),
@@ -323,11 +325,18 @@ fn bat_meshes(seed: u32) -> (Mesh, Mesh) {
     (b.build(), w.build())
 }
 
-/// Hits knock beasts back (a flier tumbles further).
-fn take_hits(mut hits: MessageReader<CombatHit>, mut beasts: Query<(&mut Beast, Option<&mut Creature>)>) {
+/// Hits knock beasts back (a flier tumbles further), jolt their bodies and
+/// knock a few bits off.
+fn take_hits(mut hits: MessageReader<CombatHit>, mut beasts: Query<(&mut Beast, Option<&mut Creature>)>, mut bursts: MessageWriter<Burst>) {
     for hit in hits.read() {
         let Ok((mut b, c)) = beasts.get_mut(hit.target) else { continue };
         let push = hit.push_dir();
+        b.flinch.knock(push, hit.damage * 1.5);
+        let colors = match b.kind {
+            BeastKind::Wolf => [Color::srgb(0.45, 0.43, 0.44), Color::srgb(0.55, 0.1, 0.08)],
+            BeastKind::Bat => [Color::srgb(0.24, 0.18, 0.16), Color::srgb(0.55, 0.1, 0.08)],
+        };
+        bursts.write(crate::debris::spray(hit.point - push * 0.15, push, &colors, 6, 0.035 * b.size));
         match c {
             Some(mut c) => c.knock += push * 2.5,
             None => b.velocity += push * 5.0 + Vec3::Y * 1.5,
@@ -509,9 +518,11 @@ fn fly(time: Res<Time>, terrain: Res<Terrain>, mut bats: Query<(&mut Beast, &mut
 /// Animate the pieces: a wolf trots (legs in diagonal pairs, faster with
 /// speed), crouches to tell, stretches out in the leap; a bat's wings beat
 /// (harder as it hangs, folded back in the swoop).
-fn pose(time: Res<Time>, mut beasts: Query<(&mut Beast, Option<&Creature>)>, mut parts: Query<&mut Transform>) {
+fn pose(time: Res<Time>, mut beasts: Query<(&mut Beast, Option<&Creature>, &Transform)>, mut parts: Query<&mut Transform, Without<Beast>>) {
     let dt = time.delta_secs().min(0.05);
-    for (mut b, c) in &mut beasts {
+    for (mut b, c, root) in &mut beasts {
+        b.flinch.settle(dt);
+        let jolt = b.flinch.rotation(root.rotation, 1.0);
         let p = b.pounce;
         match b.kind {
             BeastKind::Wolf => {
@@ -527,7 +538,7 @@ fn pose(time: Res<Time>, mut beasts: Query<(&mut Beast, Option<&Creature>)>, mut
                 };
                 if let Ok(mut t) = parts.get_mut(b.parts.trunk) {
                     t.translation = Vec3::Y * sink;
-                    t.rotation = Quat::from_rotation_x(pitch);
+                    t.rotation = jolt * Quat::from_rotation_x(pitch);
                 }
                 let hips = [Vec3::new(-0.11, 0.62, -0.26), Vec3::new(0.11, 0.62, -0.26), Vec3::new(-0.11, 0.6, 0.3), Vec3::new(0.11, 0.6, 0.3)];
                 // Trot: front left with back right, front right with back left.
@@ -565,6 +576,7 @@ fn pose(time: Res<Time>, mut beasts: Query<(&mut Beast, Option<&Creature>)>, mut
                 }
                 if let Ok(mut t) = parts.get_mut(b.parts.trunk) {
                     t.translation = Vec3::Y * 0.02 * (b.phase + 1.5).sin();
+                    t.rotation = jolt;
                 }
             }
         }
@@ -593,7 +605,7 @@ pub(crate) fn beasts_die(mut commands: Commands, mut died: MessageReader<Died>, 
                 }
             }
         }
-        bursts.write(Burst { points, size: 0.05 });
+        bursts.write(Burst { points, size: 0.05, fling: Vec3::ZERO });
         commands.entity(d.entity).despawn();
     }
 }
@@ -615,7 +627,7 @@ mod tests {
         let at = Vec3::new(0.0, 0.0, -1.6);
         let target = app.world_mut().spawn((GlobalTransform::from_translation(at), Hittable { radius: 0.3, height: 1.8 }, Health::full(1e6))).id();
         let parts = BeastParts { trunk: Entity::PLACEHOLDER, limbs: [Entity::PLACEHOLDER; 4] };
-        let beast = Beast { kind, size: 1.0, aggro: 10.0, prey: Some(target), pounce: None, cooldown: 0.0, home: Vec3::ZERO, velocity: Vec3::ZERO, phase: 0.0, parts, seed: 1 };
+        let beast = Beast { kind, size: 1.0, aggro: 10.0, prey: Some(target), pounce: None, cooldown: 0.0, home: Vec3::ZERO, velocity: Vec3::ZERO, phase: 0.0, parts, seed: 1, flinch: Default::default() };
         // The wolf moves by its creature (here: by hand, from its velocity);
         // the bat sits where its swoop would carry it.
         let start = if kind == BeastKind::Bat { Vec3::new(0.0, 1.8, 0.0) } else { Vec3::ZERO };

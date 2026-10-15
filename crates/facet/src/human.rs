@@ -134,6 +134,8 @@ pub struct Human {
     knees: [Entity; 2],
     seed: f32,
     rig: Rig,
+    /// The upper body knocked about by blows (`debris::Flinch`).
+    pub flinch: crate::debris::Flinch,
     /// Footwork: where each foot is (left, right) relative to its place in
     /// the stance, while fighting.
     feet: [Planted; 2],
@@ -190,7 +192,7 @@ impl Plugin for HumanPlugin {
             .add_systems(PostUpdate, fall_apart.after(DamageSet))
             .add_systems(
             Update,
-            (attach_player_body, sync_player_body, animate_humans, crate::armed::think_and_strike, pose_armed)
+            (attach_player_body, sync_player_body, animate_humans, crate::armed::think_and_strike, pose_armed, flinch)
                 .chain()
                 .after(CreatureSet)
                 .after(crate::combat::CombatSet)
@@ -243,10 +245,19 @@ pub struct Flee {
 }
 
 /// A hit shoves the villager and sends them running.
-fn take_hits(mut commands: Commands, mut hits: MessageReader<CombatHit>, mut humans: Query<(&mut Creature, Option<&crate::armed::Armed>, Has<crate::goblin::Goblin>), With<Human>>) {
+fn take_hits(
+    mut commands: Commands,
+    mut hits: MessageReader<CombatHit>,
+    mut humans: Query<(&mut Creature, &mut Human, &BodyColors, Option<&crate::armed::Armed>, Has<crate::goblin::Goblin>)>,
+    mut bursts: MessageWriter<Burst>,
+) {
     for hit in hits.read() {
-        let Ok((mut c, armed, goblin)) = humans.get_mut(hit.target) else { continue };
-        c.knock += hit.push_dir() * 2.5;
+        let Ok((mut c, mut h, colors, armed, goblin)) = humans.get_mut(hit.target) else { continue };
+        let push = hit.push_dir();
+        c.knock += push * 2.5;
+        // The blow rocks the upper body, and knocks a few bits off.
+        h.flinch.knock(push, hit.damage);
+        bursts.write(crate::debris::spray(hit.point - push * 0.15, push, &[colors.shirt, colors.skin, Color::srgb(0.55, 0.1, 0.08)], 7, 0.04));
         // (Raiders and goblins stand their ground.)
         if armed.is_some_and(|a| a.hostile) || goblin {
             continue;
@@ -301,7 +312,7 @@ fn body_burst(tf: &Transform, h: &Hittable, c: &BodyColors) -> Burst {
             }
         }
     }
-    Burst { points, size: step }
+    Burst { points, size: step, fling: Vec3::ZERO }
 }
 
 fn flee(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Flee, &mut Creature, &Transform)>) {
@@ -838,7 +849,7 @@ pub fn spawn_human_in(
         hips[i] = joint(commands, pelvis, Vec3::new(r.hip_x * side, -0.02, 0.0), thigh.clone());
         knees[i] = joint(commands, hips[i], Vec3::Y * -r.thigh, shin.clone());
     }
-    commands.entity(root).insert(Human { phase: 0.0, pelvis, torso, head, shoulders, elbows, hips, knees, seed: seed as f32 * 0.618, rig: r, feet: Default::default() });
+    commands.entity(root).insert(Human { phase: 0.0, pelvis, torso, head, shoulders, elbows, hips, knees, seed: seed as f32 * 0.618, rig: r, flinch: Default::default(), feet: Default::default() });
     root
 }
 
@@ -853,6 +864,25 @@ pub fn arm_human(commands: &mut Commands, human: Entity, assets: &HumanAssets, w
     let shown = if weapon == WeaponKind::Fists { Visibility::Hidden } else { Visibility::default() };
     let visual = commands.spawn((Mesh3d(mesh), MeshMaterial3d(assets.material.clone()), Transform::default(), shown)).id();
     commands.entity(human).add_child(visual).insert(Armed::new(weapon, visual, seed));
+}
+
+/// Blows rock the upper body: the torso snaps away from them and twists,
+/// the head whips further, and both spring back (on top of the walk and
+/// the weapon's pose).
+fn flinch(time: Res<Time>, mut humans: Query<(&mut Human, &Transform)>, mut joints: Query<&mut Transform, Without<Human>>) {
+    let dt = time.delta_secs().min(0.05);
+    for (mut h, root) in &mut humans {
+        h.flinch.settle(dt);
+        if h.flinch.tilt.length_squared() < 1e-6 {
+            continue;
+        }
+        if let Ok(mut t) = joints.get_mut(h.torso) {
+            t.rotation = h.flinch.rotation(root.rotation, 0.75) * t.rotation;
+        }
+        if let Ok(mut t) = joints.get_mut(h.head) {
+            t.rotation = h.flinch.rotation(root.rotation, 0.8) * t.rotation;
+        }
+    }
 }
 
 /// Upper arm and forearm lengths (model units): shoulder → elbow → fist.

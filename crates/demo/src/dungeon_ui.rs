@@ -50,7 +50,7 @@ impl Plugin for DungeonUiPlugin {
             .add_systems(Startup, (spawn_core_hud, spawn_core_bar, outlines_on_top))
             .add_systems(Update, (overseer_hands, show_core_bar).chain().after(oversee_input))
             .add_systems(PostStartup, spawn_spike_post)
-            .add_systems(Update, spawn_zoo)
+            .add_systems(Update, (spawn_zoo, pummel))
             .add_systems(Last, bench_horde.run_if(|| arg_f32("--bench-horde").is_some()))
             .add_systems(Update, (seat_at_start, core_input, oversee_input, shatter, notices, core_hud).chain().after(TerrainSet));
     }
@@ -167,6 +167,33 @@ fn spawn_zoo(
             }
         }
     });
+}
+
+/// --pummel: once a second, every creature takes a light blow from the
+/// camera's left (side-on, to watch how they react to being hit).
+fn pummel(
+    time: Res<Time>,
+    mut every: Local<f32>,
+    cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
+    targets: Query<(Entity, &GlobalTransform, &facet::combat::Hittable), (With<Health>, Without<Core>)>,
+    mut hits: MessageWriter<facet::combat::CombatHit>,
+) {
+    if !std::env::args().any(|a| a == "--pummel") {
+        return;
+    }
+    *every += time.delta_secs();
+    if *every < 1.0 {
+        return;
+    }
+    *every = 0.0;
+    let Ok(cam) = cams.single() else { return };
+    let _ = cam.translation();
+    for (e, tf, h) in &targets {
+        let point = h.center(tf.translation());
+        let from = point + *cam.left() * 2.0;
+        let dir = (point - from).normalize_or_zero();
+        hits.write(facet::combat::CombatHit { target: e, dir, point, from, damage: 6.0, crit: false, technique: false, by: None });
+    }
 }
 
 /// --spike (with --duel): a training post beside the duel slime, on the

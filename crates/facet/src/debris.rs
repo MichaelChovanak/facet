@@ -30,6 +30,53 @@ const GRAVITY: f32 = 9.8;
 pub struct Burst {
     pub points: Vec<(Vec3, Color)>,
     pub size: f32,
+    /// Extra velocity every piece leaves with (a blow's push).
+    pub fling: Vec3,
+}
+
+/// A few bits knocked off where a blow landed (`at`), flung along `push`,
+/// in the struck thing's `colors`.
+pub fn spray(at: Vec3, push: Vec3, colors: &[Color], n: usize, size: f32) -> Burst {
+    let mut rng = Rng((hash(at) * 1e6) as u32 | 1);
+    let points = (0..n)
+        .map(|i| {
+            let o = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * size * 1.5;
+            (at + o, colors[i % colors.len().max(1)])
+        })
+        .collect();
+    Burst { points, size, fling: push * 2.5 }
+}
+
+/// A flinch: a springy tilt (axis times angle, rad) a blow knocks into a
+/// body part, ringing out over about half a second.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Flinch {
+    pub tilt: Vec3,
+    pub spin: Vec3,
+}
+
+impl Flinch {
+    /// A blow pushing along `push` (world, horizontal-ish) of `damage`:
+    /// the top of the body snaps away from it, and twists a little.
+    pub fn knock(&mut self, push: Vec3, damage: f32) {
+        let away = push.with_y(0.0).normalize_or_zero();
+        let kick = (6.0 + damage * 0.2).min(12.0);
+        self.spin += Vec3::Y.cross(away) * kick + Vec3::Y * kick * 0.35 * if hash(push * 7.0) > 0.0 { 1.0 } else { -1.0 };
+    }
+
+    /// Spring back toward upright.
+    pub fn settle(&mut self, dt: f32) {
+        const STIFF: f32 = 160.0;
+        const DAMP: f32 = 15.0;
+        self.spin += (-STIFF * self.tilt - DAMP * self.spin) * dt;
+        self.tilt = (self.tilt + self.spin * dt).clamp_length_max(0.9);
+    }
+
+    /// The tilt as a rotation, given in a frame turned by `frame` (the
+    /// tilt is world-aligned).
+    pub fn rotation(&self, frame: Quat, share: f32) -> Quat {
+        Quat::from_scaled_axis(frame.inverse() * self.tilt * share)
+    }
 }
 
 /// A slash's force: pale motes that fly out from the swept blade, shrink
@@ -131,7 +178,7 @@ fn loose_terrain(mut terrain: ResMut<Terrain>, palette: Res<Palette>, mut bursts
     pieces.append(&mut terrain.carved);
     broke.write_batch(broken(&pieces));
     for piece in pieces {
-        bursts.write(Burst { points: piece.samples.iter().map(|&(p, m)| (p, palette.look(m).top)).collect(), size: voxel });
+        bursts.write(Burst { points: piece.samples.iter().map(|&(p, m)| (p, palette.look(m).top)).collect(), size: voxel, fling: Vec3::ZERO });
     }
 }
 
@@ -168,7 +215,7 @@ fn burst(
                 .clone();
             let jitter = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
             let out = (p - center).normalize_or(jitter.normalize_or(Vec3::Y));
-            let velocity = out * rng.range(0.4, 1.0) * force + Vec3::Y * rng.range(0.5, 2.0) + jitter * 0.6;
+            let velocity = out * rng.range(0.4, 1.0) * force + Vec3::Y * rng.range(0.5, 2.0) + jitter * 0.6 + b.fling * rng.range(0.6, 1.2);
             let life = rng.range(1.2, 2.4);
             commands.spawn((
                 Mesh3d(assets.cube.clone()),
