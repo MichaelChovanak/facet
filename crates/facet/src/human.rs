@@ -90,7 +90,7 @@ impl Build {
     pub fn eye(self) -> Vec3 {
         let r = self.rig();
         // (The goblin head is bigger: its eye sits higher up it.)
-        let eye_up = if self == Build::Goblin { 0.19 } else { 0.12 };
+        let eye_up = if self == Build::Goblin { 0.21 } else { 0.12 };
         Vec3::new(0.0, r.hip_height + r.torso_at + r.head_at + eye_up, -0.06)
     }
 }
@@ -595,7 +595,7 @@ fn parts(l: HumanLook, side: f32) -> Parts {
             // Big for its body (k): a bald, knobbly skull over a jutting
             // jaw, a long hooked nose under a heavy brow, yellow eyes, fangs
             // up from the lower lip, and long ears swept out and back.
-            let k = 1.55;
+            let k = 1.75;
             let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z) * k;
             let shade = l.skin.mix(&INK, 0.25);
             let eye = Color::srgb(0.95, 0.85, 0.2);
@@ -744,8 +744,8 @@ fn goblin_body(p: &mut Parts, l: HumanLook, side: f32) {
     p.hips.stretch(Vec3::new(1.2, 1.0, 1.15));
     p.thigh.stretch(Vec3::new(1.25, GOBLIN_LEGS, 1.25));
     p.shin.stretch(Vec3::new(1.2, GOBLIN_LEGS, 1.2));
-    p.upper_arm.stretch(Vec3::new(1.2, 1.0, 1.2));
-    p.forearm.stretch(Vec3::new(1.25, 1.0, 1.25));
+    p.upper_arm.stretch(Vec3::new(1.45, 1.0, 1.45));
+    p.forearm.stretch(Vec3::new(1.55, 1.0, 1.55));
     let _ = side;
 }
 
