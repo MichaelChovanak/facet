@@ -370,7 +370,7 @@ fn show_core_bar(
         **text = match Species::ALL.get(slot.0) {
             Some(&s) => {
                 let (alive, _) = brood.count(s);
-                format!("{}\n{}\n{} points held\n{} out", slot.0 + 1, s.name(), brood.stored(s), alive)
+                format!("{}\n{}\n{} held\n{} out", slot.0 + 1, s.name(), brood.stored(s), alive)
             }
             None => format!("{}", slot.0 + 1),
         };
