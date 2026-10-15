@@ -51,6 +51,15 @@ fn main() {
     if let Some(secs) = arg::<f32>("--bench") {
         app.insert_resource(Bench { secs, ..default() });
         app.add_systems(Update, bench);
+        // Time the main schedule itself (First to Last), apart from rendering.
+        app.add_systems(First, |mut b: ResMut<Bench>| b.main_start = Some(std::time::Instant::now()));
+        app.add_systems(Last, |mut b: ResMut<Bench>| b.main = b.main_start.map_or(0.0, |t| t.elapsed().as_secs_f32()));
+        // How long PostUpdate takes to get transforms propagated: Bevy's
+        // parallel propagation sometimes stalls for tens of ms (counted as
+        // "stalls"; see --features trace for a full system trace).
+        let mark = |k: usize| move |mut b: ResMut<Bench>| b.marks[k] = b.main_start.map_or(0.0, |t| t.elapsed().as_secs_f32());
+        app.add_systems(PostUpdate, mark(0).before(bevy::transform::TransformSystems::Propagate));
+        app.add_systems(PostUpdate, mark(1).after(bevy::transform::TransformSystems::Propagate));
     }
     // --bench-slash SECS: slash back and forth across fresh ground (at the
     // --str given), then print frame-time stats and where the time went.
@@ -163,15 +172,35 @@ struct Bench {
     /// Frame times (s) while standing still after loading, then while flying.
     still: Vec<f32>,
     flying: Vec<f32>,
+    /// Frames whose transform propagation took over 8 ms.
+    stalls: usize,
+    /// When this frame's main schedule began, and how long the last one took.
+    main_start: Option<std::time::Instant>,
+    main: f32,
+    /// Into the frame (s): PostUpdate under way, transforms propagated.
+    marks: [f32; 2],
 }
 
-/// Wait 4 s for the world to load, measure 3 s standing, then fly at 15 m/s.
-fn bench(time: Res<Time>, mut b: ResMut<Bench>, mut players: Query<(&mut FirstPerson, &mut Transform)>, mut exit: MessageWriter<AppExit>) {
+/// Wait 4 s for the world to load, measure 3 s standing, then fly at 15 m/s
+/// (`--bench-speed M`: at M m/s, e.g. 6 for a sprint) a few meters over the
+/// ground. Frames over 25 ms are logged with where their time went.
+fn bench(time: Res<Time>, mut b: ResMut<Bench>, terrain: Res<Terrain>, mut players: Query<(&mut FirstPerson, &mut Transform)>, mut exit: MessageWriter<AppExit>) {
     let Some((mut fp, mut tf)) = players.iter_mut().find(|(p, _)| p.placed) else { return };
     let dt = time.delta_secs();
     b.timer += dt;
     if b.timer < 4.0 {
         return;
+    }
+    if b.still.is_empty() {
+        facet::profile::enable();
+    }
+    facet::profile::end_frame();
+    let propagate = b.marks[1] - b.marks[0];
+    if propagate > 0.008 {
+        b.stalls += 1;
+    }
+    if dt > 0.025 {
+        println!("SPIKE {:.1} ms (main schedule {:.1} ms, transforms {:.1} ms) at {:.2} s; last frame: {}", dt * 1e3, b.main * 1e3, propagate * 1e3, b.timer - 4.0, facet::profile::last_frame());
     }
     if b.timer < 7.0 {
         b.still.push(dt);
@@ -180,7 +209,11 @@ fn bench(time: Res<Time>, mut b: ResMut<Bench>, mut players: Query<(&mut FirstPe
     fp.flying = true;
     fp.velocity = Vec3::ZERO;
     let fwd = Quat::from_rotation_y(fp.yaw) * Vec3::NEG_Z;
-    tf.translation += fwd * 15.0 * dt;
+    tf.translation += fwd * arg("--bench-speed").unwrap_or(15.0) * dt;
+    // Skim the ground, as walking would.
+    if let Some(hit) = terrain.raycast(tf.translation + Vec3::Y * 60.0, Vec3::NEG_Y, 200.0) {
+        tf.translation.y += (hit.point.y.max(1.2) + 1.0 - tf.translation.y) * (5.0 * dt).min(1.0);
+    }
     b.flying.push(dt);
     if b.timer > 7.0 + b.secs {
         let stats = |name: &str, v: &[f32]| {
@@ -192,6 +225,8 @@ fn bench(time: Res<Time>, mut b: ResMut<Bench>, mut players: Query<(&mut FirstPe
         };
         stats("still", &b.still);
         stats("flying", &b.flying);
+        println!("BENCH transform stalls (> 8 ms): {}; frames over 25 ms: {}", b.stalls, b.still.iter().chain(&b.flying).filter(|&&t| t > 0.025).count());
+        print!("{}", facet::profile::report(b.still.len() + b.flying.len()));
         exit.write(AppExit::Success);
     }
 }

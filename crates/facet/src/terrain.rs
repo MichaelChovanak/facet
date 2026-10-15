@@ -11,11 +11,16 @@
 //!                     (lod 0) and generate+mesh tasks (coarse), nearest first
 //!   2. `finish_gen`   collect generated lod-0 chunks and mark them dirty
 //!   3. `start_meshing` start a mesh task for each dirty lod-0 chunk
-//!   4. `finish_mesh`  swap finished lod-0 meshes in + collision set
-//!   5. `finish_coarse` swap finished coarse meshes in
-//!   6. `finish_colliders` collision-only rebuilds for chunks the player
+//!   4. `finish_mesh`  collect finished lod-0 meshes (+ collision set)
+//!   5. `finish_coarse` collect finished coarse meshes
+//!   6. `upload`       swap finished meshes in, nearest first, at most
+//!                     `TerrainConfig::upload_budget` vertices a frame (a
+//!                     dozen new chunks at once stall the GPU upload for a
+//!                     frame); a remesh of a chunk already on screen (an
+//!                     edit) always goes straight in
+//!   7. `finish_colliders` collision-only rebuilds for chunks the player
 //!                     walked close to
-//!   7. `retire`       drop the previous layout's meshes once the new one is
+//!   8. `retire`       drop the previous layout's meshes once the new one is
 //!                     built (so moving never opens holes)
 //!
 //! Generation and meshing both run on the async compute pool. A chunk's
@@ -23,6 +28,7 @@
 //! stale is discarded, so fast edits never show an outdated mesh.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
@@ -43,6 +49,28 @@ pub struct Slot {
     pub version: u64,
     /// Edited chunks are kept forever; pristine ones regenerate on demand.
     pub edited: bool,
+    /// `has_surface` as of a version: (version << 1) | answer, or `u64::MAX`.
+    surface: AtomicU64,
+}
+
+impl Slot {
+    fn new(data: Arc<ChunkData>, version: u64, edited: bool) -> Self {
+        Self { data, version, edited, surface: AtomicU64::new(u64::MAX) }
+    }
+
+    /// Can the surface pass through it? Remembered per version: answering
+    /// "no" for a solid chunk means scanning all ~36k samples, and the
+    /// streaming layout asks it of every chunk each time the player crosses
+    /// into a new one.
+    pub fn has_surface(&self) -> bool {
+        let known = self.surface.load(Ordering::Relaxed);
+        if known != u64::MAX && known >> 1 == self.version {
+            return known & 1 == 1;
+        }
+        let surface = self.data.has_surface();
+        self.surface.store(self.version << 1 | surface as u64, Ordering::Relaxed);
+        surface
+    }
 }
 
 #[derive(Resource)]
@@ -212,10 +240,11 @@ impl Terrain {
     fn insert_generated(&mut self, c: IVec3, data: ChunkData) {
         let version = self.next_version;
         self.next_version += 1;
-        if data.has_surface() {
+        let slot = Slot::new(Arc::new(data), version, false);
+        if slot.has_surface() {
             self.dirty.insert(c);
         }
-        self.chunks.insert(c, Slot { data: Arc::new(data), version, edited: false });
+        self.chunks.insert(c, slot);
     }
 }
 
@@ -234,6 +263,9 @@ pub struct TerrainConfig {
     pub collision_distance: f32,
     pub max_gen_tasks: usize,
     pub max_mesh_tasks: usize,
+    /// Most mesh vertices uploaded in one frame for newly streamed chunks
+    /// (edits always go straight in).
+    pub upload_budget: usize,
     /// Coarsest level of detail (each level halves the sample density).
     pub lod_levels: u8,
     /// A chunk splits into finer ones while closer than this many of its
@@ -250,6 +282,7 @@ impl Default for TerrainConfig {
             collision_distance: 24.0,
             max_gen_tasks: 32,
             max_mesh_tasks: 32,
+            upload_budget: 60_000,
             lod_levels: 3,
             lod_split: 3.0,
         }
@@ -296,6 +329,18 @@ struct Jobs {
     retiring: Vec<Entity>,
     retiring_for: f32,
     anchor: Option<IVec3>,
+    /// Finished meshes waiting for their turn to upload.
+    uploads: Vec<Upload>,
+}
+
+/// A finished chunk mesh, waiting to be swapped in.
+struct Upload {
+    key: ChunkKey,
+    /// The lod-0 data version it was meshed from (coarse: 0).
+    version: u64,
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
 }
 
 impl Jobs {
@@ -304,7 +349,8 @@ impl Jobs {
             && self.queue_coarse.is_empty()
             && self.generating.is_empty()
             && self.coarse.is_empty()
-            && self.mesh.is_empty())
+            && self.mesh.is_empty()
+            && self.uploads.is_empty())
     }
 }
 
@@ -326,7 +372,7 @@ impl Plugin for TerrainPlugin {
             .add_systems(Startup, setup_material)
             .add_systems(
                 Update,
-                (stream, finish_gen, start_meshing, finish_mesh, finish_coarse, finish_colliders, retire)
+                (stream, finish_gen, start_meshing, finish_mesh, finish_coarse, upload, finish_colliders, retire)
                     .chain()
                     .in_set(TerrainSet),
             );
@@ -450,8 +496,12 @@ fn stream(
 
 /// Recompute the wanted layout after the anchor moved.
 fn relayout(terrain: &mut Terrain, jobs: &mut Jobs, config: &TerrainConfig, anchor: Vec3) {
+    let _t = crate::profile::scope("terrain: relayout");
     let voxel = terrain.voxel_size();
-    let keys = layout(anchor, voxel, config);
+    let keys = {
+        let _t = crate::profile::scope("relayout: layout");
+        layout(anchor, voxel, config)
+    };
     let want0: HashSet<IVec3> = keys.iter().filter(|k| k.lod == 0).map(|k| k.pos).collect();
     let want_coarse: HashSet<ChunkKey> = keys.iter().filter(|k| k.lod > 0).copied().collect();
 
@@ -482,12 +532,15 @@ fn relayout(terrain: &mut Terrain, jobs: &mut Jobs, config: &TerrainConfig, anch
         }
     }
     // Edited chunks kept in memory need meshes again once back in the layout.
+    let _b = crate::profile::scope("relayout: back");
     let back: Vec<IVec3> = want0
         .iter()
         .copied()
-        .filter(|c| terrain.chunks.get(c).is_some_and(|s| s.data.has_surface()) && !jobs.entities.contains_key(&ChunkKey { lod: 0, pos: *c }))
+        .filter(|c| terrain.chunks.get(c).is_some_and(|s| s.has_surface()) && !jobs.entities.contains_key(&ChunkKey { lod: 0, pos: *c }))
         .collect();
     terrain.dirty.extend(back);
+    drop(_b);
+    let _q = crate::profile::scope("relayout: queues");
 
     // Queues, nearest last (they're popped from the back).
     let dist0 = |c: &IVec3| box_distance(anchor, c.as_vec3() * span(voxel, 0), span(voxel, 0));
@@ -500,6 +553,8 @@ fn relayout(terrain: &mut Terrain, jobs: &mut Jobs, config: &TerrainConfig, anch
     jobs.queue_coarse = queue_coarse;
     jobs.want0 = want0;
     jobs.want_coarse = want_coarse;
+    drop(_q);
+    let _c = crate::profile::scope("relayout: colliders");
 
     // Collision triangles: keep only near the anchor, rebuild ones that just
     // came close (no re-render needed).
@@ -512,7 +567,7 @@ fn relayout(terrain: &mut Terrain, jobs: &mut Jobs, config: &TerrainConfig, anch
         .iter()
         .filter(|(c, s)| {
             near(**c, center, cr)
-                && s.data.has_surface()
+                && s.has_surface()
                 && !terrain.colliders.contains_key(*c)
                 && !terrain.dirty.contains(*c)
                 && !jobs.mesh.contains_key(*c)
@@ -671,14 +726,7 @@ fn spawn_chunk(
         .id()
 }
 
-fn finish_mesh(
-    mut commands: Commands,
-    mut terrain: ResMut<Terrain>,
-    mut jobs: ResMut<Jobs>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    material: Res<TerrainMaterial>,
-    config: Res<TerrainConfig>,
-) {
+fn finish_mesh(mut commands: Commands, mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: Res<TerrainConfig>) {
     let _t = crate::profile::scope("terrain: finish_mesh");
     let center = jobs.anchor.unwrap_or_default();
     let cr = config.collision_radius(terrain.voxel_size());
@@ -694,18 +742,16 @@ fn finish_mesh(
             continue; // stale: a newer edit is already queued
         }
         let key = ChunkKey { lod: 0, pos: c };
-        if let Some(e) = jobs.entities.remove(&key) {
-            commands.entity(e).despawn();
-        }
         jobs.colliders.remove(&c); // this result supersedes any collider-only task
         if chunk_mesh.is_empty() {
+            if let Some(e) = jobs.entities.remove(&key) {
+                commands.entity(e).despawn();
+            }
             terrain.colliders.remove(&c);
             continue;
         }
-        let _m = crate::profile::scope("terrain: chunk uploaded");
         let ChunkMesh { positions, normals, colors, triangles } = chunk_mesh;
-        let e = spawn_chunk(&mut commands, &mut meshes, &material, key, positions, normals, colors);
-        jobs.entities.insert(key, e);
+        jobs.queue_upload(Upload { key, version, positions, normals, colors });
         if near(c, center, cr) {
             terrain.colliders.insert(c, Arc::new(triangles));
         } else {
@@ -714,7 +760,7 @@ fn finish_mesh(
     }
 }
 
-fn finish_coarse(mut commands: Commands, mut jobs: ResMut<Jobs>, mut meshes: ResMut<Assets<Mesh>>, material: Res<TerrainMaterial>) {
+fn finish_coarse(mut jobs: ResMut<Jobs>) {
     let _t = crate::profile::scope("terrain: finish_coarse");
     let mut done = Vec::new();
     for (key, task) in jobs.coarse.iter_mut() {
@@ -728,8 +774,64 @@ fn finish_coarse(mut commands: Commands, mut jobs: ResMut<Jobs>, mut meshes: Res
             continue;
         }
         let ChunkMesh { positions, normals, colors, .. } = chunk_mesh;
-        let e = spawn_chunk(&mut commands, &mut meshes, &material, key, positions, normals, colors);
-        if let Some(old) = jobs.entities.insert(key, e) {
+        jobs.queue_upload(Upload { key, version: 0, positions, normals, colors });
+    }
+}
+
+impl Jobs {
+    /// Queue a finished mesh (replacing any older one for the same chunk).
+    fn queue_upload(&mut self, upload: Upload) {
+        self.uploads.retain(|u| u.key != upload.key);
+        self.uploads.push(upload);
+    }
+}
+
+/// Swap finished meshes in: remeshes of chunks already on screen (edits)
+/// at once, newly streamed ones nearest first within the vertex budget.
+fn upload(
+    mut commands: Commands,
+    terrain: Res<Terrain>,
+    mut jobs: ResMut<Jobs>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<TerrainMaterial>,
+    config: Res<TerrainConfig>,
+    anchors: Query<&GlobalTransform, With<StreamAnchor>>,
+) {
+    let _t = crate::profile::scope("terrain: upload");
+    if jobs.uploads.is_empty() {
+        return;
+    }
+    let jobs = &mut *jobs;
+    // Drop what's no longer wanted, or meshed from data that's since changed.
+    let (want0, want_coarse) = (&jobs.want0, &jobs.want_coarse);
+    jobs.uploads.retain(|u| {
+        if u.key.lod == 0 {
+            want0.contains(&u.key.pos) && terrain.chunks.get(&u.key.pos).is_some_and(|s| s.version == u.version)
+        } else {
+            want_coarse.contains(&u.key)
+        }
+    });
+    // Nearest last (popped from the back).
+    let anchor = anchors.iter().next().map_or(Vec3::ZERO, |a| a.translation());
+    let voxel = terrain.voxel_size();
+    let dist = |k: &ChunkKey| box_distance(anchor, k.pos.as_vec3() * span(voxel, k.lod), span(voxel, k.lod));
+    jobs.uploads.sort_by(|a, b| {
+        // Edits first of all, then by distance.
+        let edit = |u: &Upload| u.key.lod == 0 && jobs.entities.contains_key(&u.key);
+        edit(a).cmp(&edit(b)).then(dist(&b.key).total_cmp(&dist(&a.key)))
+    });
+    let mut spent = 0;
+    while let Some(u) = jobs.uploads.last() {
+        let edit = u.key.lod == 0 && jobs.entities.contains_key(&u.key);
+        // Always at least one a frame, so a huge mesh can't block the queue.
+        if !edit && spent > 0 && spent + u.positions.len() > config.upload_budget {
+            break;
+        }
+        let u = jobs.uploads.pop().unwrap();
+        spent += u.positions.len();
+        let _m = crate::profile::scope("terrain: chunk uploaded #");
+        let e = spawn_chunk(&mut commands, &mut meshes, &material, u.key, u.positions, u.normals, u.colors);
+        if let Some(old) = jobs.entities.insert(u.key, e) {
             commands.entity(old).despawn();
         }
     }
@@ -754,6 +856,7 @@ fn finish_colliders(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
 /// Despawn the previous layout's meshes once the new layout is built (or
 /// after a couple of seconds, so a long backlog can't keep them forever).
 fn retire(mut commands: Commands, time: Res<Time>, mut jobs: ResMut<Jobs>) {
+    let _t = crate::profile::scope("terrain: retire");
     if jobs.retiring.is_empty() {
         return;
     }

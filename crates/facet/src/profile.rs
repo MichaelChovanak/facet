@@ -13,6 +13,8 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 struct Stats {
     /// This frame's time so far (s).
     frame: f64,
+    /// Calls this frame.
+    frame_calls: u64,
     total: f64,
     worst: f64,
     calls: u64,
@@ -38,6 +40,7 @@ impl Drop for Scope {
         let s = stats.get_or_insert_with(HashMap::new).entry(name).or_default();
         s.frame += dt;
         s.calls += 1;
+        s.frame_calls += 1;
     }
 }
 
@@ -53,8 +56,8 @@ pub fn end_frame() {
     let mut stats = STATS.lock().unwrap();
     let mut last = String::new();
     for (name, s) in stats.get_or_insert_with(HashMap::new).iter() {
-        if s.frame > 0.0005 {
-            last += &format!("{name} {:.1}, ", s.frame * 1e3);
+        if s.frame > 0.0005 || (s.frame_calls > 1 && name.ends_with('#')) {
+            last += &format!("{name} {:.1} ({}), ", s.frame * 1e3, s.frame_calls);
         }
     }
     *LAST.lock().unwrap() = last;
@@ -62,6 +65,7 @@ pub fn end_frame() {
         s.total += s.frame;
         s.worst = s.worst.max(s.frame);
         s.frame = 0.0;
+        s.frame_calls = 0;
     }
 }
 
