@@ -501,7 +501,7 @@ fn spawn_player(mut commands: Commands) {
         });
 }
 
-/// A few villagers wandering about, and slimes a little farther out.
+/// A few wild slimes a little way out.
 fn spawn_creatures(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -614,18 +614,8 @@ fn spawn_creatures(
         });
         return;
     }
-    // Villagers carry swords and spears or fight bare-handed, and go after
-    // slimes that come close.
-    for (i, (x, z)) in [(-3.0, -6.0), (2.5, -7.0), (5.0, -4.5), (-6.0, -3.5), (0.5, -10.0)].into_iter().enumerate() {
-        let look = facet::human::HumanLook::random(&mut rng);
-        let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 + z), look, 6.0, i as u32 + 1);
-        use facet::combat::WeaponKind;
-        let weapon = [WeaponKind::Sword, WeaponKind::Spear, WeaponKind::Fists][i % 3];
-        facet::human::arm_human(&mut commands, e, &humans, weapon, i as u32 + 1);
-        // Fighters: stronger and hardier than the average villager.
-        let fighter = Stats::new(13, 10, 12);
-        commands.entity(e).insert((fighter, Health::full(fighter.max_health())));
-    }
+    // A few wild slimes about (the first the Core can learn). Humans come
+    // as raiders.
     for (i, (x, z, size)) in [(-4.0, -15.0, 1.0), (5.0, -17.0, 0.8), (11.0, -11.0, 1.25)].into_iter().enumerate() {
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0 + x, 60.0, z0 + z), size, i as u32 + 101);
     }
