@@ -9,7 +9,7 @@
 //!   Domain (WASD / Space / Ctrl, Shift faster) while the Avatar stands
 //!   idle; C again to go back. `--oversee` starts there (with `--seat`).
 //!   There each mob's respawn point shows as a white outline of it
-//!   (through walls), and the Core has its own hotbar (1-4): LMB on a point
+//!   (through walls), and the Core has its own hotbar (1-5): LMB on a point
 //!   picks it up into the Core (the mob lives on, but won't regrow while
 //!   it's held), RMB sets a held point of the selected kind down where you
 //!   look, inside the Domain: its mob guards there and regrows there.
@@ -50,6 +50,7 @@ impl Plugin for DungeonUiPlugin {
             .add_systems(Startup, (spawn_core_hud, spawn_core_bar, outlines_on_top))
             .add_systems(Update, (overseer_hands, show_core_bar).chain().after(oversee_input))
             .add_systems(PostStartup, spawn_spike_post)
+            .add_systems(Update, spawn_zoo)
             .add_systems(Last, bench_horde.run_if(|| arg_f32("--bench-horde").is_some()))
             .add_systems(Update, (seat_at_start, core_input, oversee_input, shatter, notices, core_hud).chain().after(TerrainSet));
     }
@@ -93,6 +94,44 @@ fn spawn_core_hud(mut commands: Commands) {
         TextLayout::justify(Justify::Center),
         Node { position_type: PositionType::Absolute, top: percent(30), width: percent(100), justify_content: JustifyContent::Center, ..default() },
     ));
+}
+
+/// --zoo: a wolf and a bat ahead of the camera, standing for their
+/// portraits (with --spike: hunting the post instead).
+fn spawn_zoo(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    beasts: Res<facet::beast::BeastAssets>,
+    terrain: Res<Terrain>,
+    players: Query<&FirstPerson>,
+    mut done: Local<bool>,
+) {
+    if *done || !std::env::args().any(|a| a == "--zoo") || !players.iter().any(|p| p.placed) {
+        return;
+    }
+    let (x0, z0) = (arg_f32("--x").unwrap_or(0.0), arg_f32("--z").unwrap_or(0.0));
+    let ground = |x: f32, z: f32| terrain.raycast(Vec3::new(x, 120.0, z), Vec3::NEG_Y, 300.0).map(|h| h.point);
+    let (Some(w), Some(b)) = (ground(x0 - 0.9, z0 - 3.2), ground(x0 + 1.1, z0 - 3.0)) else { return };
+    *done = true;
+    let hunting = std::env::args().any(|a| a == "--spike");
+    let wolf = facet::beast::spawn_wolf(&mut commands, &mut meshes, &beasts, w, 1.0, 3, false);
+    let bat = facet::beast::spawn_bat(&mut commands, &mut meshes, &beasts, b + Vec3::Y * 1.3, 1.4, 5, false);
+    commands.queue(move |world: &mut World| {
+        for e in [wolf, bat] {
+            if let Some(mut beast) = world.get_mut::<facet::beast::Beast>(e) {
+                if !hunting {
+                    beast.aggro = 0.0;
+                }
+            }
+        }
+        if let Some(mut c) = world.get_mut::<facet::creature::Creature>(wolf) {
+            if !hunting {
+                c.pause = 1e9;
+                // Side-on to the camera.
+                c.yaw = -std::f32::consts::FRAC_PI_2;
+            }
+        }
+    });
 }
 
 /// --spike (with --duel): a training post beside the duel slime, on the
@@ -332,14 +371,14 @@ fn spawn_core_bar(mut commands: Commands) {
                 position_type: PositionType::Absolute,
                 bottom: px(12),
                 left: percent(50),
-                margin: UiRect::left(px(-(SLOT + 6.0) * HOTBAR as f32 * 0.5)),
+                margin: UiRect::left(px(-(SLOT + 6.0) * Species::ALL.len() as f32 * 0.5)),
                 column_gap: px(6),
                 ..default()
             },
             Visibility::Hidden,
         ))
         .with_children(|bar| {
-            for i in 0..HOTBAR {
+            for i in 0..Species::ALL.len() {
                 bar.spawn((
                     CoreSlot(i),
                     Text::new(""),
@@ -400,7 +439,7 @@ fn overseer_hands(
         return;
     }
     let Ok((core, ctf)) = cores.single() else { return };
-    for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4].into_iter().enumerate() {
+    for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5].into_iter().enumerate() {
         if keys.just_pressed(key) {
             hand.selected = i;
         }
@@ -408,8 +447,11 @@ fn overseer_hands(
     let eye = overseer.at;
     let look = Quat::from_euler(EulerRot::YXZ, overseer.yaw, overseer.pitch, 0.0) * Vec3::NEG_Z;
     // The size a mob of the kind stands, to outline at its point.
+    // (radius, how high its middle is): a bat hangs in the air over its point.
     let body = |s: Species| match s {
         Species::Slime => (0.42 * dungeon::MOB_SLIME_SIZE, 0.3 * dungeon::MOB_SLIME_SIZE),
+        Species::Wolf => (0.42, 0.6),
+        Species::Bat => (0.35, 1.8),
         Species::Human => (0.3, 0.9),
     };
     // The point in the crosshair: nearest along the look that it passes close to.
@@ -523,6 +565,8 @@ fn notices(
             facet::waves::Special::Raid => continue,
             facet::waves::Special::Swarm => format!("A swarm! {} slimes pour in from one side.", w.count),
             facet::waves::Special::Giant => if w.count == 1 { "A giant slime comes for the Core.".to_string() } else { format!("{} giant slimes come for the Core.", w.count) },
+            facet::waves::Special::Pack => format!("A wolf pack! {} wolves, led by a big one.", w.count),
+            facet::waves::Special::Bats => format!("A cloud of {} bats!", w.count),
         };
         notices.banner = Some((text, 3.0));
     }

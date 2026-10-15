@@ -109,15 +109,19 @@ impl Core {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Species {
     Slime,
+    Wolf,
+    Bat,
     Human,
 }
 
 impl Species {
-    pub const ALL: [Species; 2] = [Species::Slime, Species::Human];
+    pub const ALL: [Species; 4] = [Species::Slime, Species::Wolf, Species::Bat, Species::Human];
 
     pub fn name(self) -> &'static str {
         match self {
             Species::Slime => "Slime",
+            Species::Wolf => "Wolf",
+            Species::Bat => "Bat",
             Species::Human => "Human",
         }
     }
@@ -126,6 +130,8 @@ impl Species {
     pub fn imprint_after(self) -> u32 {
         match self {
             Species::Slime => 5,
+            Species::Wolf => 4,
+            Species::Bat => 6,
             Species::Human => 5,
         }
     }
@@ -134,13 +140,23 @@ impl Species {
     pub fn cost(self) -> f32 {
         match self {
             Species::Slime => 10.0,
+            Species::Wolf => 18.0,
+            Species::Bat => 8.0,
             Species::Human => 40.0,
         }
     }
 
-    /// Can the Core grow it yet? (Humans: not in this slice.)
+    /// Can the Core grow it yet? (Humans: not yet.)
     pub fn growable(self) -> bool {
-        self == Species::Slime
+        self != Species::Human
+    }
+
+    /// What a beast of this kind is.
+    pub fn of_beast(kind: crate::beast::BeastKind) -> Species {
+        match kind {
+            crate::beast::BeastKind::Wolf => Species::Wolf,
+            crate::beast::BeastKind::Bat => Species::Bat,
+        }
     }
 }
 
@@ -429,7 +445,7 @@ impl Plugin for DungeonPlugin {
             .add_message::<CoreShattered>()
             .add_systems(Startup, spawn_core)
             .add_systems(Update, (carry, bloom, wither, float_core, drift_motes, fly_wisps, regrow).chain())
-            .add_systems(PostUpdate, (fallen_mobs, absorb, bitten_through).chain().after(DamageSet).before(crate::human::fall_apart).before(crate::slime::burst_dead));
+            .add_systems(PostUpdate, (fallen_mobs, absorb, bitten_through).chain().after(DamageSet).before(crate::human::fall_apart).before(crate::slime::burst_dead).before(crate::beast::beasts_die));
     }
 }
 
@@ -613,6 +629,7 @@ fn absorb(
     avatars: Query<&GlobalTransform, With<FirstPerson>>,
     slimes: Query<&Slime, Without<Mob>>,
     humans: Query<(), (With<Human>, Without<Mob>)>,
+    beasts: Query<&crate::beast::Beast, Without<Mob>>,
     mut essence: ResMut<Essence>,
     mut absorbed: MessageWriter<Absorbed>,
     assets: Option<Res<DungeonAssets>>,
@@ -622,6 +639,9 @@ fn absorb(
     for d in died.read() {
         let (species, worth) = if let Ok(s) = slimes.get(d.entity) {
             (Species::Slime, 10.0 * s.size)
+        } else if let Ok(b) = beasts.get(d.entity) {
+            let s = Species::of_beast(b.kind);
+            (s, if s == Species::Wolf { 15.0 * b.size } else { 6.0 })
         } else if humans.get(d.entity).is_ok() {
             (Species::Human, 20.0)
         } else {
@@ -686,11 +706,13 @@ fn regrow(
     mut essence: ResMut<Essence>,
     cores: Query<(&Core, &Transform)>,
     mut guards: Query<&mut crate::creature::Creature, With<Mob>>,
+    mut fliers: Query<&mut crate::beast::Beast, (With<Mob>, Without<crate::creature::Creature>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     slimes: Option<Res<SlimeAssets>>,
+    beasts: Option<Res<crate::beast::BeastAssets>>,
     mut n: Local<u32>,
 ) {
-    let (Some((core, ctf)), Some(slimes)) = (cores.iter().next(), slimes) else { return };
+    let (Some((core, ctf)), Some(slimes), Some(beasts)) = (cores.iter().next(), slimes, beasts) else { return };
     let dt = time.delta_secs();
     for place in &mut brood.places {
         // A living mob guards round its point (wherever that's been moved).
@@ -701,6 +723,10 @@ fn regrow(
                     c.wander_radius = 0.0;
                     c.target = None;
                 }
+            }
+            // (A flier hangs about over its point.)
+            if let (Some(post), Ok(mut b)) = (place.post, fliers.get_mut(mob)) {
+                b.home = post;
             }
             continue;
         }
@@ -728,12 +754,27 @@ fn regrow(
         let at = place.post.unwrap_or(core.seat) + Vec3::Y * 0.5;
         let _ = ctf;
         let seed = 7000 + *n;
-        let e = crate::slime::spawn_slime_in(&mut commands, &mut meshes, &slimes, slimes.mob_jelly.clone(), at, MOB_SLIME_SIZE, seed);
-        // Waits at its point (it goes back there when there's nothing to hunt).
-        let mut c = crate::creature::Creature::new(place.post.unwrap_or(core.seat), 0.0, 1.0, seed);
-        c.driven = true;
-        c.pause = 0.5;
-        commands.entity(e).insert((c, Mob { species: place.species }));
+        let home = place.post.unwrap_or(core.seat);
+        let e = match place.species {
+            Species::Wolf => {
+                let e = crate::beast::spawn_wolf(&mut commands, &mut meshes, &beasts, at, 1.0, seed, true);
+                // Waits at its point (it goes back there when there's nothing to hunt).
+                let mut c = crate::creature::Creature::new(home, 0.0, 4.2, seed);
+                c.pause = 0.5;
+                commands.entity(e).insert(c);
+                e
+            }
+            Species::Bat => crate::beast::spawn_bat(&mut commands, &mut meshes, &beasts, home + Vec3::Y * 1.5, 1.4, seed, true),
+            _ => {
+                let e = crate::slime::spawn_slime_in(&mut commands, &mut meshes, &slimes, slimes.mob_jelly.clone(), at, MOB_SLIME_SIZE, seed);
+                let mut c = crate::creature::Creature::new(home, 0.0, 1.0, seed);
+                c.driven = true;
+                c.pause = 0.5;
+                commands.entity(e).insert(c);
+                e
+            }
+        };
+        commands.entity(e).insert(Mob { species: place.species });
         place.mob = Some(e);
     }
 }
@@ -902,6 +943,7 @@ mod tests {
     fn a_fallen_mob_gives_most_of_its_cost_back_and_grows_again() {
         let (mut app, _) = world(true);
         app.world_mut().insert_resource(SlimeAssets { jelly: Handle::default(), mob_jelly: Handle::default(), core: Handle::default() });
+        app.world_mut().insert_resource(crate::beast::BeastAssets { material: Handle::default(), mob_material: Handle::default() });
         {
             let mut e = app.world_mut().resource_mut::<Essence>();
             for _ in 0..Species::Slime.imprint_after() {

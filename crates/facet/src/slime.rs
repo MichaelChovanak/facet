@@ -40,9 +40,8 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-use crate::combat::{CombatHit, Foe, Hittable};
-use crate::dungeon::{Core, Mob};
-use crate::human::Human;
+use crate::combat::{CombatHit, Hittable};
+use crate::dungeon::Mob;
 use crate::creature::{Creature, CreatureSet};
 use crate::debris::Burst;
 use crate::lowpoly::MeshBuilder;
@@ -414,48 +413,17 @@ fn slime_burst(at: Vec3, size: f32) -> Burst {
 }
 
 /// A mob this close to its respawn point (m) is home.
-const HOME_SLACK: f32 = 0.7;
+pub const HOME_SLACK: f32 = 0.7;
 
-/// Something a slime might go after.
-struct Quarry {
-    entity: Entity,
-    at: Vec3,
-    /// A mob of the Core (wild slimes' prey), or a wild thing (mobs' prey).
-    mob: bool,
-}
-
-/// Creep toward the nearest prey in range; otherwise wander. Wild slimes
-/// hunt the player and the Core's mobs; mobs hunt wild slimes and humans
-/// inside the Domain (leashed to it).
-#[allow(clippy::type_complexity)]
-fn slime_ai(
-    mut slimes: Query<(&mut Slime, &mut Creature, &Transform, Has<Mob>)>,
-    players: Query<(Entity, &Transform, &FirstPerson)>,
-    others: Query<(Entity, &GlobalTransform, Has<Mob>, Has<Foe>, Has<Human>), (With<Health>, With<Hittable>)>,
-    cores: Query<(Entity, &Core, &Transform), Without<Slime>>,
-) {
-    let quarry: Vec<Quarry> = others
-        .iter()
-        .filter(|(_, _, mob, foe, human)| *mob || *foe || *human)
-        .map(|(entity, tf, mob, _, _)| Quarry { entity, at: tf.translation(), mob })
-        .collect();
-    let player = players.iter().next().filter(|(_, _, fp)| !fp.flying).map(|(e, tf, _)| (e, tf.translation));
-    let domain = cores.iter().next().filter(|(_, c, _)| c.seated).map(|(_, c, tf)| (tf.translation, c.domain()));
-    // A seated or loose Core is there to be eaten (it hovers: aim under it).
-    let core = cores.iter().next().filter(|(_, c, _)| c.seated || c.loose).map(|(e, c, _)| (e, c.seat));
+/// Creep toward the nearest prey in range (`hunt`); otherwise wander. A mob
+/// with nothing to hunt goes back to its respawn point and waits.
+fn slime_ai(mut slimes: Query<(&mut Slime, &mut Creature, &Transform, Has<Mob>)>, hunting: crate::hunt::Hunting) {
+    let hunt = hunting.survey();
     for (mut slime, mut c, tf, mob) in &mut slimes {
         let here = tf.translation;
-        let near = |q: &(Entity, Vec3)| q.1.distance(here) < slime.aggro_range;
-        let prey = if mob {
-            // Wild things inside the Domain.
-            let inside = |p: Vec3| domain.is_some_and(|(at, r)| at.distance(p) <= r + 1.0);
-            quarry.iter().filter(|q| !q.mob && inside(q.at)).map(|q| (q.entity, q.at)).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
-        } else {
-            quarry.iter().filter(|q| q.mob).map(|q| (q.entity, q.at)).chain(player).chain(core).filter(near).min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
-        };
+        let prey = hunt.prey(here, mob, slime.aggro_range);
         slime.prey = prey.map(|(e, _)| e);
-        // Head for a spot just short of it, not into it. A mob with nothing
-        // to go after goes back to its respawn point (its home) and waits.
+        // Head for a spot just short of it, not into it.
         c.chase = prey.map(|(_, p)| {
             let away = (here - p).with_y(0.0).normalize_or(Vec3::Z);
             p + away * (0.5 + 0.45 * slime.size)

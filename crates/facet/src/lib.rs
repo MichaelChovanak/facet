@@ -20,7 +20,9 @@
 //! - `palette`    material colors
 //! - `creature`   shared movement for things that walk the terrain
 //! - `human`      procedural low-poly humans + walk cycle
+//! - `hunt`       who hunts whom (wild things vs the Core's mobs)
 //! - `slime`      slime enemy, re-meshed live with marching cubes
+//! - `beast`      wolves and bats
 //! - `lowpoly`    faceted mesh-building toolkit
 //! - `combat`     sword / spear / bow steered by a mouse-driven hand (from ABYSS)
 //! - `armed`      humans wielding the same weapons, driven by a small brain
@@ -35,6 +37,7 @@
 
 pub mod armed;
 pub mod atmosphere;
+pub mod beast;
 pub mod combat;
 pub mod creature;
 pub mod debris;
@@ -42,6 +45,7 @@ pub mod dungeon;
 pub mod field;
 pub mod generate;
 pub mod human;
+pub mod hunt;
 pub mod inventory;
 pub mod lowpoly;
 pub mod mesher;
@@ -102,6 +106,7 @@ impl Plugin for FacetPlugin {
             creature::CreaturePlugin,
             human::HumanPlugin,
             slime::SlimePlugin,
+            beast::BeastPlugin,
             combat::CombatPlugin,
             debris::DebrisPlugin,
             stats::StatsPlugin,
