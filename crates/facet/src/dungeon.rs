@@ -12,9 +12,12 @@
 //!   round the Core, so the Domain itself points the way to it.
 //! - **Kept clear** ([`crowds`]): nothing can be built within `CLEARANCE`
 //!   of the Core (walling it in is fine; burying it isn't).
-//! - **Moving mobs.** From the overseer view the Core can [`stash`] a mob
-//!   into its own inventory (stored places in the [`Brood`]) and [`post`]
-//!   it somewhere else in the Domain: it guards (and regrows at) that spot.
+//! - **Respawn points.** Every mob has a point it regrows at and guards
+//!   round (`Place::post`; a new one's is beside the Core). From the
+//!   overseer view the Core can pick a point up into its own inventory
+//!   ([`stash`]: the mob lives on, but won't regrow if it falls) and [`post`]
+//!   it somewhere else in the Domain (the mob, if alive, moves its guard
+//!   there).
 //! - **Absorb.** Whatever dies inside the Domain, or inside the Avatar's
 //!   **Aura** (`AURA_RADIUS` around whoever carries the Core, or the
 //!   player), flows into the Core: [`Essence`] of its species (wisps stream
@@ -163,9 +166,11 @@ pub struct Place {
     pub mob: Option<Entity>,
     /// Seconds until it can grow back (once it has fallen).
     pub regrow: f32,
-    /// Where it guards and regrows (else at the Core).
+    /// Its respawn point: where it regrows and guards round (set beside
+    /// the Core when it first grows).
     pub post: Option<Vec3>,
-    /// Picked up into the Core's inventory: waiting to be posted.
+    /// The point is picked up into the Core's inventory: the mob lives on,
+    /// but won't regrow until the point is set down again.
     pub stored: bool,
     /// Its Essence has been spent (a fallen mob's must be paid again).
     pub paid: bool,
@@ -182,33 +187,31 @@ impl Brood {
     pub fn count(&self, s: Species) -> (usize, usize) {
         let mine = self.places.iter().filter(|p| p.species == s);
         let alive = mine.clone().filter(|p| p.mob.is_some()).count();
-        let stored = mine.clone().filter(|p| p.stored).count();
-        (alive, mine.count() - alive - stored)
+        let growing = mine.filter(|p| p.mob.is_none() && !p.stored).count();
+        (alive, growing)
     }
 
-    /// How many of a species wait in the Core's inventory.
+    /// How many of a species' respawn points the Core holds.
     pub fn stored(&self, s: Species) -> usize {
         self.places.iter().filter(|p| p.species == s && p.stored).count()
     }
 }
 
-/// Pick a living mob up into the Core's inventory (the caller despawns
-/// it). True if it was one of the brood.
-pub fn stash(brood: &mut Brood, mob: Entity) -> bool {
-    let Some(place) = brood.places.iter_mut().find(|p| p.mob == Some(mob)) else { return false };
-    place.mob = None;
+/// Pick place `i`'s respawn point up into the Core's inventory. Its mob
+/// lives on, but won't regrow while the point is held. True if there was
+/// a point there to take.
+pub fn stash(brood: &mut Brood, i: usize) -> bool {
+    let Some(place) = brood.places.get_mut(i).filter(|p| !p.stored && p.post.is_some()) else { return false };
     place.stored = true;
-    place.regrow = 0.0;
     true
 }
 
-/// Set a stored mob of `species` down at `at`: it grows there at once (it
-/// was already paid for) and guards that spot from now on.
+/// Set a held respawn point of `species` down at `at`: its mob (alive)
+/// guards there from now on, or (fallen) regrows there.
 pub fn post(brood: &mut Brood, species: Species, at: Vec3) -> bool {
     let Some(place) = brood.places.iter_mut().find(|p| p.species == species && p.stored) else { return false };
     place.stored = false;
     place.post = Some(at);
-    place.regrow = 0.0;
     true
 }
 
@@ -675,12 +678,15 @@ fn fallen_mobs(mut died: MessageReader<Died>, mobs: Query<&Mob>, mut brood: ResM
 
 /// Places without a mob grow one at the seated Core once their wait is
 /// over and the Essence is there.
+#[allow(clippy::too_many_arguments)]
 fn regrow(
     mut commands: Commands,
     time: Res<Time>,
+    terrain: Option<Res<crate::terrain::Terrain>>,
     mut brood: ResMut<Brood>,
     mut essence: ResMut<Essence>,
     cores: Query<(&Core, &Transform)>,
+    mut guards: Query<&mut crate::creature::Creature, With<Mob>>,
     mut meshes: ResMut<Assets<Mesh>>,
     slimes: Option<Res<SlimeAssets>>,
     mut n: Local<u32>,
@@ -688,7 +694,18 @@ fn regrow(
     let (Some((core, ctf)), Some(slimes)) = (cores.iter().next(), slimes) else { return };
     let dt = time.delta_secs();
     for place in &mut brood.places {
-        if place.mob.is_some() || place.stored {
+        // A living mob guards round its point (wherever that's been moved).
+        if let Some(mob) = place.mob {
+            if let (Some(post), Ok(mut c)) = (place.post, guards.get_mut(mob)) {
+                if c.home != post {
+                    c.home = post;
+                    c.wander_radius = POST_RADIUS;
+                    c.target = None;
+                }
+            }
+            continue;
+        }
+        if place.stored {
             continue;
         }
         place.regrow = (place.regrow - dt).max(0.0);
@@ -702,16 +719,19 @@ fn regrow(
             place.paid = true;
         }
         *n += 1;
-        // At its post, or dropped from the Core a little to one side.
-        let a = *n as f32 * 2.399;
-        let at = place.post.map_or(ctf.translation + Vec3::new(a.cos(), 0.2, a.sin()) * 1.2, |p| p + Vec3::Y * 0.5);
+        // At its point; a new one's is on the ground a little to one side of the Core.
+        if place.post.is_none() {
+            let a = *n as f32 * 2.399;
+            let beside = core.seat + Vec3::new(a.cos(), 0.0, a.sin()) * 1.8;
+            let ground = terrain.as_ref().and_then(|t| t.raycast(beside + Vec3::Y * 3.0, Vec3::NEG_Y, 8.0)).map_or(beside, |h| h.point);
+            place.post = Some(ground);
+        }
+        let at = place.post.unwrap_or(core.seat) + Vec3::Y * 0.5;
+        let _ = ctf;
         let seed = 7000 + *n;
         let e = crate::slime::spawn_slime_in(&mut commands, &mut meshes, &slimes, slimes.mob_jelly.clone(), at, MOB_SLIME_SIZE, seed);
-        // Guards its post, or the Domain round the Core.
-        let mut c = match place.post {
-            Some(p) => crate::creature::Creature::new(p, POST_RADIUS, 1.0, seed),
-            None => crate::creature::Creature::new(core.seat, core.radius * 0.45, 1.0, seed),
-        };
+        // Guards round its point.
+        let mut c = crate::creature::Creature::new(place.post.unwrap_or(core.seat), POST_RADIUS, 1.0, seed);
         c.driven = true;
         c.pause = 0.5;
         commands.entity(e).insert((c, Mob { species: place.species }));
@@ -782,16 +802,22 @@ mod tests {
     }
 
     #[test]
-    fn a_stashed_mob_waits_in_the_core_and_posting_it_needs_no_more_essence() {
+    fn a_held_respawn_point_keeps_its_mob_alive_but_not_coming_back() {
         let mob = Entity::from_raw_u32(7).unwrap();
-        let mut brood = Brood { places: vec![Place { species: Species::Slime, mob: Some(mob), regrow: 0.0, post: None, stored: false, paid: true }] };
-        assert!(!stash(&mut brood, Entity::from_raw_u32(8).unwrap()), "not one of ours");
-        assert!(stash(&mut brood, mob));
-        assert_eq!((brood.stored(Species::Slime), brood.count(Species::Slime)), (1, (0, 0)));
+        let mut brood = Brood { places: vec![Place { species: Species::Slime, mob: Some(mob), regrow: 0.0, post: Some(Vec3::Z), stored: false, paid: true }] };
+        assert!(!stash(&mut brood, 3), "no such point");
+        assert!(stash(&mut brood, 0));
+        assert!(!stash(&mut brood, 0), "already held");
+        assert_eq!(brood.places[0].mob, Some(mob), "the mob lives on");
+        assert_eq!((brood.stored(Species::Slime), brood.count(Species::Slime)), (1, (1, 0)));
+        // It falls while the point is held: it won't be growing back.
+        brood.places[0].mob = None;
+        assert_eq!(brood.count(Species::Slime), (0, 0));
         assert!(!post(&mut brood, Species::Human, Vec3::X));
         assert!(post(&mut brood, Species::Slime, Vec3::X));
         let p = brood.places[0];
-        assert!(!p.stored && p.paid && p.post == Some(Vec3::X), "grows at its post, already paid for");
+        assert!(!p.stored && p.post == Some(Vec3::X), "regrows at its new point");
+        assert_eq!(brood.count(Species::Slime), (0, 1));
     }
 
     #[test]

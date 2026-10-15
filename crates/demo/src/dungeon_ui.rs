@@ -8,10 +8,11 @@
 //! - C: become the Core (with it seated): the camera flies free inside the
 //!   Domain (WASD / Space / Ctrl, Shift faster) while the Avatar stands
 //!   idle; C again to go back. `--oversee` starts there (with `--seat`).
-//!   There the Core's mobs are outlined in white (through walls), and it
-//!   has its own hotbar (1-4): LMB on a mob picks it up into it, RMB sets
-//!   the selected kind down where you look, inside the Domain: it guards
-//!   (and regrows at) that spot from then on.
+//!   There each mob's respawn point shows as a white outline of it
+//!   (through walls), and the Core has its own hotbar (1-4): LMB on a point
+//!   picks it up into the Core (the mob lives on, but won't regrow while
+//!   it's held), RMB sets a held point of the selected kind down where you
+//!   look, inside the Domain: its mob guards there and regrows there.
 //! - The horde (`facet::waves`) starts once the Core is first seated: the
 //!   run's clock, the horde's size and the next special wave show top left.
 //!   `--time S` starts the clock S seconds in (to try a later stage).
@@ -353,7 +354,8 @@ fn spawn_core_bar(mut commands: Commands) {
 }
 
 /// The Core's hotbar: shown while it looks on; each slot a kind of
-/// creature, how many wait in the Core and how many stand guard.
+/// creature, how many of its respawn points the Core holds and how many of
+/// it are out.
 fn show_core_bar(
     overseer: Res<Overseer>,
     hand: Res<CoreHand>,
@@ -368,7 +370,7 @@ fn show_core_bar(
         **text = match Species::ALL.get(slot.0) {
             Some(&s) => {
                 let (alive, _) = brood.count(s);
-                format!("{}\n{}\n{} held\n{} out", slot.0 + 1, s.name(), brood.stored(s), alive)
+                format!("{}\n{}\n{} points held\n{} out", slot.0 + 1, s.name(), brood.stored(s), alive)
             }
             None => format!("{}", slot.0 + 1),
         };
@@ -376,12 +378,12 @@ fn show_core_bar(
     }
 }
 
-/// While the Core looks on: outline its creatures; LMB picks the one in
-/// the crosshair up into the Core, RMB sets the selected kind down where
-/// you look (inside the Domain); 1-4 pick the kind.
+/// While the Core looks on: outline each mob's respawn point (and a thread
+/// to the mob, if it's alive); LMB picks the point in the crosshair up into
+/// the Core, RMB sets a held point of the selected kind down where you look
+/// (inside the Domain); 1-4 pick the kind.
 #[allow(clippy::too_many_arguments)]
 fn overseer_hands(
-    mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     cursors: Query<&CursorOptions>,
@@ -390,7 +392,7 @@ fn overseer_hands(
     mut hand: ResMut<CoreHand>,
     mut brood: ResMut<Brood>,
     cores: Query<(&Core, &Transform), Without<FirstPerson>>,
-    mobs: Query<(Entity, &dungeon::Mob, &GlobalTransform, &facet::combat::Hittable)>,
+    mobs: Query<&GlobalTransform, With<dungeon::Mob>>,
     mut notices: ResMut<Notices>,
     mut outlines: Gizmos<Outlines>,
 ) {
@@ -405,34 +407,49 @@ fn overseer_hands(
     }
     let eye = overseer.at;
     let look = Quat::from_euler(EulerRot::YXZ, overseer.yaw, overseer.pitch, 0.0) * Vec3::NEG_Z;
-    // The creature in the crosshair: nearest along the look that it passes close to.
-    let hovered = mobs
+    // The size a mob of the kind stands, to outline at its point.
+    let body = |s: Species| match s {
+        Species::Slime => (0.42 * dungeon::MOB_SLIME_SIZE, 0.3 * dungeon::MOB_SLIME_SIZE),
+        Species::Human => (0.3, 0.9),
+    };
+    // The point in the crosshair: nearest along the look that it passes close to.
+    let hovered = brood
+        .places
         .iter()
-        .filter_map(|(e, _, tf, h)| {
-            let center = h.center(tf.translation());
+        .enumerate()
+        .filter(|(_, p)| !p.stored)
+        .filter_map(|(i, p)| {
+            let (r, h) = body(p.species);
+            let center = p.post? + Vec3::Y * h;
             let along = (center - eye).dot(look);
             let off = (center - eye - look * along).length();
-            (along > 0.0 && along < 40.0 && off < h.radius + 0.35).then_some((e, along))
+            (along > 0.0 && along < 60.0 && off < r + 0.35).then_some((i, along))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(e, _)| e);
-    // Every creature of the Core's, outlined (the one in the crosshair brighter).
-    for (e, _, tf, h) in &mobs {
-        let center = h.center(tf.translation());
-        let lit = Some(e) == hovered;
-        let color = if lit { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.55) };
-        let r = h.radius + if lit { 0.18 } else { 0.1 };
-        outlines.sphere(Isometry3d::from_translation(center), r, color);
+        .map(|(i, _)| i);
+    // Every point, as a white outline of its creature (the one in the
+    // crosshair brighter), with a thread to the mob if it's alive.
+    let flat = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    for (i, place) in brood.places.iter().enumerate() {
+        let (Some(post), false) = (place.post, place.stored) else { continue };
+        let lit = Some(i) == hovered;
+        let color = if lit { Color::WHITE } else { Color::srgba(1.0, 1.0, 1.0, 0.6) };
+        let (r, h) = body(place.species);
+        outlines.sphere(Isometry3d::from_translation(post + Vec3::Y * h), r, color);
+        outlines.circle(Isometry3d::new(post + Vec3::Y * 0.05, flat), r * 1.25, color);
         if lit {
-            outlines.circle(Isometry3d::new(tf.translation() + Vec3::Y * 0.05, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), r * 1.3, color);
+            outlines.circle(Isometry3d::new(post + Vec3::Y * 0.05, flat), dungeon::POST_RADIUS, color.with_alpha(0.35));
+        }
+        if let Some(at) = place.mob.and_then(|m| mobs.get(m).ok()) {
+            outlines.line(post + Vec3::Y * h, at.translation() + Vec3::Y * h, color.with_alpha(0.25));
         }
     }
     let locked = cursor_locked(&cursors);
     if locked && mouse.just_pressed(MouseButton::Left) {
-        if let Some(e) = hovered.filter(|&e| dungeon::stash(&mut brood, e)) {
-            let kind = mobs.get(e).map(|m| m.1.species.name()).unwrap_or("creature");
-            commands.entity(e).despawn();
-            notices.lines.push((format!("{kind} picked up into the Core."), NOTICE_TIME));
+        if let Some(i) = hovered.filter(|&i| dungeon::stash(&mut brood, i)) {
+            let place = brood.places[i];
+            let fate = if place.mob.is_some() { "it lives on, but won't regrow until you set the point down" } else { "it won't regrow until you set the point down" };
+            notices.lines.push((format!("{} respawn point picked up: {fate}.", place.species.name()), NOTICE_TIME * 1.5));
         }
     }
     // Where the selected kind would go.
@@ -449,7 +466,7 @@ fn overseer_hands(
         if !inside {
             notices.lines.push(("Only inside the Domain.".into(), NOTICE_TIME));
         } else if dungeon::post(&mut brood, species, hit.point) {
-            notices.lines.push((format!("{} set down: it guards that spot.", species.name()), NOTICE_TIME));
+            notices.lines.push((format!("{} respawn point set down: it guards (and regrows) there.", species.name()), NOTICE_TIME));
         }
     }
 }
@@ -578,7 +595,7 @@ fn core_hud(
     let mut s = format!("CORE {:.0}/{:.0}  {}\n", h.current, h.max, state);
     if overseer.active {
         s += "OVERSEEING the Domain: WASD / Space / Ctrl to fly, C: back to the avatar\n";
-        s += "  LMB: pick a creature up, RMB: set the selected kind down (1-4)\n";
+        s += "  LMB: pick a respawn point up, RMB: set the selected kind's down (1-4)\n";
     } else if core.seated {
         s += "C: watch over the Domain as the Core\n";
     }
