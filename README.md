@@ -239,6 +239,23 @@ The game: you are a dungeon Core, played mostly through its Avatar (see
   the next time round (+4 slimes, +1 giant, +1 hero). Losing the Core
   clears the horde and starts the clock over. Demo `--time S` starts S
   seconds in. Around 40 slimes the demo still runs above 100 fps.
+- **Monsters** (`hunt.rs` picks prey for all of them: wild things go for
+  you, the Core's mobs and the Core; the Core's own go for wild things in
+  the Domain). Every attack has a tell, and a late sidestep dodges it:
+  - **Slimes** (`slime.rs`) shake, then spike.
+  - **Wolves** (`beast.rs`): a quick trot; crouch, leap, bite (12). Packs.
+  - **Bats** (`beast.rs`): weaving fliers; hang, swoop, climb away (5).
+    Fragile, in swarms.
+  - **Goblins** (`goblin.rs`): small green humans with crooked wooden clubs
+    (the human body and weapon system, scaled down, with a goblin head).
+    They run for the Core and club it (the Core is something they can
+    strike; you and your mobs can't), fighting you and your mobs on the
+    way and clubbing through walls. Killing one drops its club.
+  Each is a species the Core can absorb, imprint and grow (slime 5 to
+  imprint / 10 to grow, wolf 4 / 18, bat 6 / 8, goblin 5 / 25). The horde
+  mixes them in over time (wolves from 1 min, bats from 2, goblins from 3)
+  and its special waves cycle: swarm, wolf pack, giant slime, bat cloud,
+  goblin band, raid. Demo `--zoo` lines up a wolf, a bat and a goblin.
 - **Overseer** (C in the demo, with the Core seated): the camera leaves the
   Avatar (`FirstPerson::idle`: it stands still, still falls and gets hit)
   and flies free inside the Domain sphere.

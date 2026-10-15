@@ -11,6 +11,7 @@ use bevy::prelude::*;
 
 use crate::combat::{Combat, CombatHit, Foe, HAND_SENSITIVITY, Hittable, Strikes, Target, WeaponKind, WieldInput, snapshot_targets};
 use crate::creature::Creature;
+use crate::dungeon::{Core, Mob};
 use crate::human::{EYE, Flee};
 use crate::lowpoly::Rng;
 use crate::player::FirstPerson;
@@ -322,9 +323,10 @@ const REPOSITION_SPEED: f32 = 0.7;
 pub fn think_and_strike(
     time: Res<Time>,
     mut terrain: ResMut<Terrain>,
-    mut armed: Query<(Entity, &mut Armed, &mut Creature, &mut Transform, Option<&Flee>)>,
-    foes: Query<(Entity, &GlobalTransform, &Hittable), With<Foe>>,
-    targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    mut armed: Query<(Entity, &mut Armed, &mut Creature, &mut Transform, Option<&Flee>, Has<Mob>)>,
+    foes: Query<(Entity, &GlobalTransform, &Hittable, Has<Foe>, Has<Mob>, Has<crate::raid::Raider>), Or<(With<Foe>, With<Mob>, With<crate::raid::Raider>)>>,
+    targets: Query<(Entity, &GlobalTransform, &Hittable), (Without<FirstPerson>, Without<Core>)>,
+    cores: Query<(Entity, &GlobalTransform, &Hittable), With<Core>>,
     players: Query<(Entity, &GlobalTransform), (With<FirstPerson>, Without<Armed>)>,
     mut hits: MessageWriter<CombatHit>,
 ) {
@@ -333,18 +335,23 @@ pub fn think_and_strike(
         return;
     }
     let snapshot = snapshot_targets(&targets);
-    // Hostile humans can strike the player too.
+    // Hostile humans can strike the player, and the Core, too.
     let player = players.iter().next().map(|(e, tf)| (e, tf.translation()));
     let mut with_player = snapshot.clone();
     with_player.extend(player.map(|(entity, feet)| Target { entity, feet, hittable: PLAYER_HITTABLE }));
+    with_player.extend(cores.iter().map(|(entity, tf, h)| Target { entity, feet: tf.translation(), hittable: *h }));
     let mut out_hits = Vec::new();
-    for (me, mut a, mut c, mut tf, flee) in &mut armed {
-        // The nearest foe within notice range.
+    for (me, mut a, mut c, mut tf, flee, mob) in &mut armed {
+        // The nearest foe within notice range: hostile ones (raiders,
+        // goblins) go for the Core's mobs (and the player); the Core's own
+        // go for wild things and raiders; anyone else for `Foe`s.
         let pos = tf.translation;
+        let hostile = a.hostile;
         let foe = foes
             .iter()
-            .filter(|(e, _, _)| *e != me)
-            .map(|(e, gt, h)| (e, h.center(gt.translation())))
+            .filter(|(e, _, _, _, _, _)| *e != me)
+            .filter(|&(_, _, _, foe, their_mob, raider)| if hostile { their_mob } else if mob { (foe && !their_mob) || raider } else { foe })
+            .map(|(e, gt, h, _, _, _)| (e, h.center(gt.translation())))
             .chain(player.filter(|_| a.hostile).map(|(e, feet)| (e, PLAYER_HITTABLE.center(feet))))
             .filter(|(_, center)| (*center - pos).with_y(0.0).length() < NOTICE)
             .min_by(|a, b| (a.1 - pos).length_squared().total_cmp(&(b.1 - pos).length_squared()))

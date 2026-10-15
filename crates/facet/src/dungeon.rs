@@ -111,17 +111,19 @@ pub enum Species {
     Slime,
     Wolf,
     Bat,
+    Goblin,
     Human,
 }
 
 impl Species {
-    pub const ALL: [Species; 4] = [Species::Slime, Species::Wolf, Species::Bat, Species::Human];
+    pub const ALL: [Species; 5] = [Species::Slime, Species::Wolf, Species::Bat, Species::Goblin, Species::Human];
 
     pub fn name(self) -> &'static str {
         match self {
             Species::Slime => "Slime",
             Species::Wolf => "Wolf",
             Species::Bat => "Bat",
+            Species::Goblin => "Goblin",
             Species::Human => "Human",
         }
     }
@@ -132,6 +134,7 @@ impl Species {
             Species::Slime => 5,
             Species::Wolf => 4,
             Species::Bat => 6,
+            Species::Goblin => 5,
             Species::Human => 5,
         }
     }
@@ -142,6 +145,7 @@ impl Species {
             Species::Slime => 10.0,
             Species::Wolf => 18.0,
             Species::Bat => 8.0,
+            Species::Goblin => 25.0,
             Species::Human => 40.0,
         }
     }
@@ -463,6 +467,8 @@ fn spawn_core(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
             Name::new("core"),
             Core { seated: false, radius: DOMAIN_RADIUS, bloom: 0.0, seat: Vec3::ZERO, taken: None, loose: false },
             Health::full(CORE_HEALTH),
+            // Something to strike at (for goblins: never your own blows).
+            crate::combat::Hittable { radius: 0.35, height: 0.0 },
             Mesh3d(meshes.add(crystal_mesh())),
             MeshMaterial3d(crystal),
             Transform::default(),
@@ -629,6 +635,7 @@ fn absorb(
     avatars: Query<&GlobalTransform, With<FirstPerson>>,
     slimes: Query<&Slime, Without<Mob>>,
     humans: Query<(), (With<Human>, Without<Mob>)>,
+    goblins: Query<(), (With<crate::goblin::Goblin>, Without<Mob>)>,
     beasts: Query<&crate::beast::Beast, Without<Mob>>,
     mut essence: ResMut<Essence>,
     mut absorbed: MessageWriter<Absorbed>,
@@ -639,6 +646,8 @@ fn absorb(
     for d in died.read() {
         let (species, worth) = if let Ok(s) = slimes.get(d.entity) {
             (Species::Slime, 10.0 * s.size)
+        } else if goblins.get(d.entity).is_ok() {
+            (Species::Goblin, 16.0)
         } else if let Ok(b) = beasts.get(d.entity) {
             let s = Species::of_beast(b.kind);
             (s, if s == Species::Wolf { 15.0 * b.size } else { 6.0 })
@@ -710,6 +719,7 @@ fn regrow(
     mut meshes: ResMut<Assets<Mesh>>,
     slimes: Option<Res<SlimeAssets>>,
     beasts: Option<Res<crate::beast::BeastAssets>>,
+    humans: Option<Res<crate::human::HumanAssets>>,
     mut n: Local<u32>,
 ) {
     let (Some((core, ctf)), Some(slimes), Some(beasts)) = (cores.iter().next(), slimes, beasts) else { return };
@@ -765,6 +775,14 @@ fn regrow(
                 e
             }
             Species::Bat => crate::beast::spawn_bat(&mut commands, &mut meshes, &beasts, home + Vec3::Y * 1.5, 1.4, seed, true),
+            Species::Goblin => {
+                let Some(humans) = humans.as_ref() else { continue };
+                let e = crate::goblin::spawn_goblin(&mut commands, &mut meshes, humans, &beasts.mob_material, at, seed, true);
+                let mut c = crate::creature::Creature::new(home, 0.0, 2.7, seed);
+                c.pause = 0.5;
+                commands.entity(e).insert(c);
+                e
+            }
             _ => {
                 let e = crate::slime::spawn_slime_in(&mut commands, &mut meshes, &slimes, slimes.mob_jelly.clone(), at, MOB_SLIME_SIZE, seed);
                 let mut c = crate::creature::Creature::new(home, 0.0, 1.0, seed);

@@ -1173,7 +1173,8 @@ fn update_combat(
     mut terrain: ResMut<Terrain>,
     mut players: Query<(Entity, &mut FirstPerson, &Transform)>,
     // (Not the Core's own mobs: they're on your side.)
-    targets: Query<(Entity, &GlobalTransform, &Hittable), (Without<FirstPerson>, Without<crate::dungeon::Mob>)>,
+    // (Not the Core's own mobs, nor the Core: they're on your side.)
+    targets: Query<(Entity, &GlobalTransform, &Hittable), (Without<FirstPerson>, Without<crate::dungeon::Mob>, Without<crate::dungeon::Core>)>,
     view: Option<Res<ViewAssets>>,
     mut hits: MessageWriter<CombatHit>,
 ) {
@@ -1984,7 +1985,7 @@ fn fly_arrows(
     time: Res<Time>,
     terrain: Res<Terrain>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
-    targets: Query<(Entity, &GlobalTransform, &Hittable), Without<FirstPerson>>,
+    targets: Query<(Entity, &GlobalTransform, &Hittable), (Without<FirstPerson>, Without<crate::dungeon::Core>)>,
     players: Query<(Entity, &GlobalTransform), With<FirstPerson>>,
     mut hits: MessageWriter<CombatHit>,
 ) {

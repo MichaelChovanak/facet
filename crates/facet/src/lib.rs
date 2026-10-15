@@ -23,6 +23,7 @@
 //! - `hunt`       who hunts whom (wild things vs the Core's mobs)
 //! - `slime`      slime enemy, re-meshed live with marching cubes
 //! - `beast`      wolves and bats
+//! - `goblin`     goblins: small green humans with clubs, after the Core
 //! - `lowpoly`    faceted mesh-building toolkit
 //! - `combat`     sword / spear / bow steered by a mouse-driven hand (from ABYSS)
 //! - `armed`      humans wielding the same weapons, driven by a small brain
@@ -44,6 +45,7 @@ pub mod debris;
 pub mod dungeon;
 pub mod field;
 pub mod generate;
+pub mod goblin;
 pub mod human;
 pub mod hunt;
 pub mod inventory;
@@ -107,6 +109,7 @@ impl Plugin for FacetPlugin {
             human::HumanPlugin,
             slime::SlimePlugin,
             beast::BeastPlugin,
+            goblin::GoblinPlugin,
             combat::CombatPlugin,
             debris::DebrisPlugin,
             stats::StatsPlugin,

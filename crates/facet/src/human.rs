@@ -31,16 +31,19 @@ pub enum Headgear {
     KnightHelm,
     /// A woven straw rice hat over a head shrouded in drifting black fog.
     RiceHat,
+    /// No hat: a goblin's bald, knobbly head, with huge ears.
+    Goblin,
 }
 
 impl Headgear {
-    pub const ALL: [Headgear; 3] = [Headgear::Face, Headgear::KnightHelm, Headgear::RiceHat];
+    pub const ALL: [Headgear; 4] = [Headgear::Face, Headgear::KnightHelm, Headgear::RiceHat, Headgear::Goblin];
 
     pub fn name(self) -> &'static str {
         match self {
             Headgear::Face => "face",
             Headgear::KnightHelm => "helm",
             Headgear::RiceHat => "ricehat",
+            Headgear::Goblin => "goblin",
         }
     }
 
@@ -212,12 +215,12 @@ pub struct Flee {
 }
 
 /// A hit shoves the villager and sends them running.
-fn take_hits(mut commands: Commands, mut hits: MessageReader<CombatHit>, mut humans: Query<(&mut Creature, Option<&crate::armed::Armed>), With<Human>>) {
+fn take_hits(mut commands: Commands, mut hits: MessageReader<CombatHit>, mut humans: Query<(&mut Creature, Option<&crate::armed::Armed>, Has<crate::goblin::Goblin>), With<Human>>) {
     for hit in hits.read() {
-        let Ok((mut c, armed)) = humans.get_mut(hit.target) else { continue };
+        let Ok((mut c, armed, goblin)) = humans.get_mut(hit.target) else { continue };
         c.knock += hit.push_dir() * 2.5;
-        // (A raider stands its ground.)
-        if armed.is_some_and(|a| a.hostile) {
+        // (Raiders and goblins stand their ground.)
+        if armed.is_some_and(|a| a.hostile) || goblin {
             continue;
         }
         commands.entity(hit.target).insert(Flee { from: hit.from, left: 4.0 });
@@ -536,6 +539,26 @@ fn parts(l: HumanLook, side: f32) -> Parts {
                 p.head.blob(at, Vec3::splat(0.0065), 0.0, 40 + i * 2 + j, INK, |_| true);
             }
         }
+        Headgear::Goblin => {
+            // Big for its body (k): a bald, knobbly skull over a jutting
+            // jaw, a long hooked nose under a heavy brow, yellow eyes, fangs
+            // up from the lower lip, and long ears swept out and back.
+            let k = 1.3;
+            let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z) * k;
+            let shade = l.skin.mix(&INK, 0.25);
+            let eye = Color::srgb(0.95, 0.85, 0.2);
+            p.head.blob(v(0.0, 0.12, 0.008), v(0.082, 0.095, 0.092), 0.1, 50, l.skin, |_| true);
+            p.head.blob(v(0.0, 0.05, -0.028), v(0.066, 0.05, 0.068), 0.08, 51, l.skin, |_| true);
+            p.head.prism(v(-0.058, 0.148, -0.074), v(0.058, 0.148, -0.074), 0.016 * k, 0.016 * k, 4, 0.6, shade);
+            p.head.prism(v(0.0, 0.13, -0.084), v(0.0, 0.07, -0.155), 0.024 * k, 0.006 * k, 5, 0.8, shade);
+            p.head.prism(v(-0.032, 0.052, -0.088), v(0.032, 0.052, -0.088), 0.006 * k, 0.006 * k, 4, 0.5, INK);
+            for x in [-1.0f32, 1.0] {
+                p.head.blob(v(0.031 * x, 0.122, -0.08), v(0.016, 0.012, 0.01), 0.0, 52, eye, |_| true);
+                p.head.blob(v(0.031 * x, 0.122, -0.088), Vec3::splat(0.006 * k), 0.0, 53, INK, |_| true);
+                p.head.prism(v(0.022 * x, 0.046, -0.089), v(0.02 * x, 0.072, -0.093), 0.007 * k, 0.0005, 4, 1.0, WHITE);
+                p.head.prism(v(0.078 * x, 0.13, 0.0), v(0.21 * x, 0.175, 0.05), 0.04 * k, 0.004, 5, 0.35, l.skin);
+            }
+        }
         Headgear::RiceHat => {
             // A black head under a wide woven cone; fog motes (spawned
             // separately) drift around it.
@@ -647,9 +670,25 @@ pub fn spawn_human(
     wander_radius: f32,
     seed: u32,
 ) -> Entity {
+    spawn_human_in(commands, meshes, assets, assets.material.clone(), at, look, wander_radius, seed)
+}
+
+/// `spawn_human`, its body made of `material` (vertex colors times it: the
+/// Core's own are tinted pale).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_human_in(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    assets: &HumanAssets,
+    material: Handle<StandardMaterial>,
+    at: Vec3,
+    look: HumanLook,
+    wander_radius: f32,
+    seed: u32,
+) -> Entity {
     let look = look.vivid();
     let r = RIG;
-    let material = &assets.material;
+    let material = &material;
     let mut mesh = |b: MeshBuilder| (Mesh3d(meshes.add(b.build())), MeshMaterial3d(material.clone()));
     let left = parts(look, -1.0);
     let shroud = left.shroud;

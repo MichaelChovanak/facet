@@ -96,12 +96,13 @@ fn spawn_core_hud(mut commands: Commands) {
     ));
 }
 
-/// --zoo: a wolf and a bat ahead of the camera, standing for their
-/// portraits (with --spike: hunting the post instead).
+/// --zoo: a wolf, a bat and a goblin ahead of the camera, standing for
+/// their portraits (with --spike: the wolf and bat hunt the post instead).
 fn spawn_zoo(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     beasts: Res<facet::beast::BeastAssets>,
+    humans: Res<facet::human::HumanAssets>,
     terrain: Res<Terrain>,
     players: Query<&FirstPerson>,
     mut done: Local<bool>,
@@ -111,11 +112,13 @@ fn spawn_zoo(
     }
     let (x0, z0) = (arg_f32("--x").unwrap_or(0.0), arg_f32("--z").unwrap_or(0.0));
     let ground = |x: f32, z: f32| terrain.raycast(Vec3::new(x, 120.0, z), Vec3::NEG_Y, 300.0).map(|h| h.point);
-    let (Some(w), Some(b)) = (ground(x0 - 0.9, z0 - 3.2), ground(x0 + 1.1, z0 - 3.0)) else { return };
+    let (Some(w), Some(b), Some(g)) = (ground(x0 - 0.9, z0 - 3.2), ground(x0 + 1.1, z0 - 3.0), ground(x0 + 0.1, z0 - 4.6)) else { return };
     *done = true;
     let hunting = std::env::args().any(|a| a == "--spike");
     let wolf = facet::beast::spawn_wolf(&mut commands, &mut meshes, &beasts, w, 1.0, 3, false);
     let bat = facet::beast::spawn_bat(&mut commands, &mut meshes, &beasts, b + Vec3::Y * 1.3, 1.4, 5, false);
+    // The goblin as one of the Core's (it stands still, facing the camera).
+    let goblin = facet::goblin::spawn_goblin(&mut commands, &mut meshes, &humans, &beasts.material, g, 7, !hunting);
     commands.queue(move |world: &mut World| {
         for e in [wolf, bat] {
             if let Some(mut beast) = world.get_mut::<facet::beast::Beast>(e) {
@@ -129,6 +132,12 @@ fn spawn_zoo(
                 c.pause = 1e9;
                 // Side-on to the camera.
                 c.yaw = -std::f32::consts::FRAC_PI_2;
+            }
+        }
+        if let Some(mut c) = world.get_mut::<facet::creature::Creature>(goblin) {
+            if !hunting {
+                c.home = g;
+                c.yaw = std::f32::consts::PI;
             }
         }
     });
@@ -452,6 +461,7 @@ fn overseer_hands(
         Species::Slime => (0.42 * dungeon::MOB_SLIME_SIZE, 0.3 * dungeon::MOB_SLIME_SIZE),
         Species::Wolf => (0.42, 0.6),
         Species::Bat => (0.35, 1.8),
+        Species::Goblin => (0.25, 0.5),
         Species::Human => (0.3, 0.9),
     };
     // The point in the crosshair: nearest along the look that it passes close to.
@@ -567,6 +577,7 @@ fn notices(
             facet::waves::Special::Giant => if w.count == 1 { "A giant slime comes for the Core.".to_string() } else { format!("{} giant slimes come for the Core.", w.count) },
             facet::waves::Special::Pack => format!("A wolf pack! {} wolves, led by a big one.", w.count),
             facet::waves::Special::Bats => format!("A cloud of {} bats!", w.count),
+            facet::waves::Special::Goblins => format!("A goblin band! {} goblins come to smash the Core.", w.count),
         };
         notices.banner = Some((text, 3.0));
     }

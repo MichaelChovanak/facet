@@ -8,12 +8,13 @@
 //!   from the Core (or from you, while you carry it), at [`Waves::rate`] a
 //!   minute, never more than [`Waves::cap`] alive at once. Both grow with
 //!   time, and so do the slimes. At first only slimes; wolves join after a
-//!   minute (in twos and threes), bats after two (in threes)
-//!   ([`Waves::mix`]). They home in on the Core from anywhere (and on you
+//!   minute (in twos and threes), bats after two (in threes), goblins after
+//!   three (in twos and threes) ([`Waves::mix`]). They home in on the Core from anywhere (and on you
 //!   and your mobs on the way) and attack it.
 //! - **Special waves**, every `SPECIAL_EVERY` s, in turn: a **swarm** (small
 //!   slimes from one side), a **pack** of wolves, a **giant** slime, a
-//!   **cloud** of bats, and a **raid** of heroes (`raid::CallRaid`). Each
+//!   **cloud** of bats, a goblin **band**, and a **raid** of heroes
+//!   (`raid::CallRaid`). Each
 //!   comes bigger than the last of its kind. Announced as [`WaveNews`].
 
 use bevy::prelude::*;
@@ -44,6 +45,7 @@ pub enum Kind {
     Slime,
     Wolf,
     Bat,
+    Goblin,
 }
 
 /// The special waves, in the order they come round.
@@ -53,11 +55,12 @@ pub enum Special {
     Pack,
     Giant,
     Bats,
+    Goblins,
     Raid,
 }
 
 impl Special {
-    pub const CYCLE: [Special; 5] = [Special::Swarm, Special::Pack, Special::Giant, Special::Bats, Special::Raid];
+    pub const CYCLE: [Special; 6] = [Special::Swarm, Special::Pack, Special::Giant, Special::Bats, Special::Goblins, Special::Raid];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -65,6 +68,7 @@ impl Special {
             Special::Pack => "a wolf pack",
             Special::Giant => "a giant slime",
             Special::Bats => "a cloud of bats",
+            Special::Goblins => "a goblin band",
             Special::Raid => "a raid",
         }
     }
@@ -97,11 +101,11 @@ impl Waves {
     }
 
     /// What the trickle sends `t` s in, and how likely each is: slimes
-    /// always, wolves from a minute in, bats from two (each growing to its
-    /// full share over the next few minutes).
-    pub fn mix(t: f32) -> [(Kind, f32); 3] {
+    /// always, wolves from a minute in, bats from two, goblins from three
+    /// (each growing to its full share over the next few minutes).
+    pub fn mix(t: f32) -> [(Kind, f32); 4] {
         let ramp = |from: f32, full: f32| ((t - from) / 180.0).clamp(0.0, 1.0) * full;
-        [(Kind::Slime, 1.0), (Kind::Wolf, ramp(60.0, 0.5)), (Kind::Bat, ramp(120.0, 0.35))]
+        [(Kind::Slime, 1.0), (Kind::Wolf, ramp(60.0, 0.5)), (Kind::Bat, ramp(120.0, 0.35)), (Kind::Goblin, ramp(180.0, 0.35))]
     }
 
     /// A trickle slime's size range, `t` s in: small at first, bigger later.
@@ -156,10 +160,11 @@ fn send_horde(
     mut meshes: ResMut<Assets<Mesh>>,
     slimes: Option<Res<SlimeAssets>>,
     beasts: Option<Res<BeastAssets>>,
+    humans: Option<Res<crate::human::HumanAssets>>,
     mut raids: MessageWriter<CallRaid>,
     mut news: MessageWriter<WaveNews>,
 ) {
-    let (Ok((core, ctf)), Some(slimes), Some(beasts)) = (cores.single(), slimes, beasts) else { return };
+    let (Ok((core, ctf)), Some(slimes), Some(beasts), Some(humans)) = (cores.single(), slimes, beasts, humans) else { return };
     if !waves.running {
         if !core.seated {
             return;
@@ -179,6 +184,7 @@ fn send_horde(
             Kind::Slime => crate::slime::spawn_slime(commands, &mut meshes, &slimes, ring + Vec3::Y * 40.0, size, seed),
             Kind::Wolf => crate::beast::spawn_wolf(commands, &mut meshes, &beasts, ring + Vec3::Y * 40.0, size, seed, false),
             Kind::Bat => crate::beast::spawn_bat(commands, &mut meshes, &beasts, ring + Vec3::Y * 10.0, size, seed, false),
+            Kind::Goblin => crate::goblin::spawn_goblin(commands, &mut meshes, &humans, &beasts.mob_material, ring + Vec3::Y * 40.0, seed, false),
         };
         commands.entity(e).insert(Horde);
         // Knows where the Core is from anywhere.
@@ -222,6 +228,12 @@ fn send_horde(
                     for _ in 0..3 {
                         let spread = waves.rng.range(-0.1, 0.1);
                         spawn(&mut commands, &mut waves, kind, a + spread, 1.4);
+                    }
+                }
+                Kind::Goblin => {
+                    for _ in 0..2 + (waves.rng.f() < 0.5) as usize {
+                        let spread = waves.rng.range(-0.08, 0.08);
+                        spawn(&mut commands, &mut waves, kind, a + spread, 1.0);
                     }
                 }
             }
@@ -270,6 +282,15 @@ fn send_horde(
             for _ in 0..n {
                 let spread = waves.rng.range(-0.4, 0.4);
                 spawn(&mut commands, &mut waves, Kind::Bat, a + spread, 1.4);
+            }
+            n
+        }
+        Special::Goblins => {
+            let n = 5 + 2 * round as usize;
+            let a = waves.rng.range(0.0, std::f32::consts::TAU);
+            for _ in 0..n {
+                let spread = waves.rng.range(-0.12, 0.12);
+                spawn(&mut commands, &mut waves, Kind::Goblin, a + spread, 1.0);
             }
             n
         }
@@ -332,7 +353,8 @@ mod tests {
         };
         assert_eq!((share(30.0, Kind::Wolf), share(30.0, Kind::Bat)), (0.0, 0.0), "slimes only at first");
         assert!(share(180.0, Kind::Wolf) > 0.1 && share(100.0, Kind::Bat) == 0.0);
-        assert!(share(600.0, Kind::Bat) > 0.15 && share(600.0, Kind::Slime) > 0.4, "slimes are always most");
+        assert!(share(600.0, Kind::Bat) > 0.1 && share(600.0, Kind::Goblin) > 0.1 && share(600.0, Kind::Slime) > 0.4, "slimes are always most");
+        assert_eq!(share(170.0, Kind::Goblin), 0.0);
     }
 
     #[test]
@@ -345,7 +367,7 @@ mod tests {
             seen.push(s);
             w.specials += 1;
         }
-        assert_eq!(seen, [Special::Swarm, Special::Pack, Special::Giant, Special::Bats, Special::Raid, Special::Swarm]);
+        assert_eq!(seen, [Special::Swarm, Special::Pack, Special::Giant, Special::Bats, Special::Goblins, Special::Raid]);
         assert!((w.time - SPECIAL_EVERY * 6.0).abs() < 1e-3);
     }
 }
