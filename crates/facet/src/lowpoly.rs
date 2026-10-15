@@ -22,6 +22,17 @@ impl MeshBuilder {
         self.positions.is_empty()
     }
 
+    /// Scale everything built so far by `s` per axis (about the origin),
+    /// keeping the normals true to the stretched faces.
+    pub fn stretch(&mut self, s: Vec3) {
+        for p in &mut self.positions {
+            *p = (Vec3::from_array(*p) * s).to_array();
+        }
+        for n in &mut self.normals {
+            *n = (Vec3::from_array(*n) / s).normalize_or_zero().to_array();
+        }
+    }
+
     /// One flat triangle, wound so it faces away from `inside`.
     pub fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, inside: Vec3, color: Color) {
         let mut n = (b - a).cross(c - a);

@@ -511,6 +511,10 @@ fn spawn_creatures(
     let x0 = arg("--x").unwrap_or(0.0);
     let z0 = arg("--z").unwrap_or(0.0);
     let mut rng = facet::lowpoly::Rng(arg("--seed").unwrap_or(7u32) * 7919 + 13);
+    // --empty: nobody about (for portraits).
+    if std::env::args().any(|a| a == "--empty") {
+        return;
+    }
     // --duel: one big slime right in front of the player (for testing combat).
     if std::env::args().any(|a| a == "--duel") {
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0, 60.0, z0 - 2.2), 1.3, 101);

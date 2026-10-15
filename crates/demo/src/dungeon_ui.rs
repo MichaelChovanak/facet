@@ -107,11 +107,37 @@ fn spawn_zoo(
     players: Query<&FirstPerson>,
     mut done: Local<bool>,
 ) {
-    if *done || !std::env::args().any(|a| a == "--zoo") || !players.iter().any(|p| p.placed) {
+    let goblins = std::env::args().any(|a| a == "--goblins");
+    if *done || !(std::env::args().any(|a| a == "--zoo") || goblins) || !players.iter().any(|p| p.placed) {
         return;
     }
     let (x0, z0) = (arg_f32("--x").unwrap_or(0.0), arg_f32("--z").unwrap_or(0.0));
     let ground = |x: f32, z: f32| terrain.raycast(Vec3::new(x, 120.0, z), Vec3::NEG_Y, 300.0).map(|h| h.point);
+    // --goblins: three goblins in a row facing the camera, and a human for
+    // scale (all standing still).
+    if goblins {
+        let spots: Vec<_> = [-1.2f32, 0.0, 1.2, 2.5].iter().filter_map(|&x| ground(x0 + x, z0 - 6.0)).collect();
+        if spots.len() < 4 {
+            return;
+        }
+        *done = true;
+        for (k, &at) in spots.iter().enumerate() {
+            let e = if k < 3 {
+                facet::goblin::spawn_goblin(&mut commands, &mut meshes, &humans, &beasts.material, at, 11 + k as u32 * 7, true)
+            } else {
+                let look = facet::human::HumanLook::random(&mut facet::lowpoly::Rng(5)).with_headgear(facet::human::Headgear::KnightHelm);
+                facet::human::spawn_human(&mut commands, &mut meshes, &humans, at, look, 0.0, 3)
+            };
+            commands.queue(move |world: &mut World| {
+                if let Some(mut c) = world.get_mut::<facet::creature::Creature>(e) {
+                    c.home = at;
+                    c.pause = 1e9;
+                    c.yaw = std::f32::consts::PI;
+                }
+            });
+        }
+        return;
+    }
     let (Some(w), Some(b), Some(g)) = (ground(x0 - 0.9, z0 - 3.2), ground(x0 + 1.1, z0 - 3.0), ground(x0 + 0.1, z0 - 4.6)) else { return };
     *done = true;
     let hunting = std::env::args().any(|a| a == "--spike");

@@ -63,8 +63,36 @@ pub struct HumanLook {
     pub eyes: Color,
     /// Head covering.
     pub headgear: Headgear,
+    /// Body proportions.
+    pub build: Build,
     /// Overall scale (1.0 = the style's normal size).
     pub height: f32,
+}
+
+/// Body proportions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Build {
+    #[default]
+    Human,
+    /// Short thick legs, a big round chest and belly, long arms.
+    Goblin,
+}
+
+impl Build {
+    fn rig(self) -> Rig {
+        match self {
+            Build::Human => RIG,
+            Build::Goblin => GOBLIN_RIG,
+        }
+    }
+
+    /// The eye an armed body of this build wields from (model space).
+    pub fn eye(self) -> Vec3 {
+        let r = self.rig();
+        // (The goblin head is bigger: its eye sits higher up it.)
+        let eye_up = if self == Build::Goblin { 0.19 } else { 0.12 };
+        Vec3::new(0.0, r.hip_height + r.torso_at + r.head_at + eye_up, -0.06)
+    }
 }
 
 impl HumanLook {
@@ -76,7 +104,7 @@ impl HumanLook {
         let boots = rng.pick(&[(0.20, 0.14, 0.10), (0.12, 0.10, 0.09)]);
         let eyes = rng.pick(&[(0.30, 0.20, 0.12), (0.22, 0.42, 0.62), (0.30, 0.48, 0.30), (0.45, 0.32, 0.18)]);
         let c = |(r, g, b): (f32, f32, f32)| Color::srgb(r, g, b);
-        Self { skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), eyes: c(eyes), headgear: rng.pick(&[Headgear::KnightHelm, Headgear::RiceHat]), height: rng.range(0.92, 1.08) }
+        Self { skin: c(skin), hair: c(hair), shirt: c(shirt), pants: c(pants), boots: c(boots), eyes: c(eyes), headgear: rng.pick(&[Headgear::KnightHelm, Headgear::RiceHat]), build: Build::Human, height: rng.range(0.92, 1.08) }
     }
 
     pub fn with_headgear(self, headgear: Headgear) -> Self {
@@ -306,6 +334,8 @@ struct Rig {
     upper_arm: f32,
     hip_x: f32,
     thigh: f32,
+    /// Knee to sole.
+    shin: f32,
     /// Shoulders' resting outward tilt (rad).
     arm_out: f32,
     /// Meters per stride (two steps).
@@ -328,10 +358,32 @@ const RIG: Rig = Rig {
     upper_arm: 0.3,
     hip_x: 0.088,
     thigh: 0.48,
+    shin: 0.495,
     arm_out: 0.16,
     stride: 1.7,
     scale: 1.0,
     height: 1.88,
+};
+
+/// A goblin's legs, of a human's.
+const GOBLIN_LEGS: f32 = 0.68;
+
+/// Goblin: legs two thirds as long (and the hips that much lower), wider
+/// hips and shoulders round a barrel chest, arms swinging out more, short
+/// steps.
+const GOBLIN_RIG: Rig = Rig {
+    hip_height: 0.98 * GOBLIN_LEGS,
+    torso_at: 0.06,
+    head_at: 0.57,
+    shoulder: Vec2::new(0.3, 0.44),
+    upper_arm: 0.3,
+    hip_x: 0.105,
+    thigh: 0.48 * GOBLIN_LEGS,
+    shin: 0.495 * GOBLIN_LEGS,
+    arm_out: 0.3,
+    stride: 1.7 * GOBLIN_LEGS,
+    scale: 1.0,
+    height: 0.98 * GOBLIN_LEGS + 0.06 + 0.57 + 0.33,
 };
 
 /// Meshes for each body part, in joint-local space.
@@ -543,7 +595,7 @@ fn parts(l: HumanLook, side: f32) -> Parts {
             // Big for its body (k): a bald, knobbly skull over a jutting
             // jaw, a long hooked nose under a heavy brow, yellow eyes, fangs
             // up from the lower lip, and long ears swept out and back.
-            let k = 1.3;
+            let k = 1.55;
             let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z) * k;
             let shade = l.skin.mix(&INK, 0.25);
             let eye = Color::srgb(0.95, 0.85, 0.2);
@@ -656,7 +708,45 @@ fn parts(l: HumanLook, side: f32) -> Parts {
     );
     p.shin.prism(Vec3::Y * -0.27, Vec3::Y * -0.42, 0.064, 0.06, 7, 1.0, l.boots);
     p.shin.cuboid(Vec3::new(0.0, -0.45, -0.05), Vec3::new(0.065, 0.045, 0.125), l.boots);
+    if l.build == Build::Goblin {
+        goblin_body(&mut p, l, side);
+    }
     p
+}
+
+/// Goblin proportions on the human parts: a barrel chest swelling into a
+/// round pot belly (in place of the athlete's torso), broad hips, stubby
+/// thick legs (the human legs, squashed short and fattened) and chunkier
+/// arms (left long: they hang to the knees).
+fn goblin_body(p: &mut Parts, l: HumanLook, side: f32) {
+    let front = Vec3::NEG_Z;
+    p.torso = MeshBuilder::new();
+    p.torso.limb(
+        Vec3::ZERO,
+        Vec3::Y * 0.52,
+        10,
+        14,
+        0.88,
+        &[(0.0, 0.17), (0.25, 0.235), (0.55, 0.265), (0.8, 0.25), (0.92, 0.2), (1.0, 0.12)],
+        &[
+            // The pot belly, low and forward.
+            Bulge::new((0.02, 0.3, 0.62), front, 1.0, 0.075),
+            // Round shoulders meeting the arms.
+            Bulge::new((0.65, 0.85, 1.0), Vec3::X, 0.8, 0.045),
+            Bulge::new((0.65, 0.85, 1.0), Vec3::NEG_X, 0.8, 0.045),
+            // A hunch over the back.
+            Bulge::new((0.6, 0.85, 1.0), Vec3::new(0.0, 0.3, 1.0), 0.9, 0.05),
+        ],
+        |t| if t < 0.12 { Color::srgb(0.22, 0.14, 0.09) } else { l.shirt },
+    );
+    // A short thick neck, sunk between the shoulders.
+    p.torso.prism(Vec3::Y * 0.46, Vec3::Y * 0.6, 0.09, 0.08, 7, 1.0, l.skin);
+    p.hips.stretch(Vec3::new(1.2, 1.0, 1.15));
+    p.thigh.stretch(Vec3::new(1.25, GOBLIN_LEGS, 1.25));
+    p.shin.stretch(Vec3::new(1.2, GOBLIN_LEGS, 1.2));
+    p.upper_arm.stretch(Vec3::new(1.2, 1.0, 1.2));
+    p.forearm.stretch(Vec3::new(1.25, 1.0, 1.25));
+    let _ = side;
 }
 
 /// Spawn a human standing at `at` (it settles onto the terrain once that's
@@ -687,7 +777,7 @@ pub fn spawn_human_in(
     seed: u32,
 ) -> Entity {
     let look = look.vivid();
-    let r = RIG;
+    let r = look.build.rig();
     let material = &material;
     let mut mesh = |b: MeshBuilder| (Mesh3d(meshes.add(b.build())), MeshMaterial3d(material.clone()));
     let left = parts(look, -1.0);
@@ -910,8 +1000,6 @@ const STANCE_KNEE: f32 = 0.26;
 const FIGHT_SPLAY: f32 = 0.24;
 const FIGHT_HIP_FLEX: f32 = 0.24;
 const FIGHT_KNEE: f32 = 0.5;
-/// Knee joint to the bottom of the boot (model units).
-const SHIN_TO_SOLE: f32 = 0.495;
 
 /// The player's own body: a human that stands where the player stands,
 /// posed from the player's weapon (`Combat`) and movement. In first person
@@ -960,7 +1048,7 @@ const PLAYER_LOOK_DOWN_LEAN: f32 = 0.3;
 /// at the player's standing eye height.
 fn player_body_scale(fp: &crate::player::FirstPerson) -> f32 {
     let (splay, flex, knee) = (STANCE_SPLAY, STANCE_HIP_FLEX, STANCE_KNEE);
-    let sink = RIG.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
+    let sink = RIG.thigh * (1.0 - flex.cos() * splay.cos()) + RIG.shin * (1.0 - (knee - flex).cos());
     fp.standing_eye() / (EYE.y - sink)
 }
 
@@ -1073,6 +1161,7 @@ struct Leg {
     knee: Vec3,
     sole: Vec3,
     thigh: f32,
+    shin: f32,
 }
 
 impl Leg {
@@ -1082,7 +1171,7 @@ impl Leg {
         // The knee undoes the splay and flex: the shin only leans by the bend.
         let shin_rot = Quat::from_rotation_x(flex - knee);
         let kn = hip + hip_rot * Vec3::NEG_Y * r.thigh;
-        Self { hip, hip_rot, shin_rot, knee: kn, sole: kn + shin_rot * Vec3::NEG_Y * SHIN_TO_SOLE, thigh: r.thigh }
+        Self { hip, hip_rot, shin_rot, knee: kn, sole: kn + shin_rot * Vec3::NEG_Y * r.shin, thigh: r.thigh, shin: r.shin }
     }
 
     /// How far the hips must drop for the foot to reach `offset` (body
@@ -1097,7 +1186,7 @@ impl Leg {
     /// Hip and knee rotations putting the sole at `target` (displacement of
     /// the sole from its stance spot, pelvis frame, + y up).
     fn reach(&self, target: Vec3) -> (Quat, Quat) {
-        let (a, b) = (self.thigh, SHIN_TO_SOLE);
+        let (a, b) = (self.thigh, self.shin);
         let to = self.sole + target - self.hip;
         let dist = to.length().clamp(0.05, (a + b) * 0.999);
         let dir = to.normalize_or(Vec3::NEG_Y);
@@ -1181,7 +1270,7 @@ fn animate_humans(
         let st = 1.0 - walk;
         let lerp = |stand: f32, fight: f32| (stand + (fight - stand) * f) * st;
         let (splay, flex, knee) = (lerp(STANCE_SPLAY, FIGHT_SPLAY), lerp(STANCE_HIP_FLEX, FIGHT_HIP_FLEX), lerp(STANCE_KNEE, FIGHT_KNEE));
-        let rest_sink = r.thigh * (1.0 - flex.cos() * splay.cos()) + SHIN_TO_SOLE * (1.0 - (knee - flex).cos());
+        let rest_sink = r.thigh * (1.0 - flex.cos() * splay.cos()) + r.shin * (1.0 - (knee - flex).cos());
         let mut sink = rest_sink;
         // Feet spread by footwork: lower the hips so the legs keep some bend
         // (a lunge sinks).
@@ -1293,7 +1382,7 @@ mod tests {
         for target in [Vec3::ZERO, Vec3::new(0.15, 0.05, -0.2), Vec3::new(-0.1, 0.05, 0.25), Vec3::new(0.0, 0.07, -0.3)] {
             let (hip, knee) = leg.reach(target);
             let kn = leg.hip + hip * Vec3::NEG_Y * RIG.thigh;
-            let sole = kn + hip * knee * Vec3::NEG_Y * SHIN_TO_SOLE;
+            let sole = kn + hip * knee * Vec3::NEG_Y * RIG.shin;
             assert!(sole.distance(leg.sole + target) < 1e-3, "sole {sole} for target {}", leg.sole + target);
         }
         let (hip, _) = leg.reach(Vec3::ZERO);
@@ -1311,7 +1400,7 @@ mod tests {
                     for y in [0.0f32, 0.07, 0.15] {
                         let (hip, knee) = leg.reach(Vec3::new(x, y, z));
                         let kn = leg.hip + hip * Vec3::NEG_Y * RIG.thigh;
-                        let sole = kn + hip * knee * Vec3::NEG_Y * SHIN_TO_SOLE;
+                        let sole = kn + hip * knee * Vec3::NEG_Y * RIG.shin;
                         // Which way the knee sticks out from the hip-sole line.
                         let line = (sole - leg.hip).normalize();
                         let out = (kn - leg.hip).reject_from_normalized(line);

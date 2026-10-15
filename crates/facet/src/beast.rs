@@ -180,7 +180,7 @@ pub fn spawn_wolf(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &B
     c.pause = rng.range(0.2, 1.5);
     let stats = wolf_stats(size);
     let beast = Beast { kind: BeastKind::Wolf, size, aggro: 14.0, prey: None, pounce: None, cooldown: 0.0, home: at, velocity: Vec3::ZERO, phase: 0.0, parts: BeastParts { trunk, limbs: legs }, seed };
-    commands
+    let e = commands
         .spawn((
             Name::new("wolf"),
             Transform::from_translation(at).with_scale(Vec3::splat(size)),
@@ -195,7 +195,11 @@ pub fn spawn_wolf(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &B
         ))
         .add_children(&[trunk])
         .add_children(&legs)
-        .id()
+        .id();
+    if mob {
+        commands.entity(e).insert(Mob { species: crate::dungeon::Species::Wolf });
+    }
+    e
 }
 
 /// The wolf's trunk (torso, neck, head, tail: one piece) and its front and
@@ -258,7 +262,7 @@ pub fn spawn_bat(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &Be
     let stats = bat_stats();
     // (It hangs about over home: a little below where it starts.)
     let beast = Beast { kind: BeastKind::Bat, size, aggro: 16.0, prey: None, pounce: None, cooldown: 0.0, home: at - Vec3::Y * 1.5, velocity: Vec3::ZERO, phase: seed as f32, parts: BeastParts { trunk, limbs: [left, right, left, right] }, seed };
-    commands
+    let e = commands
         .spawn((
             Name::new("bat"),
             Transform::from_translation(at).with_scale(Vec3::splat(size)),
@@ -272,7 +276,11 @@ pub fn spawn_bat(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &Be
             NotShadowCaster,
         ))
         .add_children(&[trunk, left, right])
-        .id()
+        .id();
+    if mob {
+        commands.entity(e).insert(Mob { species: crate::dungeon::Species::Bat });
+    }
+    e
 }
 
 /// A bat's body (furry, with big ears and a snub face) and its left wing (a

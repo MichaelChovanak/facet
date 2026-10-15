@@ -1,6 +1,8 @@
 //! Goblins: small, green, quick, with crooked wooden clubs. Built on the
 //! human body (so they fight with the same weapon system: an `Armed` brain
-//! swinging a wooden sword), scaled down, with the goblin head.
+//! swinging a wooden sword) in goblin proportions (`Build::Goblin`: short
+//! thick legs, a barrel chest and pot belly, long arms) with the goblin
+//! head.
 //!
 //! - **Wild** goblins (`Foe`, `Armed::hostile`) run for the Core (or for
 //!   you, if you carry it) and club it, fighting you and the Core's mobs on
@@ -14,7 +16,7 @@ use crate::armed::Armed;
 use crate::combat::{Foe, Grade, WeaponKind};
 use crate::creature::Creature;
 use crate::dungeon::{Core, Mob};
-use crate::human::{Headgear, HumanAssets, HumanLook};
+use crate::human::{Build, Headgear, HumanAssets, HumanLook};
 use crate::lowpoly::Rng;
 use crate::player::FirstPerson;
 use crate::stats::{Health, Stats};
@@ -23,8 +25,8 @@ use crate::terrain::Terrain;
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Goblin;
 
-/// Goblin size, of a human's.
-const HEIGHT: f32 = 0.62;
+/// Goblin size (of its build's own height: ~1.2 m).
+const HEIGHT: f32 = 0.74;
 /// Scurrying speed (m/s).
 const SPEED: f32 = 2.7;
 /// This close (m, level) to the Core, a goblin clubs it.
@@ -46,6 +48,7 @@ impl Plugin for GoblinPlugin {
 fn goblin_look(rng: &mut Rng) -> HumanLook {
     let c = |(r, g, b): (f32, f32, f32)| Color::srgb(r, g, b);
     let mut look = HumanLook::random(rng).with_headgear(Headgear::Goblin);
+    look.build = Build::Goblin;
     look.skin = c(rng.pick(&[(0.42, 0.58, 0.26), (0.35, 0.5, 0.22), (0.5, 0.6, 0.3), (0.45, 0.52, 0.32)]));
     look.shirt = c(rng.pick(&[(0.42, 0.33, 0.2), (0.35, 0.3, 0.22), (0.3, 0.35, 0.25), (0.45, 0.4, 0.3)]));
     look.pants = c(rng.pick(&[(0.25, 0.2, 0.15), (0.22, 0.22, 0.2)]));
@@ -64,12 +67,15 @@ pub fn spawn_goblin(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: 
     let visual = commands.spawn((Mesh3d(assets.branch_sword.clone()), MeshMaterial3d(material), Transform::default())).id();
     let mut armed = Armed::new(WeaponKind::Sword, visual, seed);
     armed.combat.grade = Grade::Wood;
+    armed.eye = Build::Goblin.eye();
     armed.hostile = !mob;
     let stats = Stats::new(9, 13, 5);
     let mut c = Creature::new(at, 0.0, SPEED, seed);
     c.pause = 0.3;
     commands.entity(e).add_child(visual).insert((Name::new("goblin"), Goblin, armed, stats, Health::full(stats.max_health()), c));
-    if !mob {
+    if mob {
+        commands.entity(e).insert(Mob { species: crate::dungeon::Species::Goblin });
+    } else {
         commands.entity(e).insert(Foe);
     }
     e
