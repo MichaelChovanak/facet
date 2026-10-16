@@ -100,6 +100,18 @@ pub struct Streak {
     pub size: f32,
 }
 
+/// A gust of air (a punch's force): pale motes, each flung off with its
+/// own velocity, that drag to a stop (so they end up `velocity / drag` m
+/// away) and shrink away over the last of their `life`.
+#[derive(Message, Clone, Debug, Default)]
+pub struct Gust {
+    /// Where each mote starts, and its velocity.
+    pub motes: Vec<(Vec3, Vec3)>,
+    pub life: f32,
+    pub drag: f32,
+    pub size: f32,
+}
+
 /// `by` broke these off the world: (material, samples) each.
 #[derive(Message, Clone, Debug)]
 pub struct Broken {
@@ -148,6 +160,8 @@ pub struct Particle {
     /// 1 for falling debris, 0 for a slash's force (which flies straight
     /// and stops at the first surface).
     gravity: f32,
+    /// Air drag (1/s): a gust's motes slow to a stop.
+    drag: f32,
 }
 
 #[derive(Resource, Default)]
@@ -165,11 +179,12 @@ impl Plugin for DebrisPlugin {
         app.init_resource::<DebrisAssets>()
             .add_message::<Burst>()
             .add_message::<Streak>()
+            .add_message::<Gust>()
             .add_message::<Broken>()
             .add_systems(Startup, setup)
             // Bursts sent late in a frame (deaths, in `PostUpdate`) are
             // picked up at the start of the next.
-            .add_systems(Update, (loose_terrain.in_set(DebrisSet), burst, streak, fly).chain().after(TerrainSet));
+            .add_systems(Update, (loose_terrain.in_set(DebrisSet), burst, streak, gust, fly).chain().after(TerrainSet));
     }
 }
 
@@ -231,7 +246,7 @@ fn burst(
                 Mesh3d(assets.cube.clone()),
                 MeshMaterial3d(material),
                 Transform::from_translation(p + jitter * b.size * 0.5).with_scale(Vec3::splat(size)),
-                Particle { velocity, spin: jitter * 6.0, life, size, fade: life * 0.35, gravity: 1.0 },
+                Particle { velocity, spin: jitter * 6.0, life, size, fade: life * 0.35, gravity: 1.0, drag: 0.0 },
                 NotShadowCaster,
             ));
         }
@@ -250,7 +265,27 @@ fn streak(mut commands: Commands, mut streaks: MessageReader<Streak>, assets: Re
                 Mesh3d(assets.cube.clone()),
                 MeshMaterial3d(assets.streak.clone()),
                 Transform::from_translation(p + jitter * s.size).with_scale(Vec3::splat(size)),
-                Particle { velocity: s.velocity * rng.range(0.9, 1.1) + jitter * 0.5, spin: jitter * 10.0, life, size, fade: s.fade, gravity: 0.0 },
+                Particle { velocity: s.velocity * rng.range(0.9, 1.1) + jitter * 0.5, spin: jitter * 10.0, life, size, fade: s.fade, gravity: 0.0, drag: 0.0 },
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
+/// Blow every gust's motes out.
+fn gust(mut commands: Commands, mut gusts: MessageReader<Gust>, assets: Res<DebrisAssets>) {
+    for g in gusts.read() {
+        let Some(&(first, _)) = g.motes.first() else { continue };
+        let mut rng = Rng((hash(first) * 1e6) as u32 | 1);
+        for &(p, velocity) in &g.motes {
+            let jitter = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
+            let size = g.size * rng.range(0.7, 1.2);
+            let life = g.life * rng.range(0.8, 1.1);
+            commands.spawn((
+                Mesh3d(assets.cube.clone()),
+                MeshMaterial3d(assets.streak.clone()),
+                Transform::from_translation(p).with_scale(Vec3::splat(size)),
+                Particle { velocity, spin: jitter * 12.0, life, size, fade: life * 0.6, gravity: 0.0, drag: g.drag },
                 NotShadowCaster,
             ));
         }
@@ -269,6 +304,8 @@ fn fly(mut commands: Commands, time: Res<Time>, terrain: Res<Terrain>, mut q: Qu
             continue;
         }
         p.velocity.y -= GRAVITY * p.gravity * dt;
+        let drag = (-p.drag * dt).exp();
+        p.velocity *= drag;
         let next = tf.translation + p.velocity * dt;
         // The nearest sample is plenty to tell when a cube lands.
         let inside = terrain.sample((next / voxel).round().as_ivec3()).is_some_and(|(q, _)| q > 0);

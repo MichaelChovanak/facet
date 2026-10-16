@@ -58,8 +58,8 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 
 use crate::human::HumanAssets;
-use crate::lowpoly::{MeshBuilder, Rng};
-use crate::debris::Streak;
+use crate::lowpoly::{MeshBuilder, Rng, hash};
+use crate::debris::{Gust, Streak};
 use crate::player::{FirstPerson, FirstPersonCamera};
 use crate::query::{Brush, Shape};
 use crate::slash::Groove;
@@ -391,6 +391,9 @@ pub struct Foe;
 enum Landing {
     Hit(CombatHit),
     Cut(Shape),
+    /// A punch's air bursting out where it lands: (where, its direction,
+    /// how big).
+    Puff(Vec3, Vec3, f32),
 }
 
 /// A point the aim ray ploughed through: on the surface, with the groove's
@@ -487,6 +490,8 @@ pub struct Combat {
     /// Blows and cuts the slash's force is still carrying out: (seconds
     /// until it gets there, what lands).
     in_flight: Vec<(f32, Landing)>,
+    /// Punches' air to blow out (`send_gusts`).
+    pub gusts: Vec<Gust>,
     lmb_prev: bool,
     /// Left and right fists.
     pub fists: [Fist; 2],
@@ -538,6 +543,7 @@ impl Default for Combat {
             turned: 0.0,
             prev_aim: None,
             in_flight: Vec::new(),
+            gusts: Vec::new(),
             lmb_prev: false,
             fists: [Fist::default(); 2],
             grade: Grade::Steel,
@@ -1020,7 +1026,7 @@ impl Plugin for CombatPlugin {
             .add_message::<CombatHit>()
             .add_systems(Update, (attach_viewmodel, update_combat, aim_marker, pose_viewmodel, fly_arrows).chain().in_set(CombatSet).after(TerrainSet))
             // After every wielder has stepped (armed humans, in Update).
-            .add_systems(PostUpdate, slash_trails);
+            .add_systems(PostUpdate, (slash_trails, send_gusts));
     }
 }
 
@@ -1379,6 +1385,7 @@ impl Combat {
             }
             match *landing {
                 Landing::Hit(hit) => world.hits.push(hit),
+                Landing::Puff(at, dir, size) => c.gusts.push(puff(at, dir, size)),
                 Landing::Cut(_) if cuts >= CUTS_PER_FRAME => return true,
                 Landing::Cut(shape) => {
                     cuts += 1;
@@ -1477,6 +1484,9 @@ fn fists_step(c: &mut Combat, held: [bool; 2], dt: f32, world: &mut Strikes, vie
         c.swept = Some((fist, end));
     }
     for i in punches {
+        let fist = view.transform_point(fist_pose(c, i));
+        let gust = punch_gust(c, c.fists[i], fist, view);
+        c.gusts.push(gust);
         match c.fists[i].kind {
             PunchKind::Jab => jab(c, c.fists[i], world, view),
             PunchKind::Hook | PunchKind::Backhand => hook(c, c.fists[i], world, view),
@@ -1512,6 +1522,7 @@ fn jab(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
             let damage = BASE_ATTACK * JAB_DAMAGE * f.power * c.power * strength * if crit { 2.0 } else { 1.0 };
             let hit = CombatHit { target: e, dir: aim, point: center, from: eye, damage, crit, technique: f.wind >= 0.99, by: world.owner };
             c.launch(d, Landing::Hit(hit));
+            c.launch(d, Landing::Puff(eye + aim * d, aim, puff_size(c, f, strength)));
         }
     }
     if let Some(hit) = world.terrain.raycast(eye, aim, range) {
@@ -1520,6 +1531,9 @@ fn jab(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
         if strength >= MIN_STRENGTH {
             let crater = Shape::Sphere { center: hit.point + aim * radius * 0.35, radius };
             c.launch(hit.distance, Landing::Cut(crater));
+            if first.is_none_or(|(_, _, d)| d > hit.distance) {
+                c.launch(hit.distance, Landing::Puff(hit.point - aim * 0.05, aim, puff_size(c, f, strength)));
+            }
         }
     }
 }
@@ -1566,6 +1580,8 @@ fn hook(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
         let damage = BASE_ATTACK * HOOK_DAMAGE * f.power * c.power * strength * if crit { 2.0 } else { 1.0 };
         let hit = CombatHit { target: e, dir: side * a.cos() - fwd * a.sin(), point: center, from: eye, damage, crit, technique: f.wind >= 0.99, by: world.owner };
         c.launch_after(when(s), d, Landing::Hit(hit));
+        let dir = (center - eye).normalize_or(fwd);
+        c.launch_after(when(s), d, Landing::Puff(center - dir * h.radius, dir, puff_size(c, f, strength)));
     }
     // Rays across the cone; where they meet ground in reach, an arc of
     // scoop, narrow at either end of the sweep.
@@ -1791,6 +1807,103 @@ fn sword_strike(c: &mut Combat, dt: f32, world: &mut Strikes, view: &GlobalTrans
     match c.stroke.last {
         Some(last) if last.at.distance(here.at) < (here.half_width * 0.75).max(0.08) => c.stroke.pending = Some(here),
         _ => c.plough(here),
+    }
+}
+
+// ── Punch air ──────────────────────────────────────────────────────────────
+/// A punch's air slows to a stop at this rate (1/s): it gets most of the
+/// way in a quarter second.
+const GUST_DRAG: f32 = 11.0;
+
+/// How much stronger than average a wielder's STR projects (0 at average).
+fn might(c: &Combat) -> f32 {
+    (c.carve - 1.0).max(0.0)
+}
+
+/// The air a punch throws as it's let go, out along its (STR-projected)
+/// reach. A jab drives a narrow cone of air straight down the crosshair,
+/// with shock rings spreading round it at intervals along the way (more,
+/// wider rings the stronger it is: at high STR a tunnel of them out to
+/// where it lands). A hook fans a crescent of air round its sweep.
+fn punch_gust(c: &Combat, f: Fist, fist: Vec3, view: &GlobalTransform) -> Gust {
+    let (eye, rot) = (view.translation(), view.rotation());
+    let (reach, _) = c.punch_reach(f.kind, f.wind);
+    let strong = might(c);
+    let mut rng = Rng((hash(fist) * 1e6) as u32 | 1);
+    let k = GUST_DRAG;
+    let mut motes = Vec::new();
+    if f.kind == PunchKind::Jab {
+        // From the fist to the crosshair at full reach.
+        let target = eye + rot * Vec3::NEG_Z * reach;
+        let aim = (target - fist).normalize_or(rot * Vec3::NEG_Z);
+        let dist = fist.distance(target);
+        let (u, v) = aim.any_orthonormal_pair();
+        let core = (4.0 + 10.0 * strong * f.power).min(24.0) as usize;
+        for _ in 0..core {
+            let dir = (aim + (u * rng.range(-1.0, 1.0) + v * rng.range(-1.0, 1.0)) * 0.05).normalize();
+            motes.push((fist, dir * dist * k * rng.range(0.5, 1.0)));
+        }
+        let rings = (1.0 + 4.0 * strong * f.power).round().clamp(1.0, 6.0) as usize;
+        let per = (14.0 + 10.0 * strong).min(28.0) as usize;
+        // (Spaced out along the line from half a meter past the fist, so
+        // none blooms right in the wielder's face.)
+        let near = 0.5f32.min(dist * 0.9);
+        for i in 0..rings {
+            let t = (i + 1) as f32 / rings as f32;
+            let at = fist + aim * (near + (dist * 0.9 - near) * t);
+            let r = (0.1 + 0.12 * strong) * (0.6 + 0.4 * f.power) * (0.5 + 0.7 * t);
+            let spin = rng.range(0.0, std::f32::consts::TAU);
+            for j in 0..per {
+                let a = spin + j as f32 / per as f32 * std::f32::consts::TAU;
+                let out = u * a.cos() + v * a.sin();
+                motes.push((at + out * r * 0.25, (out * r * 0.75 + aim * dist * 0.1) * k));
+            }
+        }
+    } else {
+        let n = (10.0 + 14.0 * strong * f.power).min(32.0) as usize;
+        for j in 0..n {
+            let s = j as f32 / (n - 1) as f32;
+            let dir = rot * hook_dir(f.sweep, s);
+            let from = eye + dir * FIST_EXTEND;
+            motes.push((from, dir * (reach - FIST_EXTEND).max(0.2) * k * rng.range(0.6, 1.0)));
+        }
+    }
+    Gust { motes, life: 0.32, drag: k, size: (0.018 + 0.012 * strong) * (0.7 + 0.3 * f.power) }
+}
+
+/// How big a punch's air bursts where it lands.
+fn puff_size(c: &Combat, f: Fist, strength: f32) -> f32 {
+    (1.0 + 1.2 * might(c)) * (0.5 + 0.5 * f.power) * strength.sqrt()
+}
+
+/// A punch's air bursting where it lands: a ring blasting out flat round
+/// the blow, and a little blown back.
+fn puff(at: Vec3, dir: Vec3, size: f32) -> Gust {
+    let (u, v) = dir.any_orthonormal_pair();
+    let mut rng = Rng((hash(at) * 1e6) as u32 | 1);
+    let k = GUST_DRAG;
+    let n = (10.0 + 8.0 * size).min(28.0) as usize;
+    let r = 0.18 * size;
+    let mut motes = Vec::new();
+    for j in 0..n {
+        let a = j as f32 / n as f32 * std::f32::consts::TAU + rng.range(-0.2, 0.2);
+        let out = u * a.cos() + v * a.sin();
+        motes.push((at, (out * r * rng.range(0.8, 1.2) + dir * r * 0.25) * k));
+    }
+    for _ in 0..n / 3 {
+        let out = (u * rng.range(-1.0, 1.0) + v * rng.range(-1.0, 1.0)) * 0.6;
+        motes.push((at, (out - dir) * r * 0.6 * k));
+    }
+    Gust { motes, life: 0.28, drag: k, size: 0.012 + 0.008 * size }
+}
+
+/// Blow out every wielder's punch air.
+fn send_gusts(mut combat: ResMut<Combat>, mut armed: Query<&mut crate::armed::Armed>, mut gusts: MessageWriter<Gust>) {
+    gusts.write_batch(combat.gusts.drain(..));
+    for mut a in &mut armed {
+        if !a.combat.gusts.is_empty() {
+            gusts.write_batch(a.combat.gusts.drain(..));
+        }
     }
 }
 

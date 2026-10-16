@@ -541,6 +541,10 @@ fn spawn_creatures(
         c.yaw = -std::f32::consts::FRAC_PI_2;
         c.pause = 1e9;
         commands.entity(e).insert(c);
+        // --spar-str N: the sparring partner's STR.
+        if let Some(s) = arg::<u32>("--spar-str") {
+            commands.entity(e).insert(Stats::new(s, 10, 10));
+        }
         facet::human::arm_human(&mut commands, e, &humans, weapon, 1);
         // Cycle through the pre-designed strikes at a forward, up and down aim.
         commands.queue(move |world: &mut World| {
