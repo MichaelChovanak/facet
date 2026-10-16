@@ -192,6 +192,7 @@ pub fn spawn_wolf(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &B
             // (Its middle: 0.43 of the height up, at the torso.)
             Hittable { radius: 0.38 * size, height: 1.4 * size },
             Foe,
+            crate::flash::Flashes,
             stats,
             Health::full(stats.max_health()),
         ))
@@ -273,6 +274,7 @@ pub fn spawn_bat(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &Be
             // (Its middle is where it is: no height.)
             Hittable { radius: 0.3 * size, height: 0.0 },
             Foe,
+            crate::flash::Flashes,
             stats,
             Health::full(stats.max_health()),
             NotShadowCaster,

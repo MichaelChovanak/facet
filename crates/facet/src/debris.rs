@@ -53,6 +53,8 @@ pub fn spray(at: Vec3, push: Vec3, colors: &[Color], n: usize, size: f32) -> Bur
 pub struct Flinch {
     pub tilt: Vec3,
     pub spin: Vec3,
+    /// A squash from the blow's impact (1 when struck), dying fast.
+    pub jolt: f32,
 }
 
 impl Flinch {
@@ -60,7 +62,8 @@ impl Flinch {
     /// the top of the body snaps away from it, and twists a little.
     pub fn knock(&mut self, push: Vec3, damage: f32) {
         let away = push.with_y(0.0).normalize_or_zero();
-        let kick = (6.0 + damage * 0.2).min(12.0);
+        let kick = (11.0 + damage * 0.4).min(20.0);
+        self.jolt = 1.0;
         self.spin += Vec3::Y.cross(away) * kick + Vec3::Y * kick * 0.35 * if hash(push * 7.0) > 0.0 { 1.0 } else { -1.0 };
     }
 
@@ -70,6 +73,13 @@ impl Flinch {
         const DAMP: f32 = 15.0;
         self.spin += (-STIFF * self.tilt - DAMP * self.spin) * dt;
         self.tilt = (self.tilt + self.spin * dt).clamp_length_max(0.9);
+        self.jolt *= (-12.0 * dt).exp();
+    }
+
+    /// The impact squash as a scale: squat and bulging, springing back.
+    pub fn squash(&self) -> Vec3 {
+        let j = self.jolt * 0.16;
+        Vec3::new(1.0 + j * 0.6, 1.0 - j, 1.0 + j * 0.6)
     }
 
     /// The tilt as a rotation, given in a frame turned by `frame` (the

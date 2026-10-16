@@ -29,6 +29,7 @@
 //! - `armed`      humans wielding the same weapons, driven by a small brain
 //! - `trees`      procedural trees grown into the density field (`Forest` generator)
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
+//! - `flash`      struck bodies flash white
 //! - `stats`      STR / DEX / VIT and health
 //! - `inventory`  materials gathered from what you break, weapons, hotbar
 //! - `dungeon`    the dungeon Core: carried or seated, its Domain, absorbing deaths, mobs
@@ -44,6 +45,7 @@ pub mod creature;
 pub mod debris;
 pub mod dungeon;
 pub mod field;
+pub mod flash;
 pub mod generate;
 pub mod goblin;
 pub mod human;
@@ -117,6 +119,7 @@ impl Plugin for FacetPlugin {
             dungeon::DungeonPlugin,
             raid::RaidPlugin,
             waves::WavesPlugin,
-        ));
+        ))
+        .add_plugins(flash::FlashPlugin);
     }
 }

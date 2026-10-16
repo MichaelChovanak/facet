@@ -254,7 +254,8 @@ fn take_hits(
     for hit in hits.read() {
         let Ok((mut c, mut h, colors, armed, goblin)) = humans.get_mut(hit.target) else { continue };
         let push = hit.push_dir();
-        c.knock += push * 2.5;
+        // (Goblins are light: they're sent staggering further.)
+        c.knock += push * if goblin { 4.5 } else { 2.5 };
         // The blow rocks the upper body, and knocks a few bits off.
         h.flinch.knock(push, hit.damage);
         bursts.write(crate::debris::spray(hit.point - push * 0.15, push, &[colors.shirt, colors.skin, Color::srgb(0.55, 0.1, 0.08)], 7, 0.04));
@@ -816,6 +817,7 @@ pub fn spawn_human_in(
             Stats::default(),
             Health::full(Stats::default().max_health()),
             BodyColors { boots: look.boots, pants: look.pants, shirt: look.shirt, skin: look.skin },
+            crate::flash::Flashes,
         ))
         .id();
     let pelvis = joint(commands, root, Vec3::Y * r.hip_height, hips_mesh);
@@ -873,14 +875,20 @@ fn flinch(time: Res<Time>, mut humans: Query<(&mut Human, &Transform)>, mut join
     let dt = time.delta_secs().min(0.05);
     for (mut h, root) in &mut humans {
         h.flinch.settle(dt);
-        if h.flinch.tilt.length_squared() < 1e-6 {
+        if h.flinch.tilt.length_squared() < 1e-6 && h.flinch.jolt < 1e-3 {
             continue;
         }
+        // The whole body rocks a little from the feet, the torso a lot
+        // more (squashed by the impact), the head further still.
+        if let Ok(mut t) = joints.get_mut(h.pelvis) {
+            t.rotation = h.flinch.rotation(root.rotation, 0.25) * t.rotation;
+        }
         if let Ok(mut t) = joints.get_mut(h.torso) {
-            t.rotation = h.flinch.rotation(root.rotation, 0.75) * t.rotation;
+            t.rotation = h.flinch.rotation(root.rotation, 0.9) * t.rotation;
+            t.scale = h.flinch.squash();
         }
         if let Ok(mut t) = joints.get_mut(h.head) {
-            t.rotation = h.flinch.rotation(root.rotation, 0.8) * t.rotation;
+            t.rotation = h.flinch.rotation(root.rotation, 0.6) * t.rotation;
         }
     }
 }
