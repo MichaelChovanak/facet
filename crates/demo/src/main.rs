@@ -585,6 +585,10 @@ fn spawn_creatures(
             if let Some(h) = headgear {
                 look = look.with_headgear(h);
             }
+            // (A lizard's head comes with the lizard's body.)
+            if headgear == Some(facet::human::Headgear::Lizard) {
+                look = facet::human::HumanLook::lizard(&mut rng);
+            }
             let at = Vec3::new(x0 + x, 60.0, z0 - arg("--dist").unwrap_or(4.5));
             let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, at, look, 0.0, i as u32 + 1);
             let mut c = facet::creature::Creature::new(at.with_y(0.0), 0.0, 0.0, i as u32 + 1);

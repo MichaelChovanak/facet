@@ -33,10 +33,12 @@ pub enum Headgear {
     RiceHat,
     /// No hat: a goblin's bald, knobbly head, with huge ears.
     Goblin,
+    /// A lizard's head: long toothy snout, slit-eyed, horned and crested.
+    Lizard,
 }
 
 impl Headgear {
-    pub const ALL: [Headgear; 4] = [Headgear::Face, Headgear::KnightHelm, Headgear::RiceHat, Headgear::Goblin];
+    pub const ALL: [Headgear; 5] = [Headgear::Face, Headgear::KnightHelm, Headgear::RiceHat, Headgear::Goblin, Headgear::Lizard];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -44,6 +46,7 @@ impl Headgear {
             Headgear::KnightHelm => "helm",
             Headgear::RiceHat => "ricehat",
             Headgear::Goblin => "goblin",
+            Headgear::Lizard => "lizard",
         }
     }
 
@@ -76,6 +79,9 @@ pub enum Build {
     Human,
     /// Short thick legs, a big round chest and belly, long arms.
     Goblin,
+    /// Lizardfolk: a human's frame, scaled all over (a pale belly plate,
+    /// spines down the back), clawed hands and feet, and a long tail.
+    Lizard,
 }
 
 impl Build {
@@ -83,6 +89,7 @@ impl Build {
         match self {
             Build::Human => RIG,
             Build::Goblin => GOBLIN_RIG,
+            Build::Lizard => RIG,
         }
     }
 
@@ -111,8 +118,35 @@ impl HumanLook {
         Self { headgear, ..self }
     }
 
+    /// A lizardfolk: scales all over (`skin`, also on the torso and limbs),
+    /// a pale belly (`hair`), dark spines and feet (`boots`), amber eyes.
+    pub fn lizard(rng: &mut Rng) -> Self {
+        let c = |(r, g, b): (f32, f32, f32)| Color::srgb(r, g, b);
+        let scales = c(rng.pick(&[(0.24, 0.46, 0.3), (0.2, 0.42, 0.4), (0.42, 0.46, 0.22), (0.52, 0.3, 0.2)]));
+        Self::lizard_in(scales, rng.range(0.95, 1.08))
+    }
+
+    /// A lizardfolk with these scales.
+    pub fn lizard_in(scales: Color, height: f32) -> Self {
+        Self {
+            skin: scales,
+            hair: Color::srgb(0.86, 0.8, 0.56),
+            shirt: scales,
+            pants: scales,
+            boots: scales.mix(&INK, 0.45),
+            eyes: Color::srgb(0.96, 0.72, 0.14),
+            headgear: Headgear::Lizard,
+            build: Build::Lizard,
+            height,
+        }
+    }
+
     /// Punchier clothes and hair (skin is left alone).
     fn vivid(self) -> Self {
+        // (A lizard's "clothes" are its scales.)
+        if self.build == Build::Lizard {
+            return self;
+        }
         let pop = |c: Color, s: f32, l: f32| {
             let h = Hsla::from(c);
             Color::from(Hsla { saturation: (h.saturation * s).min(1.0), lightness: (h.lightness * l).min(0.9), ..h })
@@ -188,7 +222,7 @@ pub struct HumanPlugin;
 impl Plugin for HumanPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreStartup, setup_assets)
-            .add_systems(Update, (take_hits, flee, drift_shroud))
+            .add_systems(Update, (take_hits, flee, drift_shroud, sway_tails))
             .add_systems(PostUpdate, fall_apart.after(DamageSet))
             .add_systems(
             Update,
@@ -407,6 +441,8 @@ struct Parts {
     forearm: MeshBuilder,
     thigh: MeshBuilder,
     shin: MeshBuilder,
+    /// A tail (on its own joint behind the pelvis), if any.
+    tail: MeshBuilder,
     /// Spawn drifting fog motes around the head (rice hat).
     shroud: bool,
 }
@@ -425,6 +461,7 @@ fn parts(l: HumanLook, side: f32) -> Parts {
         forearm: MeshBuilder::new(),
         thigh: MeshBuilder::new(),
         shin: MeshBuilder::new(),
+        tail: MeshBuilder::new(),
         shroud: false,
     };
     // Torso and limbs are muscled tubes (`MeshBuilder::limb`): one
@@ -623,6 +660,11 @@ fn parts(l: HumanLook, side: f32) -> Parts {
                 p.head.prism(v(0.078 * x, 0.13, 0.0), v(0.21 * x, 0.175, 0.05), 0.04 * k, 0.004, 5, 0.35, l.skin);
             }
         }
+        Headgear::Lizard => {
+            lizard_head(&mut p.head, l);
+            // (Big on the broad frame.)
+            p.head.stretch(Vec3::splat(1.35));
+        }
         Headgear::RiceHat => {
             // A black head under a wide woven cone; fog motes (spawned
             // separately) drift around it.
@@ -723,7 +765,141 @@ fn parts(l: HumanLook, side: f32) -> Parts {
     if l.build == Build::Goblin {
         goblin_body(&mut p, l, side);
     }
+    if l.build == Build::Lizard {
+        lizard_body(&mut p, l, side);
+    }
     p
+}
+
+/// Bone and claw.
+const IVORY: Color = Color::srgb(0.9, 0.86, 0.72);
+
+/// A fin-like spine from `at`, pointing along `dir` (`len` long).
+fn spine(b: &mut MeshBuilder, at: Vec3, dir: Vec3, len: f32, color: Color) {
+    b.prism(at, at + dir.normalize() * len, len * 0.35, 0.002, 4, 0.4, color);
+}
+
+/// A lizard's head (head joint space: +y up, -z forward): a skull behind a
+/// long flat snout over a lower jaw, the mouth line lined with teeth, amber
+/// eyes with slit pupils under heavy brows, a crest of spines down the back
+/// of the skull, and two horns swept back.
+fn lizard_head(h: &mut MeshBuilder, l: HumanLook) {
+    let (scales, dark, pale) = (l.skin, l.boots, l.skin.mix(&l.hair, 0.55));
+    h.blob(Vec3::new(0.0, 0.11, 0.02), Vec3::new(0.07, 0.075, 0.085), 0.08, 60, scales, |_| true);
+    h.prism(Vec3::new(0.0, 0.1, -0.03), Vec3::new(0.0, 0.082, -0.205), 0.058, 0.03, 6, 0.72, scales);
+    h.prism(Vec3::new(0.0, 0.045, 0.03), Vec3::new(0.0, 0.052, -0.19), 0.05, 0.022, 6, 0.55, pale);
+    for x in [-1.0f32, 1.0] {
+        // The mouth line, and teeth along it.
+        h.prism(Vec3::new(0.028 * x, 0.066, -0.19), Vec3::new(0.056 * x, 0.07, -0.01), 0.004, 0.005, 4, 1.0, INK);
+        for k in 0..4 {
+            let s = k as f32 / 3.0;
+            let at = Vec3::new((0.034 + 0.016 * s) * x, 0.07, -0.17 + 0.11 * s);
+            h.prism(at, at + Vec3::new(0.0, -0.016, 0.0), 0.005, 0.0005, 4, 1.0, IVORY);
+        }
+        // Eye: an amber bulb with a slit pupil.
+        let eye = Vec3::new(0.06 * x, 0.128, -0.04);
+        h.blob(eye, Vec3::new(0.017, 0.02, 0.021), 0.0, 61, l.eyes, |_| true);
+        h.cuboid(eye + Vec3::new(0.0155 * x, 0.0, -0.002), Vec3::new(0.002, 0.014, 0.0035), INK);
+        // Brow ridge.
+        h.prism(Vec3::new(0.035 * x, 0.153, -0.075), Vec3::new(0.068 * x, 0.153, -0.01), 0.015, 0.011, 5, 0.7, dark);
+        // Nostril.
+        h.blob(Vec3::new(0.014 * x, 0.104, -0.198), Vec3::splat(0.006), 0.0, 62, INK, |_| true);
+        // Horns, swept back.
+        h.prism(Vec3::new(0.045 * x, 0.165, 0.05), Vec3::new(0.08 * x, 0.205, 0.19), 0.017, 0.002, 5, 1.0, IVORY);
+    }
+    // Crest: spines down the middle of the skull and on down the neck.
+    for i in 0..4 {
+        let at = Vec3::new(0.0, 0.18 - 0.035 * i as f32, 0.01 + 0.04 * i as f32);
+        spine(h, at, Vec3::new(0.0, 0.6, 1.0), 0.07 - 0.008 * i as f32, dark);
+    }
+}
+
+/// Lizardfolk on the human parts (whose shirt, pants and skin are all the
+/// scales): a pale belly plate, spines down the back, a loincloth off the
+/// belt, clawed hands, three-toed clawed feet in place of boots, and a
+/// long tail drooping to the ground.
+fn lizard_body(p: &mut Parts, l: HumanLook, side: f32) {
+    let (scales, belly, dark) = (l.skin, l.hair, l.boots);
+    let front = Vec3::NEG_Z;
+    // The torso's front and back (its tube, without the muscles).
+    let torso = Tube { a: Vec3::ZERO, b: Vec3::Y * 0.54, squash: 0.62, radius: &[(0.0, 0.149), (0.3, 0.159), (0.65, 0.2), (0.85, 0.215), (1.0, 0.13)], bulges: &[] };
+    // Belly plate: banded scutes down the front.
+    for k in 0..6 {
+        let t = 0.06 + 0.13 * k as f32;
+        let at = torso.point(t, front) + Vec3::new(0.0, 0.0, -0.01);
+        let w = 0.075 + 0.025 * (1.0 - (t - 0.45).abs() * 2.0);
+        p.torso.cuboid(at, Vec3::new(w * 0.9, 0.03, 0.012), if k % 2 == 0 { belly } else { belly.mix(&scales, 0.2) });
+    }
+    // A thicker neck.
+    p.torso.prism(Vec3::Y * 0.48, Vec3::Y * 0.62, 0.088, 0.078, 7, 1.0, scales);
+    // Spines down the back.
+    for k in 0..6 {
+        let t = 0.12 + 0.15 * k as f32;
+        let at = torso.point(t, Vec3::Z) + Vec3::new(0.0, 0.0, -0.01);
+        spine(&mut p.torso, at, Vec3::new(0.0, 0.5, 1.0), 0.05 + 0.02 * (1.0 - (t - 0.5).abs()), dark);
+    }
+    // Loincloth flaps off the belt, front and back.
+    let cloth = Color::srgb(0.42, 0.28, 0.16);
+    p.hips.cuboid(Vec3::new(0.0, -0.05, -0.17), Vec3::new(0.085, 0.1, 0.01), cloth);
+    p.hips.cuboid(Vec3::new(0.0, -0.06, 0.17), Vec3::new(0.095, 0.11, 0.01), cloth);
+    // Claws out of each fist.
+    for k in 0..3 {
+        let x = (k as f32 - 1.0) * 0.024;
+        let at = Vec3::new(x, -0.335, -0.028);
+        p.forearm.prism(at, at + Vec3::new(0.0, -0.02, -0.024), 0.006, 0.001, 4, 1.0, IVORY);
+    }
+    // Shin and foot: the scaled calf, a narrow ankle, a long foot splaying
+    // into three clawed toes, and a spur behind.
+    let out = Vec3::X * side;
+    p.shin = MeshBuilder::new();
+    p.shin.blob(Vec3::ZERO, Vec3::splat(0.06), 0.03, 19, scales, |_| true);
+    p.shin.limb(
+        Vec3::ZERO,
+        Vec3::Y * -0.42,
+        8,
+        10,
+        1.0,
+        &[(0.0, 0.058), (0.15, 0.054), (0.55, 0.042), (1.0, 0.034)],
+        &[Bulge::new((0.05, 0.35, 0.75), Vec3::Z + out * 0.3, 1.0, 0.044), Bulge::new((0.1, 0.35, 0.75), front + out * 0.4, 0.5, 0.017)],
+        |_| scales,
+    );
+    p.shin.prism(Vec3::new(0.0, -0.44, 0.02), Vec3::new(0.0, -0.46, -0.1), 0.045, 0.04, 6, 0.6, dark);
+    for k in 0..3 {
+        let a = (k as f32 - 1.0) * 0.38;
+        let dir = Vec3::new(a.sin(), 0.0, -a.cos());
+        let from = Vec3::new(0.0, -0.465, -0.09);
+        let tip = from + dir * 0.09 + Vec3::Y * -0.01;
+        p.shin.prism(from, tip, 0.022, 0.014, 5, 0.7, dark);
+        p.shin.prism(tip, tip + dir * 0.035 + Vec3::Y * -0.012, 0.01, 0.001, 4, 1.0, IVORY);
+    }
+    p.shin.prism(Vec3::new(0.0, -0.45, 0.03), Vec3::new(0.0, -0.47, 0.07), 0.012, 0.001, 4, 1.0, IVORY);
+    // The tail: tapering segments drooping back and down to the ground,
+    // spined along the top.
+    let at = |s: f32| Vec3::new(0.0, -0.12 * s - 0.66 * s * s, 1.08 * s);
+    let n = 8;
+    for k in 0..n {
+        let (s0, s1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+        let r = |s: f32| 0.088 * (1.0 - s) + 0.012;
+        p.tail.prism(at(s0), at(s1) + (at(s1) - at(s0)) * 0.08, r(s0), r(s1), 7, 0.85, scales);
+        if k < n - 1 {
+            let top = at(s1) + Vec3::Y * r(s1) * 0.8;
+            spine(&mut p.tail, top, Vec3::new(0.0, 0.6, 1.0), 0.05 * (1.0 - s1) + 0.012, dark);
+        }
+    }
+}
+
+/// A tail: sways from side to side behind the pelvis.
+#[derive(Component)]
+struct Tail {
+    phase: f32,
+}
+
+fn sway_tails(time: Res<Time>, mut tails: Query<(&Tail, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    for (tail, mut tf) in &mut tails {
+        let p = tail.phase + t * 1.7;
+        tf.rotation = Quat::from_rotation_y(0.22 * p.sin()) * Quat::from_rotation_x(0.05 * (p * 0.7).cos());
+    }
 }
 
 /// Goblin proportions on the human parts: a barrel chest swelling into a
@@ -795,6 +971,7 @@ pub fn spawn_human_in(
     let left = parts(look, -1.0);
     let shroud = left.shroud;
     let right = parts(look, 1.0);
+    let tail_mesh = (!left.tail.is_empty()).then(|| mesh(left.tail));
     let (hips_mesh, torso_mesh, head_mesh) = (mesh(left.hips), mesh(left.torso), mesh(left.head));
     let limbs = [
         (mesh(left.upper_arm), mesh(left.forearm), mesh(left.thigh), mesh(left.shin)),
@@ -823,6 +1000,10 @@ pub fn spawn_human_in(
     let pelvis = joint(commands, root, Vec3::Y * r.hip_height, hips_mesh);
     let torso = joint(commands, pelvis, Vec3::Y * r.torso_at, torso_mesh);
     let head = joint(commands, torso, Vec3::Y * r.head_at, head_mesh);
+    if let Some(tail_mesh) = tail_mesh {
+        let tail = joint(commands, pelvis, Vec3::new(0.0, -0.04, 0.1), tail_mesh);
+        commands.entity(tail).insert(Tail { phase: seed as f32 * 1.3 });
+    }
     if shroud {
         // Fog motes swirling around the black head, some trailing below the brim.
         let mut rng = Rng(seed.wrapping_mul(2_246_822_519) | 1);
@@ -1054,10 +1235,9 @@ pub struct PlayerBody {
     head_shadow_only: Option<bool>,
 }
 
-/// The player's look: a knight.
+/// The player's look: a lizardfolk (the dungeon's avatar).
 fn player_look() -> HumanLook {
-    let mut rng = Rng(0x5eed_f00d);
-    HumanLook { height: 1.0, ..HumanLook::random(&mut rng) }.with_headgear(Headgear::KnightHelm)
+    HumanLook::lizard_in(Color::srgb(0.24, 0.46, 0.3), 1.0)
 }
 
 /// Give each new player a body (armed with the player's current weapon).
