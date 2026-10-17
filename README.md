@@ -467,9 +467,19 @@ Who has what:
   it over part of the length (start, peak, end), facing one direction, spread
   some angle around. Muscles blend into each other without the creases that
   overlapping blobs leave. Color can change by position along the length
-  (sleeves, wristbands). `Tube::point` finds a point on the surface.
+  (sleeves, wristbands), or also by which way each face faces
+  (`MeshBuilder::limb_painted`: a lizard's pale belly down the front).
+  `Tube::point` finds a point on the surface.
+  **Swept tubes** (`MeshBuilder::sweep`) run the same faceted rings along a
+  smooth curve through a list of points (a Catmull-Rom spline,
+  `lowpoly::spline_point`), for tails and curving horns.
   **Flat-planed solids** (`MeshBuilder::band`) join two outlines with flat
   faces, for hard forms such as a jaw or a nose.
+  **Lizardfolk** (`Build::Lizard`, `art/subjects/lizardfolk`) are the human
+  frame built heavier, with a boxy flat-topped snout, curved ivory horns,
+  a pale banded belly and throat, clawed hands and three-toed feet, and a
+  thick swept tail, pale underneath and crested, resting its tip on the
+  ground.
 
   Demo: `--styles` lines five villagers up facing the camera; `--face R` turns
   them R radians to show the side, `--dist D` stands them D m away (e.g. 1.1

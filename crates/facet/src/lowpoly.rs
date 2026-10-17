@@ -130,36 +130,99 @@ impl MeshBuilder {
     /// color by its t (for sleeves, wristbands, boots).
     #[allow(clippy::too_many_arguments)]
     pub fn limb(&mut self, a: Vec3, b: Vec3, rings: u32, sides: u32, squash: f32, radius: &[(f32, f32)], bulges: &[Bulge], color: impl Fn(f32) -> Color) {
+        self.limb_painted(a, b, rings, sides, squash, radius, bulges, |t, _| color(t));
+    }
+
+    /// A [`limb`](Self::limb) colored face by face: `color(t, out)` gets
+    /// the face's t and which way it faces across the tube (model space,
+    /// unit), so one side can differ: a pale belly, a striped back.
+    #[allow(clippy::too_many_arguments)]
+    pub fn limb_painted(&mut self, a: Vec3, b: Vec3, rings: u32, sides: u32, squash: f32, radius: &[(f32, f32)], bulges: &[Bulge], color: impl Fn(f32, Vec3) -> Color) {
         let rings = rings.max(1);
         let tube = Tube { a, b, squash, radius, bulges };
         let (u, v) = tube.frame();
-        let ring_at = |t: f32| -> Vec<Vec3> {
-            (0..sides)
-                .map(|i| {
-                    let th = i as f32 / sides as f32 * std::f32::consts::TAU;
-                    tube.point(t, u * th.cos() + v * th.sin())
-                })
-                .collect()
-        };
         let ts: Vec<f32> = (0..=rings).map(|i| i as f32 / rings as f32).collect();
-        let all: Vec<Vec<Vec3>> = ts.iter().map(|&t| ring_at(t)).collect();
-        let n = sides as usize;
-        for k in 0..rings as usize {
+        let all: Vec<Vec<Vec3>> = ts.iter().map(|&t| (0..sides).map(|i| tube.point(t, around(u, v, i, sides))).collect()).collect();
+        let centers: Vec<Vec3> = ts.iter().map(|&t| a.lerp(b, t)).collect();
+        self.skin(&all, &centers, &ts, &|_| (u, v), &color);
+    }
+
+    /// A tube along a smooth curve through `path` (at least two points; a
+    /// Catmull-Rom spline, so it passes through each): the same faceted
+    /// rings as a [`limb`](Self::limb), but bending, for tails and horns.
+    /// The `radius` profile runs by length along it (t = 0 at the first
+    /// point .. 1 at the last); the cross-section stays square to the curve,
+    /// its u axis horizontal at the start where it can be and `squash`
+    /// scaling the other. `color(t, out)` as for
+    /// [`limb_painted`](Self::limb_painted).
+    pub fn sweep(&mut self, path: &[Vec3], rings: u32, sides: u32, squash: f32, radius: &[(f32, f32)], color: impl Fn(f32, Vec3) -> Color) {
+        if path.len() < 2 {
+            return;
+        }
+        let rings = rings.max(1) as usize;
+        // Points along the curve, evenly by spline parameter, then t by
+        // length.
+        let centers: Vec<Vec3> = (0..=rings).map(|k| spline_point(path, k as f32 / rings as f32)).collect();
+        let mut ts = vec![0.0f32];
+        for k in 1..=rings {
+            ts.push(ts[k - 1] + centers[k].distance(centers[k - 1]));
+        }
+        let length = ts[rings].max(1e-6);
+        ts.iter_mut().for_each(|t| *t /= length);
+        // Frames carried along the curve with as little twist as possible.
+        let tangent = |k: usize| (centers[(k + 1).min(rings)] - centers[k.saturating_sub(1)]).normalize_or(Vec3::Y);
+        let first = tangent(0);
+        let u0 = if first.dot(Vec3::X).abs() < 0.9 { (Vec3::X - first * first.dot(Vec3::X)).normalize() } else { first.any_orthonormal_vector() };
+        let mut frames = vec![(u0, first.cross(u0))];
+        for k in 1..=rings {
+            let turn = Quat::from_rotation_arc(tangent(k - 1), tangent(k));
+            let u = turn * frames[k - 1].0;
+            frames.push((u, tangent(k).cross(u)));
+        }
+        let all: Vec<Vec<Vec3>> = (0..=rings)
+            .map(|k| {
+                let (u, v) = frames[k];
+                let r = profile(radius, ts[k]);
+                (0..sides)
+                    .map(|i| {
+                        let th = i as f32 / sides as f32 * std::f32::consts::TAU;
+                        centers[k] + u * th.cos() * r + v * th.sin() * r * squash
+                    })
+                    .collect()
+            })
+            .collect();
+        self.skin(&all, &centers, &ts, &|k| frames[k], &color);
+    }
+
+    /// Faces between successive rings (`sides` points each, around their
+    /// `centers`), and caps at both ends. `frame(k)` is ring k's
+    /// cross-section axes (for telling `color` which way a face faces).
+    fn skin(&mut self, all: &[Vec<Vec3>], centers: &[Vec3], ts: &[f32], frame: &dyn Fn(usize) -> (Vec3, Vec3), color: &dyn Fn(f32, Vec3) -> Color) {
+        let n = all[0].len();
+        let rings = all.len() - 1;
+        for k in 0..rings {
             let (r0, r1) = (&all[k], &all[k + 1]);
-            let mid = a.lerp(b, (ts[k] + ts[k + 1]) * 0.5);
-            let col = color((ts[k] + ts[k + 1]) * 0.5);
+            let mid = (centers[k] + centers[k + 1]) * 0.5;
+            let t = (ts[k] + ts[k + 1]) * 0.5;
+            let (fu, fv) = frame(k);
             for i in 0..n {
                 let j = (i + 1) % n;
+                // Facing: halfway round between its two edges.
+                let out = around(fu, fv, 2 * i as u32 + 1, 2 * n as u32);
+                let col = color(t, out);
                 self.tri(r0[i], r0[j], r1[j], mid, col);
                 self.tri(r0[i], r1[j], r1[i], mid, col);
             }
         }
-        // Caps.
-        let (first, last) = (&all[0], &all[rings as usize]);
+        let (first, last) = (&all[0], &all[rings]);
+        let (a, b) = (centers[0], centers[rings]);
+        let axis = (b - a).normalize_or(Vec3::Y);
+        // (Each cap faces away from its neighbouring ring.)
+        let (inside_a, inside_b) = (centers[1].lerp(a, 0.5), centers[rings - 1].lerp(b, 0.5));
         for i in 0..n {
             let j = (i + 1) % n;
-            self.tri(a, first[i], first[j], a.lerp(b, 0.5), color(0.0));
-            self.tri(b, last[j], last[i], a.lerp(b, 0.5), color(1.0));
+            self.tri(a, first[i], first[j], inside_a, color(0.0, -axis));
+            self.tri(b, last[j], last[i], inside_b, color(1.0, axis));
         }
     }
 
@@ -268,6 +331,26 @@ impl Bulge {
     }
 }
 
+/// Direction `i` of `sides` round a cross-section with axes `u`, `v`.
+fn around(u: Vec3, v: Vec3, i: u32, sides: u32) -> Vec3 {
+    let th = i as f32 / sides as f32 * std::f32::consts::TAU;
+    u * th.cos() + v * th.sin()
+}
+
+/// The point `s` (0..1) of the way along the Catmull-Rom spline through
+/// `path` that [`MeshBuilder::sweep`] follows (each span between two
+/// points taking an equal share of `s`).
+pub fn spline_point(path: &[Vec3], s: f32) -> Vec3 {
+    let spans = path.len() - 1;
+    let x = s.clamp(0.0, 1.0) * spans as f32;
+    let i = (x.floor() as usize).min(spans - 1);
+    let f = x - i as f32;
+    let at = |k: isize| path[k.clamp(0, spans as isize) as usize];
+    let (p0, p1, p2, p3) = (at(i as isize - 1), at(i as isize), at(i as isize + 1), at(i as isize + 2));
+    let (f2, f3) = (f * f, f * f * f);
+    0.5 * (2.0 * p1 + (p2 - p0) * f + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f2 + (3.0 * p1 - p0 - 3.0 * p2 + p3) * f3)
+}
+
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
@@ -369,5 +452,50 @@ impl Rng {
     pub fn pick<T: Copy>(&mut self, items: &[T]) -> T {
         // High bits: xorshift's low bits are poorly mixed.
         items[((self.next() >> 8) as u64 * items.len() as u64 >> 24) as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every face of a bent sweep faces away from the curve it's swept
+    /// along (none turned inward at the bends, the ends capped outward).
+    #[test]
+    fn sweep_faces_point_out() {
+        let path = [Vec3::ZERO, Vec3::new(0.0, -0.1, 0.4), Vec3::new(0.2, -0.5, 0.8), Vec3::new(0.3, -0.9, 0.9)];
+        let mut b = MeshBuilder::new();
+        b.sweep(&path, 16, 7, 0.8, &[(0.0, 0.1), (1.0, 0.02)], |_, _| Color::WHITE);
+        let samples: Vec<Vec3> = (0..=400).map(|k| spline_point(&path, k as f32 / 400.0)).collect();
+        assert!(!b.positions.is_empty());
+        for (k, tri) in b.positions.chunks(3).enumerate() {
+            let [a, p, q] = [tri[0], tri[1], tri[2]].map(Vec3::from_array);
+            let center = (a + p + q) / 3.0;
+            let near = samples.iter().copied().min_by(|x, y| x.distance(center).total_cmp(&y.distance(center))).unwrap();
+            let n = Vec3::from_array(b.normals[3 * k]);
+            // (A cap's center sits on the curve: it faces along it, outward.)
+            let ends = [path[0], path[3]];
+            if ends.iter().any(|e| e.distance(near) < 1e-3) && center.distance(near) < 0.12 {
+                continue;
+            }
+            assert!(n.dot(center - near) > 0.0, "face {k} at {center} faces in");
+        }
+    }
+
+    /// A painted limb tells its faces apart by which way they face.
+    #[test]
+    fn limb_paints_by_facing() {
+        let (front, back) = (Color::srgb(1.0, 0.0, 0.0), Color::srgb(0.0, 0.0, 1.0));
+        let mut b = MeshBuilder::new();
+        b.limb_painted(Vec3::ZERO, Vec3::Y, 2, 8, 1.0, &[(0.0, 0.1)], &[], |_, out| if out.z < 0.0 { front } else { back });
+        for (k, tri) in b.positions.chunks(3).enumerate() {
+            let center = tri.iter().map(|p| Vec3::from_array(*p)).sum::<Vec3>() / 3.0;
+            let n = Vec3::from_array(b.normals[3 * k]);
+            if n.y.abs() > 0.9 {
+                continue; // caps
+            }
+            let red = b.colors[3 * k][0] > b.colors[3 * k][2];
+            assert_eq!(red, center.z < 0.0, "face at {center}");
+        }
     }
 }

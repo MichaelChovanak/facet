@@ -524,7 +524,7 @@ fn parts(l: HumanLook, side: f32) -> Parts {
         Bulge::new((0.0, 0.25, 0.5), Vec3::new(1.0, 0.0, -0.3), 0.5, 0.017),
         Bulge::new((0.0, 0.25, 0.5), Vec3::new(-1.0, 0.0, -0.3), 0.5, 0.017),
     ];
-    p.torso.limb(
+    p.torso.limb_painted(
         Vec3::ZERO,
         Vec3::Y * 0.54,
         9,
@@ -532,7 +532,7 @@ fn parts(l: HumanLook, side: f32) -> Parts {
         0.62,
         &[(0.0, 0.149), (0.3, 0.159), (0.65, 0.2), (0.85, 0.215), (1.0, 0.13)],
         &torso_muscles,
-        |_| l.shirt,
+        |t, out| lizard_belly(l, t, out, 6.0).unwrap_or(l.shirt),
     );
     p.torso.prism(Vec3::Y * 0.5, Vec3::Y * 0.61, 0.078, 0.068, 7, 1.0, l.skin);
 
@@ -663,7 +663,7 @@ fn parts(l: HumanLook, side: f32) -> Parts {
         Headgear::Lizard => {
             lizard_head(&mut p.head, l);
             // (Big on the broad frame.)
-            p.head.stretch(Vec3::splat(1.35));
+            p.head.stretch(Vec3::splat(1.45));
         }
         Headgear::RiceHat => {
             // A black head under a wide woven cone; fog motes (spawned
@@ -779,78 +779,113 @@ fn spine(b: &mut MeshBuilder, at: Vec3, dir: Vec3, len: f32, color: Color) {
     b.prism(at, at + dir.normalize() * len, len * 0.35, 0.002, 4, 0.4, color);
 }
 
-/// A lizard's head (head joint space: +y up, -z forward): a skull behind a
-/// long flat snout over a lower jaw, the mouth line lined with teeth, amber
-/// eyes with slit pupils under heavy brows, a crest of spines down the back
-/// of the skull, and two horns swept back.
+/// A lizard's head (head joint space: +y up, -z forward; stretched 1.45×
+/// afterwards): a round skull with heavy jaw muscles behind a long, boxy,
+/// flat-topped snout, a pale lower jaw and throat, the upper lip's teeth
+/// overhanging the lower, amber slit-pupilled eyes under a heavy brow, two
+/// thick ivory horns curving back, and a short crest down the back of the
+/// skull.
 fn lizard_head(h: &mut MeshBuilder, l: HumanLook) {
-    let (scales, dark, pale) = (l.skin, l.boots, l.skin.mix(&l.hair, 0.55));
-    h.blob(Vec3::new(0.0, 0.11, 0.02), Vec3::new(0.07, 0.075, 0.085), 0.08, 60, scales, |_| true);
-    h.prism(Vec3::new(0.0, 0.1, -0.03), Vec3::new(0.0, 0.082, -0.205), 0.058, 0.03, 6, 0.72, scales);
-    h.prism(Vec3::new(0.0, 0.045, 0.03), Vec3::new(0.0, 0.052, -0.19), 0.05, 0.022, 6, 0.55, pale);
+    let (scales, dark, pale) = (l.skin, l.boots, l.hair.mix(&l.skin, 0.2));
+    h.blob(Vec3::new(0.0, 0.115, 0.025), Vec3::new(0.072, 0.072, 0.08), 0.06, 60, scales, |_| true);
+    // Jaw muscles, broadening the back of the head.
+    h.blob(Vec3::new(0.0, 0.08, 0.005), Vec3::new(0.074, 0.048, 0.068), 0.05, 63, scales, |_| true);
+    // Snout: crisp planes from a broad base to a blunt tip, its top flat,
+    // its underside the mouth line.
+    let section = |z: f32, w: f32, y0: f32, h: f32| -> Vec<Vec3> {
+        [(-1.0, 0.0), (-0.92, 0.7), (-0.55, 1.0), (0.55, 1.0), (0.92, 0.7), (1.0, 0.0)].iter().map(|&(x, y)| Vec3::new(x * w, y0 + y * h, z)).collect()
+    };
+    h.band(&section(-0.01, 0.062, 0.068, 0.062), &section(-0.218, 0.041, 0.066, 0.036), scales);
+    // Lower jaw (pale), a little narrower, and the throat behind it.
+    let jaw = |z: f32, w: f32, y1: f32, h: f32| -> Vec<Vec3> {
+        [(-1.0, 0.0), (-0.75, -1.0), (0.75, -1.0), (1.0, 0.0)].iter().map(|&(x, y)| Vec3::new(x * w, y1 + y * h, z)).collect()
+    };
+    h.band(&jaw(0.03, 0.06, 0.068, 0.042), &jaw(-0.205, 0.035, 0.064, 0.018), pale);
+    h.blob(Vec3::new(0.0, 0.05, 0.02), Vec3::new(0.056, 0.034, 0.06), 0.05, 64, pale, |_| true);
     for x in [-1.0f32, 1.0] {
-        // The mouth line, and teeth along it.
-        h.prism(Vec3::new(0.028 * x, 0.066, -0.19), Vec3::new(0.056 * x, 0.07, -0.01), 0.004, 0.005, 4, 1.0, INK);
-        for k in 0..4 {
-            let s = k as f32 / 3.0;
-            let at = Vec3::new((0.034 + 0.016 * s) * x, 0.07, -0.17 + 0.11 * s);
-            h.prism(at, at + Vec3::new(0.0, -0.016, 0.0), 0.005, 0.0005, 4, 1.0, IVORY);
+        // The mouth line, and the upper teeth hanging over the lower jaw.
+        h.prism(Vec3::new(0.039 * x, 0.066, -0.205), Vec3::new(0.06 * x, 0.068, 0.0), 0.004, 0.005, 4, 1.0, INK);
+        for k in 0..3 {
+            let s = k as f32 / 2.0;
+            let at = Vec3::new((0.041 + 0.012 * s) * x, 0.068, -0.19 + 0.07 * s);
+            h.prism(at, at + Vec3::new(0.002 * x, -0.02, 0.0), 0.006, 0.0005, 4, 1.0, IVORY);
         }
-        // Eye: an amber bulb with a slit pupil.
-        let eye = Vec3::new(0.06 * x, 0.128, -0.04);
+        // Eye: an amber bulb with a slit pupil, under a heavy brow.
+        let eye = Vec3::new(0.058 * x, 0.13, -0.035);
         h.blob(eye, Vec3::new(0.017, 0.02, 0.021), 0.0, 61, l.eyes, |_| true);
         h.cuboid(eye + Vec3::new(0.0155 * x, 0.0, -0.002), Vec3::new(0.002, 0.014, 0.0035), INK);
-        // Brow ridge.
-        h.prism(Vec3::new(0.035 * x, 0.153, -0.075), Vec3::new(0.068 * x, 0.153, -0.01), 0.015, 0.011, 5, 0.7, dark);
-        // Nostril.
-        h.blob(Vec3::new(0.014 * x, 0.104, -0.198), Vec3::splat(0.006), 0.0, 62, INK, |_| true);
-        // Horns, swept back.
-        h.prism(Vec3::new(0.045 * x, 0.165, 0.05), Vec3::new(0.08 * x, 0.205, 0.19), 0.017, 0.002, 5, 1.0, IVORY);
+        h.prism(Vec3::new(0.03 * x, 0.157, -0.085), Vec3::new(0.07 * x, 0.152, -0.005), 0.018, 0.013, 5, 0.7, dark);
+        // Nostril, on top near the tip.
+        h.blob(Vec3::new(0.016 * x, 0.1, -0.205), Vec3::splat(0.007), 0.0, 62, INK, |_| true);
+        // Horns: thick at the root, curving back and a little out.
+        let horn = [Vec3::new(0.045 * x, 0.158, 0.03), Vec3::new(0.068 * x, 0.192, 0.09), Vec3::new(0.082 * x, 0.207, 0.16), Vec3::new(0.088 * x, 0.2, 0.225)];
+        h.sweep(&horn, 6, 5, 0.85, &[(0.0, 0.023), (0.6, 0.013), (1.0, 0.002)], |_, _| IVORY);
     }
-    // Crest: spines down the middle of the skull and on down the neck.
-    for i in 0..4 {
-        let at = Vec3::new(0.0, 0.18 - 0.035 * i as f32, 0.01 + 0.04 * i as f32);
-        spine(h, at, Vec3::new(0.0, 0.6, 1.0), 0.07 - 0.008 * i as f32, dark);
+    // Crest: a few spines down the back of the skull.
+    for i in 0..3 {
+        let at = Vec3::new(0.0, 0.18 - 0.04 * i as f32, 0.03 + 0.04 * i as f32);
+        spine(h, at, Vec3::new(0.0, 0.5, 1.0), 0.06 - 0.01 * i as f32, dark);
     }
 }
 
+/// A lizard's pale belly and throat: the faces of the front (`out`)
+/// of the torso or neck, in broad bands like scutes (`bands` over its
+/// length); `None` elsewhere.
+fn lizard_belly(l: HumanLook, t: f32, out: Vec3, bands: f32) -> Option<Color> {
+    (l.build == Build::Lizard && out.z < -0.8).then(|| if ((t * bands) as u32).is_multiple_of(2) { l.hair } else { l.hair.mix(&l.skin, 0.3) })
+}
+
 /// Lizardfolk on the human parts (whose shirt, pants and skin are all the
-/// scales): a pale belly plate, spines down the back, a loincloth off the
-/// belt, clawed hands, three-toed clawed feet in place of boots, and a
-/// long tail drooping to the ground.
+/// scales; the torso's front is already the pale belly): a heavier build,
+/// a thick neck with a pale throat, spines down the back, a loincloth off
+/// the belt, clawed hands, three-toed clawed feet in place of boots, and a
+/// long, thick tail curving down to the ground.
 fn lizard_body(p: &mut Parts, l: HumanLook, side: f32) {
-    let (scales, belly, dark) = (l.skin, l.hair, l.boots);
+    let (scales, dark) = (l.skin, l.boots);
     let front = Vec3::NEG_Z;
-    // The torso's front and back (its tube, without the muscles).
+    let out = Vec3::X * side;
+    // The torso's back (its tube, without the muscles).
     let torso = Tube { a: Vec3::ZERO, b: Vec3::Y * 0.54, squash: 0.62, radius: &[(0.0, 0.149), (0.3, 0.159), (0.65, 0.2), (0.85, 0.215), (1.0, 0.13)], bulges: &[] };
-    // Belly plate: banded scutes down the front.
-    for k in 0..6 {
-        let t = 0.06 + 0.13 * k as f32;
-        let at = torso.point(t, front) + Vec3::new(0.0, 0.0, -0.01);
-        let w = 0.075 + 0.025 * (1.0 - (t - 0.45).abs() * 2.0);
-        p.torso.cuboid(at, Vec3::new(w * 0.9, 0.03, 0.012), if k % 2 == 0 { belly } else { belly.mix(&scales, 0.2) });
-    }
-    // A thicker neck.
-    p.torso.prism(Vec3::Y * 0.48, Vec3::Y * 0.62, 0.088, 0.078, 7, 1.0, scales);
+    // A thick neck, pale down the throat.
+    p.torso.limb_painted(Vec3::Y * 0.46, Vec3::Y * 0.63, 2, 8, 0.95, &[(0.0, 0.095), (1.0, 0.08)], &[], |t, dir| lizard_belly(l, t, dir, 2.0).unwrap_or(scales));
     // Spines down the back.
     for k in 0..6 {
         let t = 0.12 + 0.15 * k as f32;
         let at = torso.point(t, Vec3::Z) + Vec3::new(0.0, 0.0, -0.01);
-        spine(&mut p.torso, at, Vec3::new(0.0, 0.5, 1.0), 0.05 + 0.02 * (1.0 - (t - 0.5).abs()), dark);
+        spine(&mut p.torso, at, Vec3::new(0.0, 0.5, 1.0), 0.075 + 0.03 * (1.0 - (t - 0.5).abs()), dark);
     }
     // Loincloth flaps off the belt, front and back.
     let cloth = Color::srgb(0.42, 0.28, 0.16);
     p.hips.cuboid(Vec3::new(0.0, -0.05, -0.17), Vec3::new(0.085, 0.1, 0.01), cloth);
     p.hips.cuboid(Vec3::new(0.0, -0.06, 0.17), Vec3::new(0.095, 0.11, 0.01), cloth);
-    // Claws out of each fist.
+
+    // Forearm: bare scales down to a clawed hand, three thick fingers
+    // half-curled (so it holds a weapon or hangs open) and a thumb.
+    p.forearm = MeshBuilder::new();
+    p.forearm.blob(Vec3::ZERO, Vec3::splat(0.045), 0.03, 14, scales, |_| true);
+    p.forearm.limb(
+        Vec3::ZERO,
+        Vec3::Y * -0.25,
+        7,
+        10,
+        0.9,
+        &[(0.0, 0.044), (0.3, 0.046), (0.7, 0.035), (1.0, 0.032)],
+        &[Bulge::new((0.0, 0.25, 0.65), out + front * 0.5, 0.9, 0.027), Bulge::new((0.0, 0.25, 0.6), -out, 0.8, 0.021)],
+        |_| scales,
+    );
+    p.forearm.blob(Vec3::new(0.0, -0.285, -0.004), Vec3::new(0.05, 0.05, 0.042), 0.06, 3, scales, |_| true);
     for k in 0..3 {
         let x = (k as f32 - 1.0) * 0.024;
-        let at = Vec3::new(x, -0.335, -0.028);
-        p.forearm.prism(at, at + Vec3::new(0.0, -0.02, -0.024), 0.006, 0.001, 4, 1.0, IVORY);
+        let (knuckle, tip) = (Vec3::new(x, -0.305, -0.034), Vec3::new(x * 1.1, -0.345, -0.042));
+        p.forearm.prism(knuckle, tip, 0.015, 0.012, 5, 1.0, scales);
+        p.forearm.prism(tip, tip + Vec3::new(0.0, -0.02, -0.022), 0.008, 0.001, 4, 1.0, IVORY);
     }
+    let (thumb, thumb_tip) = (Vec3::new(-0.034 * side, -0.27, -0.022), Vec3::new(-0.046 * side, -0.31, -0.045));
+    p.forearm.prism(thumb, thumb_tip, 0.016, 0.012, 5, 1.0, scales);
+    p.forearm.prism(thumb_tip, thumb_tip + Vec3::new(0.0, -0.018, -0.02), 0.008, 0.001, 4, 1.0, IVORY);
+
     // Shin and foot: the scaled calf, a narrow ankle, a long foot splaying
-    // into three clawed toes, and a spur behind.
-    let out = Vec3::X * side;
+    // into three thick clawed toes, and a spur behind.
     p.shin = MeshBuilder::new();
     p.shin.blob(Vec3::ZERO, Vec3::splat(0.06), 0.03, 19, scales, |_| true);
     p.shin.limb(
@@ -863,28 +898,39 @@ fn lizard_body(p: &mut Parts, l: HumanLook, side: f32) {
         &[Bulge::new((0.05, 0.35, 0.75), Vec3::Z + out * 0.3, 1.0, 0.044), Bulge::new((0.1, 0.35, 0.75), front + out * 0.4, 0.5, 0.017)],
         |_| scales,
     );
-    p.shin.prism(Vec3::new(0.0, -0.44, 0.02), Vec3::new(0.0, -0.46, -0.1), 0.045, 0.04, 6, 0.6, dark);
+    p.shin.prism(Vec3::new(0.0, -0.44, 0.03), Vec3::new(0.0, -0.46, -0.1), 0.05, 0.046, 6, 0.6, dark);
     for k in 0..3 {
-        let a = (k as f32 - 1.0) * 0.38;
+        let a = (k as f32 - 1.0) * 0.36;
         let dir = Vec3::new(a.sin(), 0.0, -a.cos());
         let from = Vec3::new(0.0, -0.465, -0.09);
-        let tip = from + dir * 0.09 + Vec3::Y * -0.01;
-        p.shin.prism(from, tip, 0.022, 0.014, 5, 0.7, dark);
-        p.shin.prism(tip, tip + dir * 0.035 + Vec3::Y * -0.012, 0.01, 0.001, 4, 1.0, IVORY);
+        let tip = from + dir * 0.1 + Vec3::Y * -0.008;
+        p.shin.prism(from, tip, 0.026, 0.018, 5, 0.7, dark);
+        p.shin.prism(tip, tip + dir * 0.042 + Vec3::Y * -0.014, 0.013, 0.001, 4, 1.0, IVORY);
     }
-    p.shin.prism(Vec3::new(0.0, -0.45, 0.03), Vec3::new(0.0, -0.47, 0.07), 0.012, 0.001, 4, 1.0, IVORY);
-    // The tail: tapering segments drooping back and down to the ground,
-    // spined along the top.
-    let at = |s: f32| Vec3::new(0.0, -0.12 * s - 0.66 * s * s, 1.08 * s);
-    let n = 8;
-    for k in 0..n {
-        let (s0, s1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
-        let r = |s: f32| 0.088 * (1.0 - s) + 0.012;
-        p.tail.prism(at(s0), at(s1) + (at(s1) - at(s0)) * 0.08, r(s0), r(s1), 7, 0.85, scales);
-        if k < n - 1 {
-            let top = at(s1) + Vec3::Y * r(s1) * 0.8;
-            spine(&mut p.tail, top, Vec3::new(0.0, 0.6, 1.0), 0.05 * (1.0 - s1) + 0.012, dark);
-        }
+    p.shin.prism(Vec3::new(0.0, -0.45, 0.035), Vec3::new(0.0, -0.47, 0.08), 0.014, 0.001, 4, 1.0, IVORY);
+
+    // Heavier all over than a human: broad chest, thick limbs.
+    p.torso.stretch(Vec3::new(1.12, 1.0, 1.1));
+    p.hips.stretch(Vec3::new(1.12, 1.0, 1.1));
+    p.upper_arm.stretch(Vec3::new(1.3, 1.0, 1.3));
+    p.forearm.stretch(Vec3::new(1.2, 1.0, 1.2));
+    p.thigh.stretch(Vec3::new(1.3, 1.0, 1.3));
+    p.shin.stretch(Vec3::new(1.22, 1.0, 1.22));
+
+    // The tail: one thick sweep out of the hips, curving back and down to
+    // rest its tip on the ground, pale underneath, with a saw-toothed crest.
+    let path = [Vec3::new(0.0, 0.04, -0.07), Vec3::new(0.0, -0.02, 0.18), Vec3::new(0.0, -0.17, 0.47), Vec3::new(0.0, -0.4, 0.76), Vec3::new(0.0, -0.64, 0.99), Vec3::new(0.0, -0.84, 1.17)];
+    let radius = [(0.0, 0.125), (0.12, 0.105), (0.5, 0.056), (1.0, 0.01)];
+    let belly = l.hair.mix(&scales, 0.2);
+    p.tail.sweep(&path, 18, 8, 0.85, &radius, |_, dir| if dir.y < -0.5 { belly } else { scales });
+    let n = 9;
+    for k in 1..n {
+        let s = k as f32 / n as f32;
+        let (here, next) = (crate::lowpoly::spline_point(&path, s), crate::lowpoly::spline_point(&path, s + 0.02));
+        let along = (next - here).normalize();
+        let up = (Vec3::Y - along * along.y).normalize();
+        let r = 0.11 * (1.0 - s) + 0.012;
+        spine(&mut p.tail, here + up * r * 0.75, up + along * 1.4, 0.08 * (1.0 - s) + 0.02, dark);
     }
 }
 
