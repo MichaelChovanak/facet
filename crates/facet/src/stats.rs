@@ -7,6 +7,9 @@
 //!   height for the player.
 //! - **VIT** (`Stats::max_health`): 10 health per point.
 //!
+//! `Stats` are a body's own; what it wears (`equipment`) adds to them
+//! wherever they're applied, and its armour soaks every blow.
+//!
 //! 10 is average: every multiplier is 1 there. Stats feed the systems that
 //! already exist; nothing else needs to know about them:
 //! - the wielder's `Combat::power` / `Combat::carve` (the player's resource,
@@ -25,6 +28,7 @@ use bevy::prelude::*;
 use crate::armed::Armed;
 use crate::combat::{Combat, CombatHit, CombatSet};
 use crate::creature::{Creature, CreatureSet};
+use crate::equipment::{Equipment, damage_taken};
 use crate::player::FirstPerson;
 
 /// The average value of every stat (all multipliers are 1 here).
@@ -135,27 +139,29 @@ impl Plugin for StatsPlugin {
 #[allow(clippy::type_complexity)]
 fn apply_stats(
     mut combat: ResMut<Combat>,
-    mut players: Query<(&Stats, &mut FirstPerson)>,
-    mut armed: Query<(&Stats, &mut Armed)>,
-    mut creatures: Query<(&Stats, &mut Creature)>,
-    mut health: Query<(&Stats, &mut Health), Changed<Stats>>,
+    mut players: Query<(&Stats, Option<&Equipment>, &mut FirstPerson)>,
+    mut armed: Query<(&Stats, Option<&Equipment>, &mut Armed)>,
+    mut creatures: Query<(&Stats, Option<&Equipment>, &mut Creature)>,
+    mut health: Query<(&Stats, Option<&Equipment>, &mut Health), Or<(Changed<Stats>, Changed<Equipment>)>>,
 ) {
-    for (s, mut fp) in &mut players {
+    for (s, e, mut fp) in &mut players {
+        let s = &effective(s, e);
         fp.speed_scale = s.speed();
         fp.jump_scale = s.jump();
         combat.power = s.might() * combat.grade.damage();
         combat.carve = s.carve() * combat.grade.carve();
     }
-    for (s, mut a) in &mut armed {
+    for (s, e, mut a) in &mut armed {
+        let s = &effective(s, e);
         a.combat.power = s.might() * a.combat.grade.damage();
         a.combat.carve = s.carve() * a.combat.grade.carve();
     }
-    for (s, mut c) in &mut creatures {
-        c.agility = s.speed();
+    for (s, e, mut c) in &mut creatures {
+        c.agility = effective(s, e).speed();
     }
     // VIT changed: same share of health, new maximum.
-    for (s, mut h) in &mut health {
-        let max = s.max_health();
+    for (s, e, mut h) in &mut health {
+        let max = effective(s, e).max_health();
         if (max - h.max).abs() > 1e-3 {
             h.current = h.fraction() * max;
             h.max = max;
@@ -163,10 +169,17 @@ fn apply_stats(
     }
 }
 
-fn deal_damage(mut hits: MessageReader<CombatHit>, mut targets: Query<(&mut Health, &GlobalTransform)>, mut died: MessageWriter<Died>) {
+/// A body's stats with what it wears.
+pub fn effective(s: &Stats, worn: Option<&Equipment>) -> Stats {
+    worn.map_or(*s, |e| s.with(e.bonus()))
+}
+
+/// Every blow takes its damage (less what armour soaks) off its target.
+fn deal_damage(mut hits: MessageReader<CombatHit>, mut targets: Query<(&mut Health, &GlobalTransform, Option<&Equipment>)>, mut died: MessageWriter<Died>) {
     for hit in hits.read() {
-        let Ok((mut h, tf)) = targets.get_mut(hit.target) else { continue };
-        if h.take(hit.damage) {
+        let Ok((mut h, tf, worn)) = targets.get_mut(hit.target) else { continue };
+        let soak = worn.map_or(1.0, |e| damage_taken(e.bonus().armor));
+        if h.take(hit.damage * soak) {
             died.write(Died { entity: hit.target, at: tf.translation(), hit: *hit });
         }
     }

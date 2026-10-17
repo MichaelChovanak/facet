@@ -23,6 +23,7 @@ use crate::creature::{Creature, CreatureSet};
 use crate::debris::Burst;
 use crate::dungeon::Mob;
 use crate::lowpoly::{MeshBuilder, Rng};
+use crate::inventory::{Drops, Item};
 use crate::stats::{DamageSet, Died, Health, Stats};
 use crate::terrain::Terrain;
 
@@ -195,6 +196,8 @@ pub fn spawn_wolf(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &B
             crate::flash::Flashes,
             stats,
             Health::full(stats.max_health()),
+            // Its pelt (two off a big one).
+            Drops(vec![(Item::Hide, (size * 1.5).round().max(1.0) as u32)]),
         ))
         .add_children(&[trunk])
         .add_children(&legs)
@@ -278,6 +281,7 @@ pub fn spawn_bat(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &Be
             stats,
             Health::full(stats.max_health()),
             NotShadowCaster,
+            Drops(vec![(Item::Wing, 1)]),
         ))
         .add_children(&[trunk, left, right])
         .id();

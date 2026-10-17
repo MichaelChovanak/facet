@@ -20,6 +20,7 @@ use crate::armed::Armed;
 use crate::combat::WeaponKind;
 use crate::creature::Creature;
 use crate::dungeon::{Core, CoreShattered};
+use crate::equipment::{Equipment, Tier};
 use crate::human::{Headgear, HumanAssets, HumanLook};
 use crate::lowpoly::Rng;
 use crate::player::FirstPerson;
@@ -103,7 +104,15 @@ fn send_raid(
             let weapon = if i % 3 == 2 { WeaponKind::Spear } else { WeaponKind::Sword };
             crate::human::arm_human(&mut commands, e, &assets, weapon, seed);
             let stats = Stats::new(12, 10, 12);
-            commands.entity(e).insert((Raider { from: at, carrying: false }, stats, Health::full(stats.max_health())));
+            // Armoured, better with every raid: hide and stone at first,
+            // heroes' iron from the second.
+            let tiers: &[Tier] = match *n {
+                1 => &[Tier::Hide, Tier::Stone],
+                2 | 3 => &[Tier::Hide, Tier::Stone, Tier::Iron],
+                _ => &[Tier::Stone, Tier::Iron],
+            };
+            let worn = Equipment::random(&mut rng, 0.6, tiers);
+            commands.entity(e).insert((Raider { from: at, carrying: false }, stats, Health::full(stats.max_health()), worn));
         }
         news.write(RaidNews::Coming(call.heroes));
     }

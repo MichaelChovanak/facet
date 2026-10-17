@@ -185,7 +185,7 @@ pub fn spawn_slime_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets
     let hittable = Hittable { radius: 0.42 * size, height: 0.7 * size };
     let stats = slime_stats(size);
     commands
-        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime, hittable, crate::combat::Foe, stats, Health::full(stats.max_health())))
+        .spawn((Name::new("slime"), Transform::from_translation(at), Visibility::Hidden, creature, slime, hittable, crate::combat::Foe, stats, Health::full(stats.max_health()), gel(size)))
         .add_children(&[jelly, core])
         .id()
 }
@@ -196,6 +196,11 @@ impl Slime {
     pub(crate) fn bare(size: f32) -> Self {
         Self { size, aggro_range: 0.0, stage: Stage::Rest, t: 0.0, dir: Vec3::NEG_Z, reach: 0.0, tip: Vec3::ZERO, hurt: 0.0, bite: 0.0, prey: None, attack: None, dents: Vec::new(), body: Handle::default(), core: Entity::PLACEHOLDER }
     }
+}
+
+/// A slime leaves its gel: more the bigger it is.
+fn gel(size: f32) -> crate::inventory::Drops {
+    crate::inventory::Drops(vec![(crate::inventory::Item::Gel, (size * 2.0).round().max(1.0) as u32)])
 }
 
 /// Smallest slime a split can make; smaller ones just burst.

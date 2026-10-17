@@ -12,8 +12,11 @@
 //!   thatch). `Combat::step` stamps the terrain it
 //!   carves with its owner (`Terrain::sculptor`); `debris` reports each
 //!   owned piece as a [`Broken`]; `gather` sorts it into items.
-//! - **Loot.** Landing the blow that beats an armed human hands you its
-//!   weapon.
+//! - **Loot.** Landing the blow that beats an armed fighter hands you its
+//!   weapon and whatever it wore (`equipment`); creatures leave what their
+//!   [`Drops`] says (wolves hide, slimes gel, bats wings, goblins teeth).
+//! - **Gear.** Armour and charms (`Item::Gear`) are crafted or looted,
+//!   then worn (`Equipment::put_on`), not held.
 //! - **Crafting.** `RECIPES` turn materials into weapons and building
 //!   stuff; `Inventory::craftable` lists the ones you have enough for.
 //! - **Hotbar.** `HOTBAR` slots, each empty (bare fists) or holding an
@@ -25,6 +28,7 @@ use bevy::prelude::*;
 use crate::armed::Armed;
 use crate::combat::{Grade, WeaponKind};
 use crate::debris::Broken;
+use crate::equipment::{Charm, Equipment, Gear, Piece, Tier};
 use crate::field::MaterialId;
 use crate::palette::mat;
 use crate::stats::{DamageSet, Died};
@@ -41,6 +45,14 @@ pub enum Item {
     Sand,
     Snow,
     Brick,
+    /// A wolf's pelt.
+    Hide,
+    /// A slime's gel.
+    Gel,
+    /// A goblin's tooth.
+    Tooth,
+    /// A bat's wing.
+    Wing,
     /// A branch to swing: a sword's moves, softer blows.
     WoodenSword,
     /// A long branch whittled to a point.
@@ -50,6 +62,8 @@ pub enum Item {
     Bow,
     /// The dungeon Core, carried (see `dungeon`).
     Core,
+    /// Armour or a charm, to wear (see `equipment`).
+    Gear(Gear),
 }
 
 impl Item {
@@ -122,12 +136,25 @@ impl Item {
             Item::Sand => "Sand",
             Item::Snow => "Snow",
             Item::Brick => "Brick",
+            Item::Hide => "Hide",
+            Item::Gel => "Gel",
+            Item::Tooth => "Tooth",
+            Item::Wing => "Wing",
             Item::WoodenSword => "Wooden sword",
             Item::WoodenSpear => "Wooden spear",
             Item::Sword => "Sword",
             Item::Spear => "Spear",
             Item::Bow => "Bow",
             Item::Core => "Core",
+            Item::Gear(g) => g.name(),
+        }
+    }
+
+    /// Gear, if it's something to wear.
+    pub fn gear(self) -> Option<Gear> {
+        match self {
+            Item::Gear(g) => Some(g),
+            _ => None,
         }
     }
 }
@@ -154,10 +181,38 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: Item::Bow, count: 1, needs: &[(Item::Wood, 16), (Item::Leaves, 12)] },
     // Fired clay: a block of bricks from a block and a half of dirt.
     Recipe { makes: Item::Brick, count: 16, needs: &[(Item::Dirt, 24)] },
+    // Bark armour: bark plates laced with leaves (3 wood and 2 leaves a
+    // unit of `Piece::weight`).
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Helm, Tier::Bark)), count: 1, needs: &[(Item::Wood, 6), (Item::Leaves, 4)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Body, Tier::Bark)), count: 1, needs: &[(Item::Wood, 12), (Item::Leaves, 8)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Gloves, Tier::Bark)), count: 1, needs: &[(Item::Wood, 3), (Item::Leaves, 2)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Legs, Tier::Bark)), count: 1, needs: &[(Item::Wood, 9), (Item::Leaves, 6)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Boots, Tier::Bark)), count: 1, needs: &[(Item::Wood, 3), (Item::Leaves, 2)] },
+    // Hide armour: a wolf's pelt a unit.
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Helm, Tier::Hide)), count: 1, needs: &[(Item::Hide, 2)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Body, Tier::Hide)), count: 1, needs: &[(Item::Hide, 4)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Gloves, Tier::Hide)), count: 1, needs: &[(Item::Hide, 1)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Legs, Tier::Hide)), count: 1, needs: &[(Item::Hide, 3)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Boots, Tier::Hide)), count: 1, needs: &[(Item::Hide, 1)] },
+    // Stone armour: stone plates (8 a unit) on hide straps (1).
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Helm, Tier::Stone)), count: 1, needs: &[(Item::Stone, 16), (Item::Hide, 2)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Body, Tier::Stone)), count: 1, needs: &[(Item::Stone, 32), (Item::Hide, 4)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Gloves, Tier::Stone)), count: 1, needs: &[(Item::Stone, 8), (Item::Hide, 1)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Legs, Tier::Stone)), count: 1, needs: &[(Item::Stone, 24), (Item::Hide, 3)] },
+    Recipe { makes: Item::Gear(Gear::Armor(Piece::Boots, Tier::Stone)), count: 1, needs: &[(Item::Stone, 8), (Item::Hide, 1)] },
+    // Charms, from what creatures drop.
+    Recipe { makes: Item::Gear(Gear::Charm(Charm::Fang)), count: 1, needs: &[(Item::Tooth, 4), (Item::Leaves, 2)] },
+    Recipe { makes: Item::Gear(Gear::Charm(Charm::Gel)), count: 1, needs: &[(Item::Gel, 6)] },
+    Recipe { makes: Item::Gear(Gear::Charm(Charm::Wing)), count: 1, needs: &[(Item::Wing, 3), (Item::Leaves, 2)] },
 ];
+
+/// What a creature leaves to whoever beats it.
+#[derive(Component, Clone, Debug, Default)]
+pub struct Drops(pub Vec<(Item, u32)>);
 
 /// Everything one wielder carries, and its hotbar.
 #[derive(Component, Clone, Debug, Default)]
+#[require(Equipment)]
 pub struct Inventory {
     /// (item, how many), in the order first gathered. Never zero.
     pub items: Vec<(Item, u32)>,
@@ -203,9 +258,10 @@ impl Inventory {
     }
 
     /// Put `item` (or nothing: bare fists) in hotbar `slot`. An item sits
-    /// in one slot at a time, so it moves there from any other.
+    /// in one slot at a time, so it moves there from any other. Gear is
+    /// worn, not held.
     pub fn assign(&mut self, slot: usize, item: Option<Item>) {
-        if slot >= HOTBAR || item.is_some_and(|i| self.count(i) == 0) {
+        if slot >= HOTBAR || item.is_some_and(|i| self.count(i) == 0 || i.gear().is_some()) {
             return;
         }
         if item.is_some() {
@@ -314,13 +370,24 @@ pub fn gather(mut broken: MessageReader<Broken>, mut owners: Query<&mut Inventor
     }
 }
 
-/// Beat an armed human and its weapon is yours.
-fn loot(mut died: MessageReader<Died>, fallen: Query<&Armed>, mut owners: Query<&mut Inventory>, mut gathered: MessageWriter<Gathered>) {
+/// Beat something and what it had is yours: an armed fighter's weapon and
+/// everything it wore, a creature's drops.
+fn loot(
+    mut died: MessageReader<Died>,
+    fallen: Query<(Option<&Armed>, Option<&Equipment>, Option<&Drops>)>,
+    mut owners: Query<&mut Inventory>,
+    mut gathered: MessageWriter<Gathered>,
+) {
     for d in died.read() {
-        let (Some(by), Ok(armed)) = (d.hit.by, fallen.get(d.entity)) else { continue };
-        let (Ok(mut inv), Some(item)) = (owners.get_mut(by), Item::from_weapon(armed.combat.weapon, armed.combat.grade)) else { continue };
-        inv.add(item, 1);
-        gathered.write(Gathered { by, item, amount: 1 });
+        let (Some(by), Ok((armed, worn, drops))) = (d.hit.by, fallen.get(d.entity)) else { continue };
+        let Ok(mut inv) = owners.get_mut(by) else { continue };
+        let weapon = armed.and_then(|a| Item::from_weapon(a.combat.weapon, a.combat.grade)).map(|i| (i, 1));
+        let gear = worn.into_iter().flat_map(|e| e.worn.iter().flatten()).map(|&g| (Item::Gear(g), 1));
+        let drops = drops.into_iter().flat_map(|d| d.0.iter().copied());
+        for (item, amount) in weapon.into_iter().chain(gear).chain(drops).filter(|(_, n)| *n > 0) {
+            inv.add(item, amount);
+            gathered.write(Gathered { by, item, amount });
+        }
     }
 }
 
@@ -415,9 +482,15 @@ mod tests {
         assert_eq!((inv.count(Item::Sword), inv.count(Item::Stone)), (1, 6));
         let can: Vec<Item> = inv.craftable().map(|r| r.makes).collect();
         assert_eq!(can, vec![Item::WoodenSword, Item::WoodenSpear], "spear needs 8 stone");
-        // Every recipe makes something from materials only.
+        // Every recipe makes something from materials and drops only.
+        let drop = |i: Item| matches!(i, Item::Hide | Item::Gel | Item::Tooth | Item::Wing);
         for r in RECIPES {
-            assert!(r.count > 0 && r.needs.iter().all(|(i, n)| i.builds().is_some() && *n > 0));
+            assert!(r.count > 0 && r.needs.iter().all(|&(i, n)| (i.builds().is_some() || drop(i)) && n > 0));
+        }
+        // Every piece of gear but iron (heroes') can be made.
+        for g in Gear::all() {
+            let iron = matches!(g, Gear::Armor(_, Tier::Iron));
+            assert_eq!(RECIPES.iter().any(|r| r.makes == Item::Gear(g)), !iron, "{}", g.name());
         }
     }
 
@@ -490,5 +563,25 @@ mod tests {
         app.world_mut().write_message(blow(spearman, Some(me)));
         app.update();
         assert_eq!(app.world().get::<Inventory>(me).unwrap().items, vec![(Item::Spear, 1)]);
+    }
+
+    #[test]
+    fn beating_a_fighter_takes_what_it_wore_and_a_creature_leaves_its_drops() {
+        use crate::combat::CombatHit;
+        let mut app = App::new();
+        app.add_plugins(InventoryPlugin).add_message::<Died>();
+        let me = app.world_mut().spawn(Inventory::default()).id();
+        let visual = app.world_mut().spawn_empty().id();
+        let helm = Gear::Armor(Piece::Helm, Tier::Iron);
+        let hero = app.world_mut().spawn((Armed::new(WeaponKind::Fists, visual, 1), Equipment::of([helm]))).id();
+        let wolf = app.world_mut().spawn(Drops(vec![(Item::Hide, 2)])).id();
+        for target in [hero, wolf] {
+            let hit = CombatHit { target, dir: Vec3::X, point: Vec3::ZERO, from: Vec3::ZERO, damage: 1.0, crit: false, technique: false, by: Some(me) };
+            app.world_mut().write_message(Died { entity: target, at: Vec3::ZERO, hit });
+        }
+        app.update();
+        let inv = app.world().get::<Inventory>(me).unwrap();
+        assert_eq!(inv.items, vec![(Item::Gear(helm), 1), (Item::Hide, 2)]);
+        assert!(app.world().get::<Equipment>(me).is_some(), "an inventory comes with somewhere to wear things");
     }
 }

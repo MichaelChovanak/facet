@@ -16,7 +16,9 @@ use crate::armed::Armed;
 use crate::combat::{Foe, Grade, WeaponKind};
 use crate::creature::Creature;
 use crate::dungeon::{Core, Mob};
+use crate::equipment::{Equipment, Tier};
 use crate::human::{Build, Headgear, HumanAssets, HumanLook};
+use crate::inventory::{Drops, Item};
 use crate::lowpoly::Rng;
 use crate::player::FirstPerson;
 use crate::stats::{Health, Stats};
@@ -76,7 +78,10 @@ pub fn spawn_goblin(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: 
     if mob {
         commands.entity(e).insert(Mob { species: crate::dungeon::Species::Goblin });
     } else {
-        commands.entity(e).insert(Foe);
+        // Teeth to take, and maybe a scrap of armour (and that too).
+        let worn = if rng.range(0.0, 1.0) < 0.35 { Equipment::random(&mut rng, 0.3, &[Tier::Bark, Tier::Hide]) } else { Equipment::default() };
+        let teeth = 1 + (rng.range(0.0, 1.0) < 0.4) as u32;
+        commands.entity(e).insert((Foe, worn, Drops(vec![(Item::Tooth, teeth)])));
     }
     e
 }

@@ -32,6 +32,7 @@
 //! - `flash`      struck bodies flash white
 //! - `stats`      STR / DEX / VIT and health
 //! - `inventory`  materials gathered from what you break, weapons, hotbar
+//! - `equipment`  armour and charms worn: armour soaks blows, gear adds stats
 //! - `dungeon`    the dungeon Core: carried or seated, its Domain, absorbing deaths, mobs
 //! - `raid`       heroes come to steal the Core
 //! - `waves`      the horde: ever more wild things, and special waves
@@ -44,6 +45,7 @@ pub mod combat;
 pub mod creature;
 pub mod debris;
 pub mod dungeon;
+pub mod equipment;
 pub mod field;
 pub mod flash;
 pub mod generate;

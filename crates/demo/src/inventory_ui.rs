@@ -6,13 +6,21 @@
 //! it there (or hover an item and press 1-4). Clicking a slot with nothing
 //! picked empties it (bare fists). Down the left is what you can craft
 //! right now (recipes you lack the materials for are hidden): click one to
-//! make it.
+//! make it. Down the right is what you wear: click armour or a charm in
+//! your items to put it on (swapping out what was in its slot), click a
+//! worn piece to take it off; under it, your stats with your gear.
+//!
+//! `--gear`: start with one of every piece of gear, a few of them worn.
 
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
+use bevy::ui::RelativeCursorPosition;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use facet::FirstPerson;
+use facet::equipment::{Equipment, SLOT_NAMES, damage_taken};
 use facet::inventory::{Gathered, HOTBAR, Inventory, Item, RECIPES};
 use facet::player::CursorFree;
+use facet::stats::{Stats, effective};
 
 pub struct InventoryUiPlugin;
 
@@ -23,12 +31,14 @@ impl Plugin for InventoryUiPlugin {
         app.insert_resource(Panel { open, picked: None })
             .init_resource::<Notices>()
             .add_systems(Startup, spawn_ui)
-            .add_systems(Update, (toggle_panel, pick_slot, click_items, click_slots, click_recipes, rebuild_lists, show_hotbar, show_panel, hover_recipes, notice).chain());
+            .add_systems(Update, (give_gear, toggle_panel, pick_slot, click_items, click_slots, click_worn, click_recipes, rebuild_lists, scroll_lists, show_hotbar, show_panel, hover_recipes, notice).chain());
     }
 }
 
 const DIGITS: [KeyCode; HOTBAR] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4];
 const SLOT: f32 = 68.0;
+/// The crafting list and item grid scroll past this height (px).
+const LIST_HEIGHT: f32 = 420.0;
 /// A notice stays this long (s) after its last pickup, the last part fading.
 const NOTICE_LIFE: f32 = 2.5;
 
@@ -63,6 +73,13 @@ struct SlotButton(usize);
 struct SlotText(usize);
 #[derive(Component)]
 struct NoticeText;
+#[derive(Component)]
+struct WornList;
+/// Takes off what's worn in slot `.0`.
+#[derive(Component)]
+struct WornButton(usize);
+#[derive(Component)]
+struct StatsText;
 
 fn font(size: f32) -> TextFont {
     TextFont { font_size: bevy::text::FontSize::Px(size), ..default() }
@@ -106,9 +123,9 @@ fn spawn_ui(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 left: percent(50),
-                top: percent(18),
-                width: px(800),
-                margin: UiRect::left(px(-400)),
+                top: percent(12),
+                width: px(1040),
+                margin: UiRect::left(px(-520)),
                 padding: UiRect::all(px(14)),
                 border: UiRect::all(px(2)),
                 flex_direction: FlexDirection::Column,
@@ -122,22 +139,49 @@ fn spawn_ui(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((Text::new("Inventory"), font(20.0)));
             p.spawn((
-                Text::new("Click a recipe to craft it. Click an item, then a hotbar slot (or hover it and press 1-4); click a slot to empty it. Tab: close"),
+                Text::new("Click a recipe to craft it. Click an item, then a hotbar slot (or hover it and press 1-4); click a slot to empty it. Click armour or a charm to wear it, a worn piece to take it off. Tab: close"),
                 font(13.0),
                 TextColor(Color::srgba(1.0, 1.0, 1.0, 0.65)),
             ));
             p.spawn(Node { column_gap: px(14), align_items: AlignItems::FlexStart, ..default() }).with_children(|row| {
                 // Crafting: a column down the left.
-                row.spawn(Node { width: px(230), flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|col| {
+                row.spawn(Node { width: px(230), flex_shrink: 0.0, flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|col| {
                     col.spawn((Text::new("Crafting"), font(16.0), TextColor(Color::srgb(1.0, 0.85, 0.3))));
-                    col.spawn((CraftList, Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }));
+                    col.spawn((CraftList, scrolling(), Node { flex_direction: FlexDirection::Column, row_gap: px(6), max_height: px(LIST_HEIGHT), overflow: Overflow::scroll_y(), ..default() }));
                 });
                 row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(6), flex_grow: 1.0, ..default() }).with_children(|col| {
                     col.spawn((Text::new("Items"), font(16.0), TextColor(Color::srgb(1.0, 0.85, 0.3))));
-                    col.spawn((ItemGrid, Node { flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), ..default() }));
+                    col.spawn((ItemGrid, scrolling(), Node { flex_wrap: FlexWrap::Wrap, align_content: AlignContent::FlexStart, column_gap: px(8), row_gap: px(8), max_height: px(LIST_HEIGHT), overflow: Overflow::scroll_y(), ..default() }));
+                });
+                // Equipment: a column down the right.
+                row.spawn(Node { width: px(230), flex_shrink: 0.0, flex_direction: FlexDirection::Column, row_gap: px(6), ..default() }).with_children(|col| {
+                    col.spawn((Text::new("Equipment"), font(16.0), TextColor(Color::srgb(1.0, 0.85, 0.3))));
+                    col.spawn((WornList, Node { flex_direction: FlexDirection::Column, row_gap: px(4), ..default() }));
+                    col.spawn((StatsText, Text::new(""), font(13.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.8))));
                 });
             });
         });
+}
+
+/// What a list needs to scroll under the wheel (`scroll_lists`).
+fn scrolling() -> (ScrollPosition, RelativeCursorPosition) {
+    (ScrollPosition::default(), RelativeCursorPosition::default())
+}
+
+/// The wheel scrolls whichever list the mouse is over.
+fn scroll_lists(panel: Res<Panel>, wheel: Res<AccumulatedMouseScroll>, mut lists: Query<(&RelativeCursorPosition, &mut ScrollPosition)>) {
+    if !panel.open || wheel.delta.y == 0.0 {
+        return;
+    }
+    let step = match wheel.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => 40.0,
+        bevy::input::mouse::MouseScrollUnit::Pixel => 1.0,
+    };
+    for (cursor, mut scroll) in &mut lists {
+        if cursor.cursor_over() {
+            scroll.y = (scroll.y - wheel.delta.y * step).max(0.0);
+        }
+    }
 }
 
 fn set_cursor(cursors: &mut Query<&mut CursorOptions>, free: bool) {
@@ -188,12 +232,48 @@ fn pick_slot(keys: Res<ButtonInput<KeyCode>>, panel: Res<Panel>, items: Query<(&
     }
 }
 
-fn click_items(mut panel: ResMut<Panel>, items: Query<(&Interaction, &ItemButton), Changed<Interaction>>) {
+/// Click an item to pick it for the hotbar, or (armour, a charm) to wear it.
+fn click_items(mut panel: ResMut<Panel>, items: Query<(&Interaction, &ItemButton), Changed<Interaction>>, mut players: Query<(&mut Inventory, &mut Equipment), With<FirstPerson>>) {
     for (i, b) in &items {
-        if *i == Interaction::Pressed {
+        if *i != Interaction::Pressed {
+            continue;
+        }
+        if let Some(gear) = b.0.gear() {
+            if let Ok((mut inv, mut worn)) = players.single_mut() {
+                worn.put_on(&mut inv, gear);
+            }
+            panel.picked = None;
+        } else {
             panel.picked = if panel.picked == Some(b.0) { None } else { Some(b.0) };
         }
     }
+}
+
+/// Click a worn piece to take it off.
+fn click_worn(slots: Query<(&Interaction, &WornButton), Changed<Interaction>>, mut players: Query<(&mut Inventory, &mut Equipment), With<FirstPerson>>) {
+    let Ok((mut inv, mut worn)) = players.single_mut() else { return };
+    for (i, s) in &slots {
+        if *i == Interaction::Pressed {
+            worn.take_off(&mut inv, s.0);
+        }
+    }
+}
+
+/// --gear: one of every piece of gear (a few of them worn), once the
+/// player's there.
+fn give_gear(mut players: Query<(&mut Inventory, &mut Equipment), With<FirstPerson>>, mut done: Local<bool>) {
+    use facet::equipment::{Charm, Gear, Piece, Tier};
+    if *done || !std::env::args().any(|a| a == "--gear") {
+        return;
+    }
+    let Ok((mut inv, mut worn)) = players.single_mut() else { return };
+    for g in Gear::all() {
+        inv.add(Item::Gear(g), 1);
+    }
+    for g in [Gear::Armor(Piece::Helm, Tier::Iron), Gear::Armor(Piece::Body, Tier::Stone), Gear::Armor(Piece::Boots, Tier::Hide), Gear::Charm(Charm::Fang)] {
+        worn.put_on(&mut inv, g);
+    }
+    *done = true;
 }
 
 fn click_slots(mut panel: ResMut<Panel>, slots: Query<(&Interaction, &SlotButton), Changed<Interaction>>, mut players: Query<&mut Inventory, With<FirstPerson>>) {
@@ -220,24 +300,28 @@ fn click_recipes(
     }
 }
 
-fn hover_recipes(mut recipes: Query<(&Interaction, &mut BackgroundColor), With<CraftButton>>) {
+#[allow(clippy::type_complexity)]
+fn hover_recipes(mut recipes: Query<(&Interaction, &mut BackgroundColor), Or<(With<CraftButton>, With<WornButton>)>>) {
     for (i, mut bg) in &mut recipes {
         bg.0 = Color::srgba(1.0, 1.0, 1.0, if *i == Interaction::None { 0.06 } else { 0.18 });
     }
 }
 
 /// Re-lay the crafting list and item grid whenever what's in them (or
-/// what's picked) changes.
+/// what's picked), or what's worn, changes.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn rebuild_lists(
     mut commands: Commands,
     panel: Res<Panel>,
     grid: Query<Entity, With<ItemGrid>>,
     crafts: Query<Entity, With<CraftList>>,
-    players: Query<&Inventory, With<FirstPerson>>,
-    mut shown: Local<Option<(Vec<(Item, u32)>, [Option<Item>; HOTBAR], Option<Item>)>>,
+    worn_list: Query<Entity, With<WornList>>,
+    mut stats_text: Query<&mut Text, With<StatsText>>,
+    players: Query<(&Inventory, &Equipment, &Stats), With<FirstPerson>>,
+    mut shown: Local<Option<(Vec<(Item, u32)>, [Option<Item>; HOTBAR], Option<Item>, Equipment, Stats)>>,
 ) {
-    let (Ok(inv), Ok(grid), Ok(crafts)) = (players.single(), grid.single(), crafts.single()) else { return };
-    let now = (inv.items.clone(), inv.hotbar, panel.picked);
+    let (Ok((inv, worn, stats)), Ok(grid), Ok(crafts), Ok(worn_list)) = (players.single(), grid.single(), crafts.single(), worn_list.single()) else { return };
+    let now = (inv.items.clone(), inv.hotbar, panel.picked, worn.clone(), *stats);
     if shown.as_ref() == Some(&now) {
         return;
     }
@@ -247,7 +331,10 @@ fn rebuild_lists(
         for (k, recipe) in RECIPES.iter().enumerate().filter(|(_, r)| inv.can_craft(r)) {
             any = true;
             let makes = if recipe.count > 1 { format!("{} x{}", recipe.makes.name(), recipe.count) } else { recipe.makes.name().to_string() };
-            let needs = recipe.needs.iter().map(|(item, n)| format!("{n} {}", item.name())).collect::<Vec<_>>().join(", ");
+            let mut needs = recipe.needs.iter().map(|(item, n)| format!("{n} {}", item.name())).collect::<Vec<_>>().join(", ");
+            if let Some(g) = recipe.makes.gear() {
+                needs = format!("{}\n{needs}", g.bonus().describe());
+            }
             c.spawn((
                 CraftButton(k),
                 Button,
@@ -272,20 +359,51 @@ fn rebuild_lists(
             let slot = inv.hotbar.iter().position(|s| *s == Some(item));
             let picked = panel.picked == Some(item);
             let border = if picked { Color::srgb(1.0, 0.85, 0.3) } else { Color::srgba(1.0, 1.0, 1.0, 0.3) };
-            let label = match slot {
-                Some(k) => format!("{}  [{}]\n{}", item.name(), k + 1, n),
-                None => format!("{}\n{}", item.name(), n),
+            let label = match (slot, item.gear()) {
+                (Some(k), _) => format!("{}  [{}]\n{}", item.name(), k + 1, n),
+                (None, Some(g)) if n > 1 => format!("{} x{n}\n{}", item.name(), g.bonus().describe()),
+                (None, Some(g)) => format!("{}\n{}", item.name(), g.bonus().describe()),
+                (None, None) => format!("{}\n{}", item.name(), n),
             };
             g.spawn((
                 ItemButton(item),
                 Button,
-                Node { width: px(124), height: px(52), border: UiRect::all(px(2)), padding: UiRect::all(px(6)), ..default() },
+                Node { width: px(124), min_height: px(52), border: UiRect::all(px(2)), padding: UiRect::all(px(6)), ..default() },
                 BorderColor::all(border),
                 BackgroundColor(Color::srgba(1.0, 1.0, 1.0, if picked { 0.18 } else { 0.06 })),
             ))
-            .with_child((Text::new(label), font(14.0)));
+            .with_child((Text::new(label), font(if item.gear().is_some() { 12.0 } else { 14.0 })));
         }
     });
+    commands.entity(worn_list).despawn_children().with_children(|w| {
+        for (slot, name) in SLOT_NAMES.iter().enumerate() {
+            let (text, color) = match worn.worn[slot] {
+                Some(g) => (format!("{name}: {}\n{}", g.name(), g.bonus().describe()), Color::WHITE),
+                None => (format!("{name}: -"), Color::srgba(1.0, 1.0, 1.0, 0.45)),
+            };
+            w.spawn((
+                WornButton(slot),
+                Button,
+                Node { width: percent(100), border: UiRect::all(px(1)), padding: UiRect::axes(px(6), px(3)), ..default() },
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.25)),
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.06)),
+            ))
+            .with_child((Text::new(text), font(12.0), TextColor(color)));
+        }
+    });
+    if let Ok(mut text) = stats_text.single_mut() {
+        let bonus = worn.bonus();
+        let with = effective(stats, Some(worn));
+        let line = |name: &str, v: u32, d: i32| if d == 0 { format!("{name} {v}") } else { format!("{name} {v} ({d:+})") };
+        **text = format!(
+            "{}\n{}\n{}\nArmor {} (blows do {:.0}%)",
+            line("STR", with.strength, bonus.strength),
+            line("DEX", with.dexterity, bonus.dexterity),
+            line("VIT", with.vitality, bonus.vitality),
+            bonus.armor,
+            100.0 * damage_taken(bonus.armor),
+        );
+    }
 }
 
 fn show_hotbar(
