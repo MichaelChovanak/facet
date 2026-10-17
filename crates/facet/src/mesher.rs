@@ -103,12 +103,6 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     edge_stones[e] = if va > 0.0 { corner_stones[a] } else { corner_stones[b] };
                 }
 
-                // Density gradient points into the solid; faces must point away.
-                let grad = Vec3::new(
-                    vals[1] + vals[2] + vals[5] + vals[6] - vals[0] - vals[3] - vals[4] - vals[7],
-                    vals[2] + vals[3] + vals[6] + vals[7] - vals[0] - vals[1] - vals[4] - vals[5],
-                    vals[4] + vals[5] + vals[6] + vals[7] - vals[0] - vals[1] - vals[2] - vals[3],
-                );
                 let material = majority_solid(&mats, case);
                 let look = palette.look(material);
                 // Where a placed block meets natural ground, the seam facets take
@@ -124,16 +118,14 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                 let tri = &TRI_TABLE[case];
                 let mut i = 0;
                 while i < 16 && tri[i] >= 0 {
-                    let (ea, mut eb, mut ec) = (tri[i] as usize, tri[i + 1] as usize, tri[i + 2] as usize);
+                    // The table winds faces toward its corners that are set
+                    // (our solid): reversed, every face points out to the air.
+                    let (ea, eb, ec) = (tri[i] as usize, tri[i + 2] as usize, tri[i + 1] as usize);
                     i += 3;
                     let a = edge_pts[ea];
-                    let mut n = (edge_pts[eb] - a).cross(edge_pts[ec] - a);
+                    let n = (edge_pts[eb] - a).cross(edge_pts[ec] - a);
                     if n.length_squared() < 1e-12 {
                         continue; // degenerate sliver
-                    }
-                    if n.dot(grad) > 0.0 {
-                        std::mem::swap(&mut eb, &mut ec);
-                        n = -n;
                     }
                     let (b, c) = (edge_pts[eb], edge_pts[ec]);
                     let n = n.normalize();
@@ -206,22 +198,15 @@ pub fn march(field: impl Fn(Vec3) -> f32, min: Vec3, dims: bevy::math::UVec3, ce
                         edge_pts[e] = cell_min + CORNERS[a].as_vec3().lerp(CORNERS[b].as_vec3(), t) * cell;
                     }
                 }
-                let grad = Vec3::new(
-                    v[1] + v[2] + v[5] + v[6] - v[0] - v[3] - v[4] - v[7],
-                    v[2] + v[3] + v[6] + v[7] - v[0] - v[1] - v[4] - v[5],
-                    v[4] + v[5] + v[6] + v[7] - v[0] - v[1] - v[2] - v[3],
-                );
                 let tri = &TRI_TABLE[case];
                 let mut i = 0;
                 while i < 16 && tri[i] >= 0 {
-                    let (a, mut b, mut c) = (edge_pts[tri[i] as usize], edge_pts[tri[i + 1] as usize], edge_pts[tri[i + 2] as usize]);
+                    // Reversed table winding faces out (see `mesh_chunk`).
+                    let (a, b, c) = (edge_pts[tri[i] as usize], edge_pts[tri[i + 2] as usize], edge_pts[tri[i + 1] as usize]);
                     i += 3;
                     let n = (b - a).cross(c - a);
                     if n.length_squared() < 1e-14 {
                         continue;
-                    }
-                    if n.dot(grad) > 0.0 {
-                        std::mem::swap(&mut b, &mut c);
                     }
                     out.push([a, b, c]);
                 }
@@ -255,8 +240,9 @@ fn occlusion(data: &ChunkData, p: Vec3, n: Vec3, radius: f32) -> f32 {
     (occ / 10.0).sqrt()
 }
 
-/// Trilinear density (voxels) at chunk-local voxel coordinates.
-fn density_at(data: &ChunkData, p: Vec3) -> f32 {
+/// Trilinear density (voxels) at chunk-local voxel coordinates (clamped to
+/// the chunk).
+pub(crate) fn density_at(data: &ChunkData, p: Vec3) -> f32 {
     let p = p.clamp(Vec3::ZERO, Vec3::splat(CHUNK as f32 - 0.001));
     let g = p.floor();
     let f = p - g;
@@ -357,6 +343,51 @@ mod tests {
         assert!(open > 0.9, "open ground shouldn't be occluded (darkest {open})");
         eprintln!("ao: open {open:.2}, crevice {crevice:.2}");
         assert!(crevice < 0.75, "ground at the block's base should be shaded (darkest {crevice})");
+    }
+
+    /// Every face points out of the solid, even in ambiguous cells (thin
+    /// limbs, saddles, specks): an inside-out face is culled and leaves a
+    /// see-through hole. Each vertex sits on a grid edge between a solid and
+    /// an air sample, and a face must point toward the air ends.
+    #[test]
+    fn every_face_points_out_of_the_solid() {
+        let palette = Palette::default();
+        let settings = MeshSettings { voxel_size: 0.25, interpolation: 1.0 };
+        // Noise: every sample random, so every ambiguous case comes up.
+        // (Never exactly 0: a vertex on a corner has no edge to judge by.)
+        let mut rng = crate::lowpoly::Rng(12345);
+        let mut noise = ChunkData::air();
+        for y in 0..SAMPLES as i32 {
+            for z in 0..SAMPLES as i32 {
+                for x in 0..SAMPLES as i32 {
+                    let d = rng.range(1.0, 120.0) as i8 * if rng.f() < 0.5 { -1 } else { 1 };
+                    noise.set(IVec3::new(x, y, z), d, if d > 0 { crate::palette::mat::STONE } else { AIR });
+                }
+            }
+        }
+        let c = IVec3::new(-1, 2, 3);
+        let mesh = mesh_chunk(&noise, c, &palette, settings);
+        assert!(mesh.triangles.len() > 10_000);
+        let origin = chunk_origin(c).as_vec3();
+        let mut inverted = 0;
+        for t in &mesh.triangles {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let mut votes = 0;
+            for p in t {
+                let g = *p / settings.voxel_size - origin;
+                let Some(axis) = (0..3).find(|&i| (g[i] - g[i].round()).abs() > 1e-3) else { continue };
+                let mut lo = g.round().as_ivec3();
+                lo[axis] = g[axis].floor() as i32;
+                let mut hi = lo;
+                hi[axis] += 1;
+                let to_air = if noise.get(lo).0 > 0 { hi - lo } else { lo - hi };
+                votes += if n.dot(to_air.as_vec3()) > 0.0 { 1 } else { -1 };
+            }
+            if votes <= 0 {
+                inverted += 1;
+            }
+        }
+        assert_eq!(inverted, 0, "{inverted} of {} faces point into the solid", mesh.triangles.len());
     }
 
     #[test]

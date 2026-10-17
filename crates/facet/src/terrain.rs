@@ -38,7 +38,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
 use crate::field::*;
 use crate::generate::Generator;
-use crate::mesher::{ChunkMesh, MeshSettings, mesh_chunk};
+use crate::mesher::{ChunkMesh, MeshSettings, density_at, mesh_chunk};
 use crate::palette::Palette;
 use crate::query::Debris;
 
@@ -487,7 +487,7 @@ fn stream(
             let mut data = generator.generate(key.pos, settings.voxel_size);
             overlay_edits(&mut data, key, &edits);
             let mut mesh = mesh_chunk(&data, key.pos, &palette, settings);
-            add_skirts(&mut mesh, key.pos, settings.voxel_size);
+            add_skirts(&mut mesh, &data, key.pos, settings.voxel_size);
             mesh
         });
         jobs.coarse.insert(key, task);
@@ -627,11 +627,17 @@ fn overlay_edits(data: &mut ChunkData, key: ChunkKey, edits: &[(IVec3, Arc<Chunk
 /// boundary, extruded back into the solid. Where a chunk meets one of a
 /// different detail level their surfaces don't quite match; the skirts fill
 /// the hairline cracks that would otherwise show the sky through the ground.
-pub fn add_skirts(mesh: &mut ChunkMesh, chunk: IVec3, voxel: f32) {
+/// A skirt hangs in the chunk's wall, at most a voxel deep, and stops before
+/// it leaves the solid (`data`), so it never pokes out through the far side
+/// of terrain thinner than that as a fin or a needle.
+pub fn add_skirts(mesh: &mut ChunkMesh, data: &ChunkData, chunk: IVec3, voxel: f32) {
     let min = chunk_origin(chunk).as_vec3() * voxel;
     let max = min + CHUNK as f32 * voxel;
     let eps = voxel * 1e-3;
-    let len = voxel * 1.0;
+    let solid = |p: Vec3| {
+        let local = p / voxel - chunk_origin(chunk).as_vec3();
+        local.cmpge(Vec3::splat(-1e-3)).all() && local.cmple(Vec3::splat(CHUNK as f32 + 1e-3)).all() && density_at(data, local) > 0.05
+    };
     let on_plane = |p: Vec3, axis: usize, at: f32| (p[axis] - at).abs() < eps;
     let n = mesh.positions.len() / 3;
     for t in 0..n {
@@ -640,13 +646,19 @@ pub fn add_skirts(mesh: &mut ChunkMesh, chunk: IVec3, voxel: f32) {
         let color = mesh.colors[t * 3];
         for i in 0..3 {
             let (a, b) = (pts[i], pts[(i + 1) % 3]);
-            let boundary = (0..3).any(|axis| {
+            let plane = (0..3).find(|&axis| {
                 (on_plane(a, axis, min[axis]) && on_plane(b, axis, min[axis])) || (on_plane(a, axis, max[axis]) && on_plane(b, axis, max[axis]))
             });
-            if !boundary {
-                continue;
-            }
-            let (a2, b2) = (a - normal * len, b - normal * len);
+            let Some(axis) = plane else { continue };
+            // Hang it down the chunk's wall (where the crack is), away from
+            // the surface: there the samples are shared with the neighbour.
+            let mut down = -normal;
+            down[axis] = 0.0;
+            let Some(down) = down.try_normalize() else { continue };
+            // As deep as both ends stay inside, in quarter-voxel steps.
+            let len = [0.25, 0.5, 0.75, 1.0].into_iter().take_while(|&k| solid(a + down * voxel * k) && solid(b + down * voxel * k)).last();
+            let Some(len) = len.map(|k| k * voxel) else { continue };
+            let (a2, b2) = (a + down * len, b + down * len);
             // Both windings, so the skirt shows from either side.
             for p in [a, b, b2, a, b2, a2, a, b2, b, a, a2, b2] {
                 mesh.positions.push(p.to_array());
@@ -700,7 +712,7 @@ fn start_meshing(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: R
         let (data, version, settings, palette) = (slot.data.clone(), slot.version, terrain.settings, palette.clone());
         let task = pool.spawn(async move {
             let mut mesh = mesh_chunk(&data, c, &palette, settings);
-            add_skirts(&mut mesh, c, settings.voxel_size);
+            add_skirts(&mut mesh, &data, c, settings.voxel_size);
             mesh
         });
         jobs.mesh.insert(c, (version, task)); // replaces (cancels) any older task
@@ -913,5 +925,43 @@ mod tests {
         // Far away is coarse.
         assert!(keys.iter().all(|k| k.lod == 0 || box_distance(anchor, k.pos.as_vec3() * span(voxel, k.lod), span(voxel, k.lod)) > 20.0));
         eprintln!("layout: {} chunks ({} full detail)", keys.len(), keys.iter().filter(|k| k.lod == 0).count());
+    }
+
+    /// Skirts stay inside the solid: on a tilted slab thinner than a voxel
+    /// they used to poke out of its far side as fins and needles. On a thick
+    /// slab they still hang along every boundary edge (to fill LOD cracks).
+    #[test]
+    fn skirts_never_poke_out_of_thin_terrain() {
+        let palette = Palette::default();
+        let voxel = 0.5;
+        let c = IVec3::ZERO;
+        let up = Vec3::new(0.35, 1.0, -0.2).normalize();
+        for (half, thin) in [(0.35f32, true), (3.0, false)] {
+            // A slab `2 * half` voxels thick across the whole chunk.
+            let mut data = ChunkData::air();
+            for y in 0..SAMPLES as i32 {
+                for z in 0..SAMPLES as i32 {
+                    for x in 0..SAMPLES as i32 {
+                        let l = IVec3::new(x, y, z);
+                        let d = half - (l.as_vec3() - Vec3::splat(16.0)).dot(up).abs();
+                        data.set(l, quantize(d), if d > 0.0 { crate::palette::mat::STONE } else { AIR });
+                    }
+                }
+            }
+            let mut mesh = mesh_chunk(&data, c, &palette, MeshSettings { voxel_size: voxel, interpolation: 1.0 });
+            let base = mesh.positions.len();
+            add_skirts(&mut mesh, &data, c, voxel);
+            let skirts = mesh.positions[base..].chunks(12).count();
+            for skirt in mesh.positions[base..].chunks(12) {
+                for tip in [Vec3::from(skirt[2]), Vec3::from(skirt[5])] {
+                    let local = tip / voxel - chunk_origin(c).as_vec3();
+                    assert!(local.cmpge(Vec3::splat(-1e-3)).all() && local.cmple(Vec3::splat(CHUNK as f32 + 1e-3)).all(), "skirt leaves the chunk at {local}");
+                    assert!(density_at(&data, local) > 0.0, "skirt pokes out into the air at {local} (half {half})");
+                }
+            }
+            if !thin {
+                assert!(skirts > 100, "only {skirts} skirts on a thick slab");
+            }
+        }
     }
 }

@@ -37,6 +37,8 @@ pub struct Hills {
 
 /// Caves are only carved this many meters below the surface.
 const CAVE_DEPTH: f32 = 40.0;
+/// Thinnest cave roof (m) at full detail; coarser levels need 2.5 voxels.
+const MIN_ROOF: f32 = 1.0;
 
 impl Hills {
     pub fn new(seed: u32) -> Self {
@@ -63,6 +65,28 @@ impl Hills {
         terrace(base + hills + mountain, 7.0, 0.65)
     }
 
+    /// Signed distance-ish (m, positive inside) at `p` in a column whose
+    /// surface is at `h`: the ground, minus the caves. Near the surface a
+    /// tunnel widens steeply by however much its roof falls short of `roof`,
+    /// so a roof thinner than that is carved away (a clean cave mouth) and
+    /// a thicker one keeps a clear surface.
+    fn density(&self, p: Vec3, h: f32, roof: f32, range: f32) -> f32 {
+        let depth = h - p.y;
+        if depth <= -range || depth >= CAVE_DEPTH {
+            return depth;
+        }
+        let mut cave = self.cave(p);
+        if depth < roof {
+            // The noise isn't a distance: scale it to one (by its slope) so
+            // the roof is measured in meters.
+            let e = 0.05;
+            let grad = Vec3::new(self.cave(p + Vec3::X * e), self.cave(p + Vec3::Y * e), self.cave(p + Vec3::Z * e)) - Vec3::splat(cave);
+            cave /= (grad.length() / e).max(0.25);
+            cave -= 3.0 * (roof - depth);
+        }
+        depth.min(cave)
+    }
+
     fn cave(&self, p: Vec3) -> f32 {
         let q = [p.x as f64 * 0.028, p.y as f64 * 0.04, p.z as f64 * 0.028];
         let a = self.cave_a.get(q) as f32;
@@ -86,6 +110,9 @@ impl Generator for Hills {
                 hi = hi.max(h);
             }
         }
+        // A cave's roof is at least this thick (m), or it isn't there at all:
+        // anything thinner would mesh into a lace of holes and spikes.
+        let roof = (2.5 * voxel).max(MIN_ROOF);
         let y0 = origin.y;
         let y1 = y0 + CHUNK as f32 * voxel;
         if y0 > hi + range {
@@ -102,10 +129,16 @@ impl Generator for Hills {
                 for lx in 0..SAMPLES {
                     let h = heights[lx + lz * SAMPLES];
                     let depth = h - y;
-                    let mut d = depth;
-                    if depth > -range && depth < CAVE_DEPTH {
-                        let p = Vec3::new(origin.x + lx as f32 * voxel, y, origin.z + lz as f32 * voxel);
-                        d = d.min(self.cave(p));
+                    let p = Vec3::new(origin.x + lx as f32 * voxel, y, origin.z + lz as f32 * voxel);
+                    let mut d = self.density(p, h, roof, range);
+                    // A solid sample with air right above and below is a
+                    // sheet the grid can't hold (it would mesh into a lace of
+                    // specks and spikes): air. Only samples near a surface
+                    // can be one. A pure function of position, so chunks
+                    // sharing a sample agree.
+                    let solid = |d: f32| quantize(d / voxel) > 0;
+                    if solid(d) && d < 3.0 * voxel && !solid(self.density(p + Vec3::Y * voxel, h, roof, range)) && !solid(self.density(p - Vec3::Y * voxel, h, roof, range)) {
+                        d = -0.1 * voxel;
                     }
                     let i = sample_index(IVec3::new(lx as i32, ly as i32, lz as i32));
                     dense.density[i] = quantize(d / voxel);
@@ -156,6 +189,10 @@ impl Generator for Flat {
         }
         data.compact()
     }
+
+    fn ground(&self, _x: f32, _z: f32) -> Option<(f32, MaterialId)> {
+        Some((self.height, mat::SOIL))
+    }
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -176,6 +213,47 @@ fn terrace(h: f32, step: f32, strength: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No cave leaves a roof too thin for the grid to hold: a sheet one
+    /// sample thick meshes into a lace of holes (looking into the cave) and
+    /// spikes. Roofs are either thick or broken open into a clean mouth.
+    #[test]
+    fn caves_leave_no_paper_thin_roofs() {
+        let g = Hills::new(7);
+        for voxel in [0.25f32, 1.0] {
+            let (mut columns, mut caves, mut thin) = (0, 0, Vec::new());
+            let r = if voxel < 0.5 { 3 } else { 2 };
+            for cz in -r..r {
+                for cx in -r..r {
+                    // The column's samples top down, through a stack of chunks.
+                    let stack: Vec<ChunkData> = (-4..6).rev().map(|cy| g.generate(IVec3::new(cx, cy, cz), voxel)).collect();
+                    for lz in 0..CHUNK {
+                        for lx in 0..CHUNK {
+                            columns += 1;
+                            let column = stack.iter().flat_map(|d| (0..CHUNK).rev().map(move |ly| d.get(IVec3::new(lx, ly, lz)).0 > 0));
+                            // Solid runs from the top: the first is the roof of whatever lies below.
+                            let runs: Vec<(bool, usize)> = column.fold(Vec::new(), |mut runs: Vec<(bool, usize)>, s| {
+                                match runs.last_mut() {
+                                    Some((k, n)) if *k == s => *n += 1,
+                                    _ => runs.push((s, 1)),
+                                }
+                                runs
+                            });
+                            // air, roof, air (a cave) ...
+                            if let [(false, _), (true, roof), (false, _), ..] = runs[..] {
+                                caves += 1;
+                                if roof < 2 {
+                                    thin.push(((cx * CHUNK + lx) as f32 * voxel, (cz * CHUNK + lz) as f32 * voxel));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            eprintln!("voxel {voxel}: {columns} columns, {caves} under a roof, {} paper-thin", thin.len());
+            assert!(thin.is_empty(), "voxel {voxel}: {} paper-thin cave roofs, e.g. at {:?}", thin.len(), &thin[..thin.len().min(5)]);
+        }
+    }
 
     /// `cargo test --release -p facet census -- --ignored --nocapture`
     #[test]
