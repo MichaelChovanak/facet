@@ -55,6 +55,7 @@ pub mod hunt;
 pub mod inventory;
 pub mod lowpoly;
 pub mod mesher;
+pub mod model;
 pub mod profile;
 pub mod palette;
 pub mod player;
@@ -122,6 +123,6 @@ impl Plugin for FacetPlugin {
             raid::RaidPlugin,
             waves::WavesPlugin,
         ))
-        .add_plugins(flash::FlashPlugin);
+        .add_plugins((flash::FlashPlugin, model::ModelPlugin));
     }
 }

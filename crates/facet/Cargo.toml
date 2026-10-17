@@ -6,3 +6,8 @@ edition = "2024"
 [dependencies]
 bevy = { workspace = true }
 noise = "0.9"
+
+[dev-dependencies]
+# Checks assets/models against the model contract (already in the tree
+# through Bevy).
+gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }

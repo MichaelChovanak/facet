@@ -15,7 +15,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--kit` (start with every weapon and 5000 of stone, dirt, wood and brick; wooden sword and spear in the hotbar), `--slot N` (start holding hotbar slot N), `--inventory` (start with the panel open), `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit; runs without vsync), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--specimens N` (N trees of one `--species broadleaf|pine|palm`, seeds 1..N, `--age A` years old (default 40), in a row on flat ground `--dist D` m ahead: for judging a tree design against its reference in `art/`; `--ages 5,15,40,90` instead grows tree N at each age), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
+(screenshot after load, then quit; runs without vsync), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--specimens N` (N trees of one `--species broadleaf|pine|palm`, seeds 1..N, `--age A` years old (default 40), in a row on flat ground `--dist D` m ahead: for judging a tree design against its reference in `art/`; `--ages 5,15,40,90` instead grows tree N at each age), `--model NAME[,NAME..]` (Blender models from `assets/models` in a row on flat ground `--dist D` m ahead, facing you; `--face R` turns them, `--wave` swings their arms), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
 
 ## Layout
 
@@ -33,7 +33,32 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
   - `debris`: loose pieces of the world burst into particles
   - `inventory`: items gathered from what you break, weapons, the hotbar (see below)
   - `creature`, `human`, `slime`, `lowpoly`: characters (see below)
+  - `model`: Blender-made models (`assets/models/*.glb`) loaded flat-shaded, their bones found by name (see "Models" below)
 - `crates/demo`: a sandbox game (hotbar and inventory screen in `inventory_ui`, HUD, water)
+
+## Models
+
+Characters, creatures, props, weapons and items can be made in Blender
+instead of in code (terrain and trees stay procedural):
+- **Building:** `art/subjects/<subject>/model/build.py` builds each one
+  with Blender run headless (`art/tools/facet_blender.py`), saves the
+  `.blend` and exports a `.glb`. Codex works in `art/` and follows
+  `art/AGENTS.md`.
+- **Promoting:** once reviewed, the `.glb` is copied into
+  `assets/models/`. `assets/models/README.md` is the contract: meters,
+  facing -Y in Blender, feet at the origin, solid-color materials, rigid
+  parts on named bones, and the 15 humanoid bones.
+  `cargo test -p facet model::` checks every promoted model against it.
+- **Loading:** `model::spawn_model` loads one, turned to face -Z.
+  - **Flat look:** each mesh is split into flat faces colored from its
+    materials, with the same per-face jitter as the procedural meshes, on
+    one shared matte material.
+  - **Joints:** every named node gets a `Joint` (its rest pose, and its
+    orientation in the model's axes), and the model a `ModelJoints` index
+    by name. Code poses a bone with `joint.posed(turn)`: a turn from rest,
+    in the character's own axes, whatever way Blender rolled the bone.
+- **Assets:** the demo reads them from the repo's `assets/` wherever it
+  runs from.
 
 ## Level of detail
 

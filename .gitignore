@@ -2,3 +2,11 @@
 .claude/worktrees/
 /target-trace
 trace-*.json
+# Blender's backup saves
+*.blend1
+# Codex's downloaded tools: the Blender skill pack (art/install_blender_skills.py
+# fetches it) and a cloned Blender MCP server (its own git repo)
+/art/.agents/skills/
+/art/.tools/
+# Python bytecode (Blender build scripts)
+__pycache__/

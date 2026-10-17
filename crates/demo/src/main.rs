@@ -82,12 +82,16 @@ fn main() {
                 ..default()
             }),
             ..default()
-        }))
+        })
+        // Assets (Blender models: assets/models) from the repo's assets/,
+        // wherever the binary runs from.
+        .set(AssetPlugin { file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(), ..default() }))
         .add_plugins(terrain_plugin(seed))
         .init_resource::<Tool>()
         .add_plugins((inventory_ui::InventoryUiPlugin, dungeon_ui::DungeonUiPlugin))
         .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
-        .add_systems(PostStartup, spawn_creatures)
+        .add_systems(PostStartup, (spawn_creatures, spawn_models))
+        .add_systems(Update, wave_models)
         .add_systems(Update, respawn)
         .add_systems(Update, (hold_item, tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet))
         .run();
@@ -124,7 +128,7 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
             })
             .collect();
         FacetPlugin::new(Forest::new(facet::generate::Flat { height: 2.2 }, TreeConfig { seed, specimens, ..TreeConfig::default() }))
-    } else if std::env::args().any(|a| a == "--flat") {
+    } else if std::env::args().any(|a| a == "--flat") || arg::<String>("--model").is_some() {
         FacetPlugin::new(facet::generate::Flat { height: 2.2 })
     } else {
         // Trees everywhere but a clearing around the spawn (where the demos'
@@ -530,6 +534,40 @@ fn spawn_player(mut commands: Commands) {
                 Transform::default(),
             ));
         });
+}
+
+/// --model NAME[,NAME..]: Blender models (assets/models/NAME.glb) in a
+/// row on flat ground --dist D m ahead (default 4), facing the camera
+/// (--face R turns them, radians). --wave swings their arms (bones
+/// `upper_arm.L/R`), to show the joints are tied to code.
+fn spawn_models(mut commands: Commands, assets: Res<AssetServer>) {
+    let Some(names) = arg::<String>("--model") else {
+        return;
+    };
+    let (x0, z0) = (arg("--x").unwrap_or(0.0), arg("--z").unwrap_or(0.0));
+    let names: Vec<&str> = names.split(',').collect();
+    for (i, name) in names.iter().enumerate() {
+        let x = (i as f32 - (names.len() - 1) as f32 * 0.5) * 1.6;
+        let at = Vec3::new(x0 + x, 2.2, z0 - arg("--dist").unwrap_or(4.0));
+        let facing = Quat::from_rotation_y(std::f32::consts::PI + arg("--face").unwrap_or(0.0));
+        facet::model::spawn_model(&mut commands, &assets, name, Transform::from_translation(at).with_rotation(facing));
+    }
+}
+
+/// --wave: swing the models' arms out and back from their rest pose.
+fn wave_models(time: Res<Time>, models: Query<&facet::model::ModelJoints>, mut joints: Query<(&facet::model::Joint, &mut Transform)>) {
+    if !std::env::args().any(|a| a == "--wave") {
+        return;
+    }
+    let swing = 0.9 * (time.elapsed_secs() * 2.0).sin().max(0.0);
+    for model in &models {
+        // (Blender's .L is the model's left: -X in Facet's axes.)
+        for (bone, side) in [("upper_arm.L", -1.0), ("upper_arm.R", 1.0)] {
+            if let Some((joint, mut tf)) = model.get(bone).and_then(|e| joints.get_mut(e).ok()) {
+                tf.rotation = joint.posed(Quat::from_rotation_z(swing * side));
+            }
+        }
+    }
 }
 
 /// A few wild slimes a little way out.
