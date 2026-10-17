@@ -15,7 +15,7 @@ to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch
 
 **Dev flags:** `--kit` (start with every weapon and 5000 of stone, dirt, wood and brick; wooden sword and spear in the hotbar), `--slot N` (start holding hotbar slot N), `--inventory` (start with the panel open), `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
+(screenshot after load, then quit; runs without vsync), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--specimens N` (N trees of one `--species broadleaf|pine|palm`, seeds 1..N, `--age A` years old (default 40), in a row on flat ground `--dist D` m ahead: for judging a tree design against its reference in `art/`; `--ages 5,15,40,90` instead grows tree N at each age), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit N` (player stats, 10 = average).
 
 ## Layout
 
@@ -135,11 +135,16 @@ Because trees are terrain:
 - **Species:** palms grow on the beaches and low coastal grass. Inland,
   broadleaf trees give way to pines with altitude, and trees thin out toward
   the snow line.
-  - *Broadleaf* (8–12 m) is grown as a branching system. The trunk wanders up
-    toward the light, then forks three more times into 2–3 thinner limbs,
-    each curving back up toward the light. Lumpy leaf clumps sit at the tips
-    and inner forks, darker low in the crown and lighter on top. A quarter of
-    them are twin trunks.
+  - *Broadleaf* (3–12 m, by age: 15% young, 65% mature, 20% old) is grown
+    shoot by shoot (`trees/broadleaf.rs`). A leader climbs toward the light
+    for the tree's whole life (the trunk). Above a clear stretch it puts out
+    a branch most years, round it by the golden angle, each with its own
+    vigor, so branches of every age and size come off one trunk; some die
+    back to stubs. Branches fork and crowd each other out, and thickness
+    follows the pipe model. The thinnest shoots become bushy leaf lobes (a
+    core under a dome of puffs) that run together into one crown, darker
+    low and lighter on top, bare deep inside its lower half so the branches
+    show.
   - *Pine* (10–16 m): a trunk curving gently toward the light under 5–8
     stacked cones of needles.
   - *Palm* (6–9 m): a trunk that curves out toward open sky, with coconuts

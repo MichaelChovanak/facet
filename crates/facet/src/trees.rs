@@ -32,6 +32,9 @@ use crate::lowpoly::Rng;
 use crate::palette::mat;
 use crate::query::SLIVER;
 
+mod broadleaf;
+pub use broadleaf::height_at;
+
 #[derive(Clone)]
 pub struct TreeConfig {
     pub seed: u32,
@@ -41,11 +44,14 @@ pub struct TreeConfig {
     pub clearings: Vec<(Vec2, f32)>,
     /// No tree roots below this height (m): set it above the water line.
     pub shore: f32,
+    /// (species, xz, seed, age in years): when any are given, exactly these
+    /// trees grow and no others (for looking at a tree design side by side).
+    pub specimens: Vec<(Species, Vec2, u32, f32)>,
 }
 
 impl Default for TreeConfig {
     fn default() -> Self {
-        Self { seed: 0, density: 1.0, clearings: Vec::new(), shore: 0.0 }
+        Self { seed: 0, density: 1.0, clearings: Vec::new(), shore: 0.0, specimens: Vec::new() }
     }
 }
 
@@ -65,6 +71,8 @@ pub struct Plant {
     /// Where it reaches: mostly up, leaning out toward open sky (away from
     /// the thick of the forest, so edge trees lean into clearings).
     pub light: Vec3,
+    /// Years grown (broadleaves: 40 is the ~9 m mature tree).
+    pub age: f32,
 }
 
 /// One candidate tree per cell this many meters across (jittered within it).
@@ -97,6 +105,17 @@ impl Scatter {
 
     /// The trees of one region (pure: same inputs, same trees).
     pub fn plants(&self, generator: &dyn Generator, region: IVec2, config: &TreeConfig) -> Vec<Plant> {
+        if !config.specimens.is_empty() {
+            return config
+                .specimens
+                .iter()
+                .filter(|(_, at, _, _)| region_of(Vec3::new(at.x, 0.0, at.y)) == region)
+                .filter_map(|&(species, at, seed, age)| {
+                    let (h, _) = generator.ground(at.x, at.y)?;
+                    Some(Plant { species, root: Vec3::new(at.x, h - 0.08, at.y), seed, light: Vec3::Y, age })
+                })
+                .collect();
+        }
         let n = (REGION / CELL) as i32;
         let mut out = Vec::new();
         for cz in 0..n {
@@ -106,6 +125,7 @@ impl Scatter {
                 let x = (cell.x as f32 + rng.range(0.15, 0.85)) * CELL;
                 let z = (cell.y as f32 + rng.range(0.15, 0.85)) * CELL;
                 let (roll, pick, seed) = (rng.f(), rng.f(), rng.next());
+                let age = age_of(rng.f(), rng.f());
                 if config.clearings.iter().any(|(c, r)| c.distance(Vec2::new(x, z)) < *r) {
                     continue;
                 }
@@ -156,12 +176,25 @@ impl Scatter {
                     let slope = Vec2::new(self.forest(x + e, z) - self.forest(x - e, z), self.forest(x, z + e) - self.forest(x, z - e)) / (2.0 * e);
                     let open = -slope.normalize_or_zero() * (slope.length() / 0.012).min(1.0) * 0.45;
                     let light = Vec3::new(open.x, 1.0, open.y).normalize();
-                    out.push(Plant { species, root: Vec3::new(x, low - 0.08, z), seed, light });
+                    out.push(Plant { species, root: Vec3::new(x, low - 0.08, z), seed, light, age });
                 }
             }
         }
         out
     }
+}
+
+/// A tree's age from two rolls: a few young ones, mostly mature, some old.
+/// (Ancient trees aren't scattered yet.)
+fn age_of(class: f32, within: f32) -> f32 {
+    let (lo, hi) = if class < 0.15 {
+        (10.0, 22.0)
+    } else if class < 0.8 {
+        (28.0, 55.0)
+    } else {
+        (65.0, 110.0)
+    };
+    lo + (hi - lo) * within
 }
 
 fn cell_seed(seed: u32, cell: IVec2) -> u32 {
@@ -187,8 +220,9 @@ pub fn region_of(p: Vec3) -> IVec2 {
 /// Thinnest limb the field is asked to hold (m): thinner ones would break
 /// up into beads between samples.
 const MIN_LIMB: f32 = 0.24;
-/// How lumpy leaf clumps are (m), so they read as foliage, not balls.
-const LUMPS: f32 = 0.28;
+/// How lumpy leaf clumps are (m): just enough to read as hand-cut, so each
+/// clump stays one round lobe of the crown.
+const LUMPS: f32 = 0.14;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Form {
@@ -247,17 +281,31 @@ impl Part {
                 smooth + LUMPS * lumps.get([q.x as f64, q.y as f64, q.z as f64]) as f32
             }
             Form::Cone { base, apex, radius } => {
+                // Rounded off by ROUND (a smaller cone, grown back out), so
+                // its rim is a bead the field can hold, not a knife edge
+                // that breaks into specks.
+                const ROUND: f32 = 0.2;
                 let axis = apex - base;
-                let height = axis.length();
-                let up = axis / height;
+                let up = axis / axis.length();
+                let (base, height, radius) = (base + up * ROUND, axis.length() - 2.0 * ROUND, radius - ROUND);
                 let v = p - base;
                 let h = v.dot(up);
                 let out = (v - up * h).length();
+                // True distance to the cross-section (a triangle: the base
+                // from the axis to the rim, the slant from the rim to the
+                // apex), so the rounding takes the rim's edge off.
+                let q = Vec2::new(out, h);
+                let to = |a: Vec2, b: Vec2| {
+                    let t = ((q - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                    q.distance(a + (b - a) * t)
+                };
+                let edge = to(Vec2::ZERO, Vec2::new(radius, 0.0)).min(to(Vec2::new(radius, 0.0), Vec2::new(0.0, height)));
+                let inside = h > 0.0 && out < radius * (1.0 - h / height);
+                let cone = if inside { -edge } else { edge };
                 // Never thinner than a limb, so the tip doesn't break into
                 // specks between samples.
-                let width = (radius * (1.0 - h / height)).max(min_r);
-                let side = (out - width) * height / height.hypot(radius);
-                side.max(-h).max(h - height)
+                let core = (out - min_r).max(-h).max(h - height);
+                cone.min(core) - ROUND
             }
         }
     }
@@ -271,119 +319,21 @@ fn limb(parts: &mut Vec<Part>, a: Vec3, b: Vec3, ra: f32, rb: f32, material: Mat
 
 /// Grow one tree's parts with its root at `root`, reaching toward `light`
 /// (mostly up, leaning toward open sky).
-pub fn grow(parts: &mut Vec<Part>, species: Species, root: Vec3, seed: u32, light: Vec3) {
+pub fn grow(parts: &mut Vec<Part>, species: Species, root: Vec3, seed: u32, light: Vec3, age: f32) {
     let mut rng = Rng(seed | 1);
     rng.next();
     match species {
-        Species::Broadleaf => broadleaf(parts, root, &mut rng, light),
+        Species::Broadleaf => broadleaf::broadleaf(parts, root, &mut rng, light, age),
         Species::Pine => pine(parts, root, &mut rng, light),
         Species::Palm => palm(parts, root, &mut rng, light),
     }
 }
 
-/// How hard every limb bends toward the light per segment.
-const TROPISM: f32 = 0.22;
-/// How far each limb segment wanders off its course at random.
-const WANDER: f32 = 0.3;
-
-/// A deciduous tree grown as a branching system: a trunk that wanders up
-/// toward the light, then forks again and again into limbs that each bend
-/// back toward the light, ending in clumps of leaves. Some split into twin
-/// trunks right at the ground.
-fn broadleaf(parts: &mut Vec<Part>, root: Vec3, rng: &mut Rng, light: Vec3) {
-    let r0 = rng.range(0.3, 0.42);
-    // Shifts the whole crown toward darker or lighter leaves.
-    let tint = rng.range(-0.6, 0.6);
-    let mut tree = Branching { parts, rng, light, clumps: Vec::new() };
-
-    // Root flare: buttresses sloping into the ground.
-    let spin = tree.rng.range(0.0, TAU);
-    for i in 0..5 {
-        let a = spin + i as f32 * TAU / 5.0 + tree.rng.range(-0.3, 0.3);
-        let out = Vec3::new(a.cos(), 0.0, a.sin());
-        limb(tree.parts, root + Vec3::Y * 0.7 + out * r0 * 0.3, root + out * (r0 + 0.5) - Vec3::Y * 0.2, r0 * 0.55, 0.1, mat::BARK);
-    }
-    let lean = tree.wander(Vec3::Y, 0.25);
-    let up = (lean + light * 0.6).normalize();
-    let trunk = tree.rng.range(3.2, 4.6);
-    limb(tree.parts, root - Vec3::Y * 0.5, root, r0, r0, mat::BARK);
-    if tree.rng.f() < 0.25 {
-        // Twin trunks: two stems parting just above the ground.
-        let side = tree.wander(Vec3::Y, 1.0).with_y(0.0).normalize_or(Vec3::X);
-        limb(tree.parts, root, root + up * 0.8, r0, r0 * 0.9, mat::BARK);
-        for s in [1.0, -1.0] {
-            let dir = (up + side * s * tree.rng.range(0.3, 0.5)).normalize();
-            tree.limb(root + up * 0.6, dir, trunk * 0.9, r0 * 0.75, 3);
-        }
-    } else {
-        tree.limb(root, up, trunk, r0, 3);
-    }
-
-    // Leaves: lower clumps sit in the crown's shade, top ones catch the sun.
-    let Branching { parts, rng, clumps, .. } = tree;
-    let (lo, hi) = clumps.iter().fold((f32::MAX, f32::MIN), |(lo, hi), (c, _)| (lo.min(c.y), hi.max(c.y)));
-    for (center, r) in clumps {
-        let t = (center.y - lo) / (hi - lo).max(0.1);
-        let shade = (t * 2.0 + tint + rng.range(-0.4, 0.4)).round().clamp(0.0, 2.0) as usize;
-        let radii = Vec3::new(r * rng.range(0.9, 1.1), r * 0.75, r * rng.range(0.9, 1.1));
-        parts.push(Part::new(Form::Blob { center, radii }, mat::LEAVES[shade]));
-    }
-}
-
-/// A branching tree in progress: limbs go straight into `parts`, leaf
-/// clumps are collected and added last (shaded by height).
-struct Branching<'a> {
-    parts: &'a mut Vec<Part>,
-    rng: &'a mut Rng,
-    light: Vec3,
-    clumps: Vec<(Vec3, f32)>,
-}
-
-impl Branching<'_> {
-    /// `dir` turned a random amount (up to `amount`) to a random side.
-    fn wander(&mut self, dir: Vec3, amount: f32) -> Vec3 {
-        let (u, v) = dir.any_orthonormal_pair();
-        let a = self.rng.range(0.0, TAU);
-        (dir + (u * a.cos() + v * a.sin()) * self.rng.range(0.0, amount)).normalize()
-    }
-
-    /// One limb from `start` heading `dir`: a few segments that wander and
-    /// bend toward the light, tapering, then forking into 2-3 thinner limbs
-    /// (`depth` more times) or ending in a clump of leaves.
-    fn limb(&mut self, start: Vec3, dir: Vec3, len: f32, radius: f32, depth: u32) {
-        let segments = 3;
-        let tip = radius * 0.7;
-        let (mut p, mut d) = (start, dir);
-        for i in 0..segments {
-            let (t0, t1) = (i as f32 / segments as f32, (i + 1) as f32 / segments as f32);
-            d = (self.wander(d, WANDER) + self.light * TROPISM).normalize();
-            let next = p + d * len / segments as f32;
-            limb(self.parts, p, next, radius + (tip - radius) * t0, radius + (tip - radius) * t1, mat::BARK);
-            p = next;
-        }
-        if depth == 0 {
-            self.clumps.push((p + d * 0.4, self.rng.range(1.35, 1.85)));
-            return;
-        }
-        // Fork: children fan out around the limb's axis, then curve back up.
-        let k = if depth >= 2 && self.rng.f() < 0.3 { 3 } else { 2 };
-        let (u, v) = d.any_orthonormal_pair();
-        let az = self.rng.range(0.0, TAU);
-        for j in 0..k {
-            let a = az + j as f32 * TAU / k as f32 + self.rng.range(-0.4, 0.4);
-            let spread = self.rng.range(0.45, 0.85);
-            let child = (d * spread.cos() + (u * a.cos() + v * a.sin()) * spread.sin()).normalize();
-            let r = tip * (1.0 / k as f32).sqrt() * self.rng.range(0.95, 1.1);
-            let l = len * self.rng.range(0.6, 0.78);
-            self.limb(p, child, l, r, depth - 1);
-        }
-        // Fill the crown's middle so it doesn't read as a ring of clumps
-        // on bare sticks.
-        if depth <= 2 {
-            let r = if depth == 1 { self.rng.range(1.3, 1.7) } else { self.rng.range(1.1, 1.5) };
-            self.clumps.push((p + d * 0.5, r));
-        }
-    }
+/// `dir` turned a random amount (up to `amount`) to a random side.
+fn wander(rng: &mut Rng, dir: Vec3, amount: f32) -> Vec3 {
+    let (u, v) = dir.any_orthonormal_pair();
+    let a = rng.range(0.0, TAU);
+    (dir + (u * a.cos() + v * a.sin()) * rng.range(0.0, amount)).normalize()
 }
 
 /// A conifer: a tall trunk that curves gently toward the light under
@@ -477,7 +427,7 @@ struct Grown {
 impl Grown {
     fn new(plant: Plant) -> Self {
         let mut parts = Vec::new();
-        grow(&mut parts, plant.species, plant.root, plant.seed, plant.light);
+        grow(&mut parts, plant.species, plant.root, plant.seed, plant.light, plant.age);
         let spheres = parts.iter().map(Part::bounding_sphere).collect();
         let lo = parts.iter().fold(Vec3::MAX, |lo, p| lo.min(p.lo));
         let hi = parts.iter().fold(Vec3::MIN, |hi, p| hi.max(p.hi));
@@ -746,7 +696,7 @@ mod tests {
             for seed in 0..20 {
                 let mut parts = Vec::new();
                 let root = Vec3::new(1.0, 2.0, 3.0);
-                grow(&mut parts, species, root, seed * 31 + i as u32, Vec3::Y);
+                grow(&mut parts, species, root, seed * 31 + i as u32, Vec3::Y, 40.0);
                 assert!(parts.len() > 5, "{species:?}");
                 assert!(parts.iter().all(|p| mat::is_tree(p.material)));
                 // Something solid runs from below the ground up the trunk.
@@ -1043,6 +993,33 @@ mod tests {
         } } }
         let (w, l) = (wood as f32 / trees.max(1) as f32, leaves as f32 / trees.max(1) as f32);
         eprintln!("{trees} trees: per tree {w:.0} wood samples ({:.0} Wood), {l:.0} leaf samples ({:.0} Leaves)", w * mat::yield_of(mat::BARK), l * mat::yield_of(mat::LEAVES[0]));
+    }
+
+    /// Each species' size against its art brief (art/subjects/*/notes.md):
+    /// height, crown width and the clear trunk under the crown (broadleaves
+    /// by age).
+    /// `cargo test -p facet tree_dimensions -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn tree_dimensions() {
+        let kinds = [(Species::Broadleaf, 5.0), (Species::Broadleaf, 15.0), (Species::Broadleaf, 40.0), (Species::Broadleaf, 90.0), (Species::Pine, 40.0), (Species::Palm, 40.0)];
+        for (species, age) in kinds {
+            let (mut height, mut width, mut clear, mut trunk, mut n) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0);
+            for seed in 1..=40 {
+                let mut parts = Vec::new();
+                grow(&mut parts, species, Vec3::ZERO, seed, Vec3::Y, age);
+                let lo = parts.iter().fold(Vec3::MAX, |lo, p| lo.min(p.lo));
+                let hi = parts.iter().fold(Vec3::MIN, |hi, p| hi.max(p.hi));
+                height.push(hi.y);
+                width.push((hi.x - lo.x).max(hi.z - lo.z));
+                let leaves = parts.iter().filter(|p| !matches!(p.material, mat::BARK | mat::PALM_BARK));
+                clear.push(leaves.map(|p| p.lo.y).fold(f32::MAX, f32::min));
+                trunk.push(parts.iter().filter_map(|p| match p.form { Form::Limb { a, b, ra, .. } if a.y < 0.0 && b.y >= -0.01 && a.x == b.x => Some(ra * 2.0), _ => None }).fold(0.0, f32::max));
+                n += parts.len();
+            }
+            let stat = |v: &[f32]| format!("{:.1}..{:.1} (mean {:.1})", v.iter().copied().fold(f32::MAX, f32::min), v.iter().copied().fold(f32::MIN, f32::max), v.iter().sum::<f32>() / v.len() as f32);
+            println!("{species:?} age {age}: height {} m, width {} m, crown from {} m, trunk {} m, {} parts/tree", stat(&height), stat(&width), stat(&clear), stat(&trunk), n / 40);
+        }
     }
 
     /// `cargo test --release -p facet tree_census -- --ignored --nocapture`

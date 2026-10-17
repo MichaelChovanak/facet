@@ -76,7 +76,9 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "facet".into(),
-                present_mode: if arg::<f32>("--bench").is_some() || arg::<f32>("--bench-slash").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
+                // (No vsync for unattended runs: benches, and screenshots,
+                // which otherwise stall while the display sleeps.)
+                present_mode: if arg::<f32>("--bench").is_some() || arg::<f32>("--bench-slash").is_some() || arg::<String>("--shot").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
                 ..default()
             }),
             ..default()
@@ -93,14 +95,43 @@ fn main() {
 
 /// Voxel size sets the facet scale: bigger voxels = bigger, flatter triangles.
 fn terrain_plugin(seed: u32) -> FacetPlugin {
-    let mut plugin = if std::env::args().any(|a| a == "--flat") {
+    let mut plugin = if let Some(n) = arg::<u32>("--specimens") {
+        // --specimens N [--species broadleaf|pine|palm] [--age A] [--dist D]:
+        // N trees of one species (seeds 1..=N, A years old) in a row on flat
+        // ground, D m ahead of the spawn, for judging a tree design.
+        // --ages A,B,..: instead one tree (seed N) at each age, in a row.
+        use facet::trees::Species;
+        let species = match arg::<String>("--species").as_deref() {
+            Some("pine") => Species::Pine,
+            Some("palm") => Species::Palm,
+            _ => Species::Broadleaf,
+        };
+        let dist = arg("--dist").unwrap_or(16.0);
+        let trees: Vec<(u32, f32)> = match arg::<String>("--ages") {
+            Some(ages) => ages.split(',').filter_map(|a| a.parse().ok()).map(|a| (n, a)).collect(),
+            None => (1..=n).map(|seed| (seed, arg("--age").unwrap_or(40.0))).collect(),
+        };
+        // Spaced by their crowns (~7-10 m at 40 years, wider with age), so
+        // none crowds out its neighbour.
+        let width = |age: f32| 11.0 * facet::trees::height_at(age) / 9.0 + 3.0;
+        let total: f32 = trees.iter().map(|(_, a)| width(*a)).sum();
+        let mut x = -total * 0.5;
+        let specimens = trees
+            .iter()
+            .map(|&(seed, age)| {
+                x += width(age);
+                (species, Vec2::new(x - width(age) * 0.5, -dist), seed, age)
+            })
+            .collect();
+        FacetPlugin::new(Forest::new(facet::generate::Flat { height: 2.2 }, TreeConfig { seed, specimens, ..TreeConfig::default() }))
+    } else if std::env::args().any(|a| a == "--flat") {
         FacetPlugin::new(facet::generate::Flat { height: 2.2 })
     } else {
         // Trees everywhere but a clearing around the spawn (where the demos'
         // creatures and sparring partners stand) and the sea. --trees D
         // scales the density.
         let spawn = Vec2::new(arg("--x").unwrap_or(0.0), arg("--z").unwrap_or(0.0));
-        let trees = TreeConfig { seed, density: arg("--trees").unwrap_or(1.0), clearings: vec![(spawn, 7.0)], shore: SEA_LEVEL + 0.3 };
+        let trees = TreeConfig { seed, density: arg("--trees").unwrap_or(1.0), clearings: vec![(spawn, 7.0)], shore: SEA_LEVEL + 0.3, ..TreeConfig::default() };
         FacetPlugin::new(Forest::new(Hills::new(seed), trees))
     };
     plugin.settings.voxel_size = arg("--voxel").unwrap_or(plugin.settings.voxel_size);
@@ -752,7 +783,7 @@ fn place_crosshair(
     let Ok(window) = windows.single() else { return };
     let center = Vec2::new(window.width(), window.height()) * 0.5;
     let shown = if combat.enabled { Visibility::Inherited } else { Visibility::Hidden };
-    // Meters → pixels, so the idle dot stays inside the ring.
+    // Meters â†’ pixels, so the idle dot stays inside the ring.
     let scale = (RING_R - DOT_R) / facet::combat::HAND_MAX_RADIUS;
     // The slash flies out through the dot: match its aim ray to where the
     // dot is drawn (pixels per m of hand offset over the focal length).
