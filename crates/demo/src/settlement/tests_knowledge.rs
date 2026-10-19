@@ -109,7 +109,13 @@ fn ten_retellings_make_one_contribution_and_one_reputation_penalty() {
     let fire = sim.fire.event.unwrap();
     // Someone who wasn't at the market, told the same accusation by ten people.
     let corwin = id(&sim, CORWIN);
-    let listener = sim.agents.values().find(|a| a.kind == AgentKind::Resident && a.active() && !sim.holds(a.id, Item::Claim(claim)) && a.id != corwin).unwrap().id;
+    // (Not anyone who knows better: the culprit, or someone who saw Corwin
+    // elsewhere; they would rightly discount the story.)
+    let knows_better = |a: AgentId| {
+        a == id(&sim, HILDE)
+            || sim.held.get(&a).into_iter().flatten().any(|h| matches!(h.item, Item::Evidence(e) if matches!(sim.evidence[&e].content, Observation::PersonSeen { who, .. } if who == corwin)))
+    };
+    let listener = sim.agents.values().find(|a| a.kind == AgentKind::Resident && a.active() && !sim.holds(a.id, Item::Claim(claim)) && a.id != corwin && !knows_better(a.id)).unwrap().id;
     let tellers: Vec<AgentId> = sim.agents.values().filter(|a| a.kind == AgentKind::Resident && a.id != listener).map(|a| a.id).take(10).collect();
     for t in &tellers {
         sim.expose(listener, Item::Claim(claim), Channel::Conversation, Some(*t), None);

@@ -23,6 +23,8 @@ mod tests;
 mod tests_knowledge;
 #[cfg(test)]
 mod tests_play;
+#[cfg(test)]
+mod tests_council;
 
 pub use scenario::Case;
 

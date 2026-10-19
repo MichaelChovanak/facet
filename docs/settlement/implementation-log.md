@@ -22,7 +22,7 @@ Bevy 0.19.0.
 | 1 | Persistent identity model and event reducer | Complete | see git log "Settlement prototype, phase 1" |
 | 2 | Knowledge, beliefs, relationships, inspector | Complete | see git log "Settlement prototype, phase 2" |
 | 3 | Routine economy and the fire investigation | Complete | see git log "Settlement prototype, phase 3" |
-| 4 | Collective decisions and cultural feedback | In progress | |
+| 4 | Collective decisions and cultural feedback | Complete | see git log "Settlement prototype, phase 4" |
 | 5 | Budgeted reasoning with mock and failure modes | Planned | |
 | 6 | Durable saves, recorded replay, live inference | Planned | |
 | 7 | Performance, scenario validation, handoff | Planned | |
@@ -201,6 +201,44 @@ Exit evidence:
 - Rendered: `--settlement --settlement-fire-at 3 --settlement-speed 4
   --settlement-talk Nell --settlement-talk-at 14 --shot ...` shows the
   panel with Nell's answers and the player's evidence list.
+
+## Phase 4: collective decisions and feedback
+
+- Groups keep a feed (announcements with issuers), official policy with
+  its ballots, and incremental summaries (private confidence bands, public
+  support/opposition, unaware counted separately; each person once per
+  group). Summaries are never an item anyone can hold.
+- Council: a daily meeting where the most concerned councillor may propose
+  (concern = their own beliefs about visitors and the town's loss); the
+  proposer votes yes; the others vote (reasoning job or, at the close, the
+  rule vote) through the same `act` validation; the second yes enacts, the
+  second no or the close fails it; repeal is another ballot. Enactment is
+  announced at the stones and by messenger; attendees then take public
+  positions on the stated rationale (the neighbouring town is dangerous):
+  deferent, guarded people may assent publicly while privately doubting.
+- Escort rule: guards escort visiting traders at the market and granary
+  (time recorded), unescorted trades wait 20-minute rounds and are refused
+  after an hour; a guard waves through a trader they like, and a resident
+  can vouch for a friend. Trade outcomes counted separately (attempted,
+  completed, delayed, refused, expired, volume, escort minutes, by day).
+- Economy rebalanced so trade actually flows (households buy what they
+  lack and sell surplus firewood; rations at most three a day).
+
+Exit evidence (`cargo test -p demo tests_council`):
+`households_hold_different_private_views_of_the_same_accusation` (false
+accusation, seed 7, day 2 20:00: Thatcher household mean 0.47 vs Fenwick
+0.15), `rules_change_only_through_authorized_votes_and_can_be_repealed`
+(non-councillor and player proposals refused, one vote enacts nothing,
+duplicate and non-member votes refused, speech claiming a law changes
+nothing, two votes enact, closed ballots take no votes, repeal by ballot),
+`the_escort_rule_costs_guard_time_and_trade` (same seed with vs without
+the rule from day 1 07:30 to day 3 18:00: 839 vs 0 guard escort minutes,
+6 vs 0 delayed, 6 vs 0 refused, completed 18 vs 18 because refused
+buyers came back; the council then repealed the rule on its own),
+`a_correction_moves_hearsay_but_not_a_witness` (arson: a councillor's
+"it was an accident" lowers 9 of 12 hearsay believers; the keeper, who
+saw the act, barely moves), `group_summaries_never_feed_back_into_members_beliefs`,
+`a_personal_friendship_overrides_the_group_rule_at_the_stall`.
 
 ## Decisions and deviations
 

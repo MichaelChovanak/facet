@@ -122,7 +122,7 @@ impl Sim {
         }
         if a.kind == AgentKind::Resident {
             let purse = self.purse(id);
-            let short = self.ledger.balance(purse, Good::Grain) < 6 || self.ledger.balance(purse, Good::Firewood) < 3;
+            let short = self.ledger.balance(purse, Good::Grain) < 6 || self.ledger.balance(purse, Good::Firewood) < 3 || self.ledger.balance(purse, Good::Firewood) > 8;
             let traders_here = self.traders_at(market).len();
             let afternoon = at(hour, 15.0, 17.5);
             let want = if short { 0.75 } else { 0.15 } * afternoon * if traders_here > 0 { 1.0 } else { 0.3 };
@@ -414,7 +414,7 @@ impl Sim {
         // Full rations while the granary holds four days of them; less
         // as it empties (the fire's loss bites here).
         let stock = self.ledger.balance(town, Good::Grain);
-        let each = (stock / (homes.len() as i64 * 4)).min(4);
+        let each = (stock / (homes.len() as i64 * 4)).min(3);
         let mut legs = Vec::new();
         for h in &homes {
             if each > 0 && keeper.is_some() {
@@ -461,9 +461,22 @@ impl Sim {
     /// lacks.
     fn market_trade(&mut self, id: AgentId) {
         let purse = self.purse(id);
-        let (good, qty) = if self.ledger.balance(purse, Good::Grain) < 6 { (Good::Grain, BUY) } else if self.ledger.balance(purse, Good::Firewood) < 3 { (Good::Firewood, 3) } else { return };
+        // Buy what the household is short of, or sell its surplus firewood.
+        let (sell, good, qty) = if self.ledger.balance(purse, Good::Grain) < 6 {
+            (false, Good::Grain, BUY)
+        } else if self.ledger.balance(purse, Good::Firewood) < 3 {
+            (false, Good::Firewood, 3)
+        } else if self.ledger.balance(purse, Good::Firewood) > 8 {
+            (true, Good::Firewood, 3)
+        } else {
+            return;
+        };
         let market = self.agents[&id].node;
-        let mut traders: Vec<AgentId> = self.traders_at(market).into_iter().filter(|t| self.ledger.balance(Owner::Agent(*t), good) >= qty).collect();
+        let mut traders: Vec<AgentId> = self
+            .traders_at(market)
+            .into_iter()
+            .filter(|t| if sell { self.ledger.balance(Owner::Agent(*t), Good::Coins) >= qty * (PRICE - 1) } else { self.ledger.balance(Owner::Agent(*t), good) >= qty })
+            .collect();
         if traders.is_empty() {
             return;
         }
@@ -477,11 +490,16 @@ impl Sim {
             self.effect(trader, id, Effect::TradeRefused, Cause::Event(e));
             return;
         }
-        let price = qty * PRICE;
-        if self.ledger.balance(purse, Good::Coins) < price {
-            return;
-        }
-        let offer = self.new_offer(id, trader, (Good::Coins, price), (good, qty));
+        let offer = if sell {
+            // Traders buy firewood a little under what they sell it for.
+            self.new_offer(id, trader, (good, qty), (Good::Coins, qty * (PRICE - 1)))
+        } else {
+            let price = qty * PRICE;
+            if self.ledger.balance(purse, Good::Coins) < price {
+                return;
+            }
+            self.new_offer(id, trader, (Good::Coins, price), (good, qty))
+        };
         self.settle_offer(offer, Source::Routine);
     }
 
