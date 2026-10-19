@@ -18,6 +18,8 @@ pub mod ui;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_knowledge;
 
 pub use scenario::Case;
 

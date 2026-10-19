@@ -71,7 +71,9 @@ pub fn dump(sim: &Sim) {
     let _ = fire;
 }
 
+/// Prints everyone's beliefs per fixture (`--ignored --nocapture`).
 #[test]
+#[ignore]
 fn diag_cases() {
     for case in [Case::Accident, Case::Arson, Case::FalseAccusation] {
         let mut sim = village_sim(case);

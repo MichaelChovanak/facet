@@ -270,17 +270,21 @@ impl Sim {
         near.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
         let pick = self.streams.contact.below(near.len().min(3));
         let b = near[pick].1;
-        let item = self.shareable(a).into_iter().map(|(_, i)| i).find(|i| {
-            let deliver = match *i {
-                Item::Evidence(e) if self.evidence[&e].kind == EvidenceKind::Physical => self.testimony.get(&(a, e)).map(|c| Item::Claim(*c)),
-                Item::Evidence(e) => self.testimony.get(&(a, e)).map(|c| Item::Claim(*c)),
-                c => Some(c),
-            };
-            deliver.is_none_or(|d| !self.delivered.contains(&(b, d, Some(a))))
-        });
-        match item {
-            Some(item) => {
-                self.share(a, b, item, Channel::Conversation);
+        // An exchange of news: the one who starts it shares something new
+        // to the other if they can; otherwise the other does.
+        let news_for = |from: AgentId, to: AgentId| {
+            self.shareable(from).into_iter().map(|(_, i)| i).find(|i| {
+                let deliver = match *i {
+                    Item::Evidence(e) => self.testimony.get(&(from, e)).map(|c| Item::Claim(*c)),
+                    c => Some(c),
+                };
+                deliver.is_none_or(|d| !self.delivered.contains(&(to, d, Some(from))) && !self.holds(to, d))
+            })
+        };
+        let exchange = news_for(a, b).map(|i| (a, b, i)).or_else(|| news_for(b, a).map(|i| (b, a, i)));
+        match exchange {
+            Some((from, to, item)) => {
+                self.share(from, to, item, Channel::Conversation);
             }
             None => {
                 let place = me.node;

@@ -908,9 +908,13 @@ impl Sim {
                 Item::Evidence(e) => self.evidence[&e].content,
                 Item::Claim(k) => self.claims[&k].content,
             };
+            // When the thing was seen (not when it was retold).
             let item_time = match h.item {
                 Item::Evidence(e) => self.evidence[&e].at,
-                Item::Claim(k) => self.claims[&k].witnessed.map_or(self.claims[&k].at, |w| w.1),
+                Item::Claim(k) => {
+                    let k = &self.claims[&k];
+                    k.cites.map(|e| self.evidence[&e].at).or(k.witnessed.map(|w| w.1)).unwrap_or(k.at)
+                }
             };
             let contradicts = match (content, claim.content) {
                 (Observation::PersonSeen { who, place: p, .. }, _) => who == claim.issuer && p != place && (item_time.since(at)).abs() <= 6 * MINUTE,
@@ -991,8 +995,11 @@ impl Sim {
             }
             let moved = before.as_ref().is_none_or(|b| (b.confidence - conf).abs() >= self.config.beliefs.epsilon || b.contributions.len() != contributions.len() || b.discounted != discounted);
             if !moved {
+                // Same evidential state: no new revision, but keep the list
+                // of exposures behind each contribution current.
                 if let Some(b) = self.beliefs.get_mut(&agent).and_then(|b| b.get_mut(&prop)) {
                     b.pressure = pressure;
+                    b.contributions = contributions;
                 }
                 continue;
             }

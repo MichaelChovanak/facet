@@ -20,7 +20,7 @@ Bevy 0.19.0.
 |---|---|---|---|
 | 0 | Isolated settlement mode and initial scene | Complete | see git log "Settlement prototype, phase 0" |
 | 1 | Persistent identity model and event reducer | Complete | see git log "Settlement prototype, phase 1" |
-| 2 | Knowledge, beliefs, relationships, inspector | In progress | |
+| 2 | Knowledge, beliefs, relationships, inspector | Complete | see git log "Settlement prototype, phase 2" |
 | 3 | Routine economy and the fire investigation | In progress | |
 | 4 | Collective decisions and cultural feedback | In progress | |
 | 5 | Budgeted reasoning with mock and failure modes | Planned | |
@@ -96,6 +96,63 @@ Exit evidence (`cargo test -p facet settlement`, 17 passed):
 and 5 min steps, and a 1-transition-per-step cap: one fire, three days of
 rations, one alarm each; the capped run reports a backlog),
 `snapshots_round_trip_ids_order_and_future`.
+
+## Phase 2: knowledge and personal social state
+
+- Vocabulary (`knowledge::Prop`): fire occurred, present, caused,
+  deliberate, belongs to, testimony false, group dangerous, escort rule in
+  force. Display text is generated per viewer (`Sim::prop_text`,
+  `describe`); unknown people stay described, never named.
+- Evidence vs assertion: `EvidenceRecord` (a physical trace or one
+  person's perception, with where the observer stood) vs `Claim` (someone
+  said it; the family is its evidence root, or itself if it has none).
+  `Exposure` records each delivery (channel, speaker, institution, root).
+- Perception of the fire from actual positions: flames within 18 m, smoke
+  within 70 m, who stood at the scene, who had just left, people together
+  elsewhere (alibis), the act itself only within 10 m; the actor remembers
+  their own act. Traces are found by investigating the place afterwards.
+- Beliefs (`beliefs`): prior + one contribution per provenance family
+  (latest stance, strongest version), route discount by trust in the
+  source's honesty and competence, logistic confidence, every revision
+  stored with inputs and its predecessor. Discredited claims count zero but
+  stay on record; repetition is a separate bounded pressure value;
+  generalizations are `Family::Derived` and never feed back.
+- Relationships: directed, central bounded effect table, one-shot effects
+  keyed by cause, level effects (suspicion, lie exposed) applied once on
+  entry and undone on exit, so gossip can't repeat a penalty.
+- The single context builder (`context::build`) used by every provider:
+  per-context handles, section budgets (500/300/400/500/300, 2000 total
+  with framing, conservative 3 bytes/token estimate), critical constraints
+  never dropped (the job is declined instead), counterevidence kept for
+  disputed beliefs, episodes retrieved by participants, topic, place,
+  importance and recency.
+- Inspector: `inspect::agent_view` (knows, where from, believes, why,
+  revision chain, discounted roots, public statements, relationships with
+  their effects, commitments, utility scores, trade willingness, council
+  concern), `group_view`, and a separate `truth_view` labelled privileged.
+  In game: F2 / F3 / F4.
+
+Exit evidence (`cargo test -p demo settlement`, all passing):
+`an_absent_resident_learns_of_the_fire_only_through_a_valid_delivery`
+(Maud, away on day 2, holds nothing and gets no context; after returning
+she is told by someone), `a_witness_knows_more_than_someone_who_heard_the_announcement`,
+`ten_retellings_make_one_contribution_and_one_reputation_penalty`,
+`independent_witnesses_add_up_where_retellings_do_not`,
+`contrary_evidence_revises_beliefs_and_keeps_the_history` (two coworkers'
+alibis discredit the false accusation; suspicion falls; the earlier
+revision, the discounted root and every exposure remain; trust in the
+liar falls once), `private_stances_reach_others_only_as_public_positions_they_heard`,
+`hidden_truth_never_changes_an_uninformed_persons_context` (byte-identical
+serialized contexts for all 29 people across two fixtures before they
+diverge, and across five randomized rewrites of every hidden field; no
+context mentions a fixture), `the_inspector_explains_a_belief_through_its_evidence`.
+
+Fixes found by these tests: a testimony's "where the teller stood" was
+the observed place (so honest reports looked contradicted); errands were
+missed between hourly reconsiderations (now a one-off wake at their
+start); a relayed account's time was the retelling, not the sighting;
+contributions' exposure lists went stale when confidence didn't move;
+contacts are now an exchange of news (a returning resident hears it).
 
 ## Decisions and deviations
 
