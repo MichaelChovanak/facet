@@ -607,12 +607,68 @@ impl Scheduler {
 
 /// Parse a model's reply into the response contract (the first JSON
 /// object in the text). Schema only; meaning is the reducer's to check.
+///
+/// Field by field: a part that can't be read (an action with a quantity
+/// written as text, a memory without its text) is left out and noted in
+/// `unparsed` instead of losing the whole reply. Repeated keys keep the
+/// last value. Only text that holds no JSON object at all is refused.
 pub fn parse_response(text: &str) -> Result<Response, String> {
+    use serde_json::Value;
     let start = text.find('{').ok_or("no JSON object")?;
     let end = text.rfind('}').ok_or("no JSON object")?;
     if end < start {
         return Err("no JSON object".into());
     }
-    let r: Response = serde_json::from_str(&text[start..=end]).map_err(|e| format!("not the response schema: {e}"))?;
+    let v: Value = serde_json::from_str(&text[start..=end]).map_err(|e| format!("not JSON: {e}"))?;
+    let obj = v.as_object().ok_or("not a JSON object")?;
+    let mut r = Response::default();
+    match obj.get("speech") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(t)) if t.trim().is_empty() => {}
+        Some(Value::String(t)) => r.speech = Some(t.clone()),
+        Some(_) => r.unparsed.push("speech that wasn't text".into()),
+    }
+    match obj.get("action") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(t)) if t.eq_ignore_ascii_case("none") || t.is_empty() => {}
+        Some(a) => match serde_json::from_value::<ProposedAction>(a.clone()).or_else(|_| serde_json::from_value::<ProposedAction>(coerce(a))) {
+            Ok(a) => r.action = Some(a),
+            Err(e) => r.unparsed.push(format!("action ({e})")),
+        },
+    }
+    if let Some(Value::Array(cites)) = obj.get("cites") {
+        r.cites = cites.iter().filter_map(|c| c.as_str().map(str::to_string)).collect();
+    }
+    if let Some(Value::Array(memory)) = obj.get("memory") {
+        for m in memory {
+            match serde_json::from_value::<MemoryProposal>(m.clone()) {
+                Ok(m) => r.memory.push(m),
+                Err(e) => r.unparsed.push(format!("a memory ({e})")),
+            }
+        }
+    }
     Ok(r)
+}
+
+/// Common slips in an action's fields: "true"/"false" and numbers written
+/// as text. (Ranges like "1-6" stay unreadable: that's a choice not made.)
+fn coerce(a: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    let mut a = a.clone();
+    if let Some(o) = a.as_object_mut() {
+        for (k, v) in o.iter_mut() {
+            if k == "kind" {
+                continue;
+            }
+            if let Some(t) = v.as_str() {
+                let t = t.trim();
+                if t == "true" || t == "false" {
+                    *v = Value::Bool(t == "true");
+                } else if let Ok(n) = t.parse::<i64>() {
+                    *v = Value::from(n);
+                }
+            }
+        }
+    }
+    a
 }

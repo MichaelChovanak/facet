@@ -18,8 +18,8 @@ use super::world::Intent;
 /// Record schema (state layout and reducer rules). Saves and recordings
 /// from another version are refused: replay is only faithful under the
 /// reducer that recorded it. 2: indexes, chunked fire perception, transcript
-/// checkpoints.
-pub const SCHEMA_VERSION: u32 = 2;
+/// checkpoints. 3: replies are validated part by part.
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EventKind {
@@ -234,6 +234,10 @@ pub struct Response {
     pub cites: Vec<String>,
     #[serde(default)]
     pub memory: Vec<MemoryProposal>,
+    /// Parts of the model's reply that couldn't be read (noted by the
+    /// parser, so the reducer can record them with the rest).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unparsed: Vec<String>,
 }
 
 /// An action as a model names it: handles, not record IDs.

@@ -227,6 +227,13 @@ pub fn run(o: &Options) {
     let m = &s.sim.metrics;
     let t = &r.scheduler.telemetry;
     let sim_hours = s.sim.tick as f32 * step as f32 / 3.6e6;
+    // Replies accepted with some parts refused, and those parts' reasons.
+    let partly = s.sim.journal.iter().filter(|e| matches!(e.kind, facet::settlement::events::EventKind::Reasoned { .. })).filter_map(|e| e.outcome.split_once("; partly, refused: ").map(|(_, why)| why.to_string())).fold((0u32, std::collections::BTreeMap::<String, u32>::new()), |(n, mut m), why| {
+        for part in why.split("; ") {
+            *m.entry(part.to_string()).or_default() += 1;
+        }
+        (n + 1, m)
+    });
     let report = json!({
         "scenario": spec.name,
         "population": population,
@@ -254,6 +261,7 @@ pub fn run(o: &Options) {
         "reasoning": {
             "dispatched": t.dispatched, "completed": t.completed, "rejected": t.rejected, "rejection_reasons": r.scheduler.statuses.values().filter_map(|x| if let facet::settlement::reasoning::budget::JobStatus::Rejected(why) = x { Some(why.clone()) } else { None }).fold(std::collections::BTreeMap::<String, u32>::new(), |mut m, why| { *m.entry(why).or_default() += 1; m }), "failed": t.failed, "timeouts": t.timeouts, "dropped": t.dropped, "superseded": t.superseded, "expired_in_queue": t.expired_queued,
             "max_queue": t.max_queue, "max_queue_age_ms": max_queue_age, "reserved_in": t.reserved_in, "actual_in": t.actual_in, "actual_out": t.actual_out, "peak_input_share": t.peak_input_share, "budget_fault": r.scheduler.ledger.fault.clone(),
+            "accepted_partly": partly.0, "parts_refused": partly.1,
             "latency_ms_p50": r.scheduler.latency(0.5), "latency_ms_p95": r.scheduler.latency(0.95),
             "people_reasoned": reasoned.len(), "fraction_of_population": reasoned.len() as f32 / population.max(1) as f32,
             "calls_per_minute": (t.dispatched.iter().sum::<u64>() as f32) / (real / 60.0),

@@ -413,6 +413,19 @@ telemetry, rejection counts by reason, an explanation of the option
 notation in the instructions, and third-person wording for a retold
 confession.
 
+After play-testing: replies are validated part by part (record schema 3).
+A whole reply is still refused when it can't apply (stale, settled, the
+speaker or listener gone); otherwise a disallowed reference, an
+ungrounded memory or an action the rules refuse is dropped and recorded
+with its reason while valid speech and memories stand, and a reply with
+nothing valid left is refused. The design requires rejecting disallowed
+references (it still does, per part) but not discarding the valid rest of
+a reply. Also: a lenient reply parser (repeated keys, booleans and
+numbers written as text, unreadable parts noted rather than fatal),
+context handles in speech replaced by the names the speaker uses, a
+copied option list sharing its first item, and a 60 fps cap with a local
+model so the game leaves it GPU time.
+
 ## Acceptance matrix
 
 | ID | Result | Evidence |

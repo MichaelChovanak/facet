@@ -77,7 +77,13 @@ ollama pull qwen2.5:7b                # or a smaller model, e.g. qwen2.5:3b
 cargo run --release -p demo -- --settlement --settlement-provider local --settlement-model qwen2.5:7b --settlement-case false-accusation
 ```
 
-The model is loaded when the game starts and kept for 30 minutes. If the
+The model is loaded when the game starts and kept for 30 minutes. With a
+local model the window is capped at 60 fps (`--settlement-fps N`, 0 for
+uncapped): the game and the model share the GPU, and at the display's
+165 Hz the game starved generation (replies of 4-40 s, some timing out)
+where at 60 fps they take about 2 s. On an 8 GB GPU the 7B model and the
+game together use about 6.5 GB; `qwen2.5:3b` (about 3 GB) is the
+fallback if memory runs short, with weaker replies. If the
 server isn't running, the game still runs: each request fails, is
 recorded, and the person says nothing useful. The same budget applies as
 for a paid API (12 calls a minute, 2,000 input and 200 output tokens per
@@ -177,7 +183,7 @@ tests (`tests*.rs`).
 | Fire perception | 8 people noted at the scene per observer; 64 observers per step | `fire::SCENE_NOTICE`, `PERCEIVE_CHUNK` |
 | Follow-up belief work | 48 per input (the rest carries over) | `SimConfig::followups_per_input` |
 
-Versions: record schema 2 (`events::SCHEMA_VERSION`), save schema 1
+Versions: record schema 3 (`events::SCHEMA_VERSION`), save schema 1
 (`persistence::SAVE_SCHEMA`), session schema 1
 (`persistence::SESSION_SCHEMA`). A save or recording with another version
 is refused with a message saying which.
@@ -203,7 +209,7 @@ is refused with a message saying which.
   (saves don't hold them).
 - **Recording size**: every step is an input, so a recording grows about
   linearly with play time (see the benchmark report).
-- **Live provider**: exercised with a local 7B model (Qwen 2.5 via Ollama); the hosted Anthropic dialect is tested offline only. A 7B model makes mistakes the validator catches (about one reply in five refused in the test runs: wrong handles, memories citing nothing the person holds).
+- **Live provider**: exercised with a local 7B model (Qwen 2.5 via Ollama); the hosted Anthropic dialect is tested offline only. A 7B model often gets parts of a reply wrong (memories citing nothing, option lists copied whole); those parts are refused and recorded while the rest of the reply stands. It also sometimes ignores the question asked ("What is your name?" answered with what they saw).
 - **Rendered-scene timing**: not measured; the GPU was in use by another
   application throughout (see the benchmark report for the commands).
 - **Large populations**: at 2,400 people the worst step is ~60 ms when a

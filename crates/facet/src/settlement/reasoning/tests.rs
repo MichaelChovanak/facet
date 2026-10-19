@@ -317,11 +317,19 @@ fn stale_or_unauthorized_proposals_are_refused() {
     let p2 = proposal_for(&sim, &j2, Response { speech: Some("No, I was at my cart.".into()), ..Default::default() });
     assert!(sim.apply(Input::Proposal(p2.clone())).rejected.is_none());
     assert!(sim.apply(Input::Proposal(p2)).rejected.as_deref() == Some("job already completed"));
-    // A handle the context never offered.
+    // A handle the context never offered: refused (and recorded), while
+    // the words themselves are still said.
     say(&mut sim, "Tell me.");
     let j3 = last_job(&sim);
     let p3 = proposal_for(&sim, &j3, Response { speech: Some("Look.".into()), cites: vec!["I99".into()], ..Default::default() });
-    assert!(sim.apply(Input::Proposal(p3)).rejected.unwrap().contains("not offered"));
+    let r = sim.apply(Input::Proposal(p3));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    assert!(sim.journal.last().unwrap().outcome.contains("reference I99 (not offered)"));
+    // Nothing but an unoffered reference: nothing valid left, refused.
+    say(&mut sim, "And?");
+    let j3b = last_job(&sim);
+    let p3b = proposal_for(&sim, &j3b, Response { cites: vec!["I99".into()], ..Default::default() });
+    assert!(sim.apply(Input::Proposal(p3b)).rejected.unwrap().contains("not offered"));
     // An action on behalf of someone else's item.
     say(&mut sim, "Show me.");
     let j4 = last_job(&sim);
@@ -333,6 +341,101 @@ fn stale_or_unauthorized_proposals_are_refused() {
     let p5 = proposal_for(&sim, &j5, Response { speech: Some("...".into()), ..Default::default() });
     sim.apply(Input::Death { agent: trader, pos: [0, 0], by: None });
     assert!(sim.apply(Input::Proposal(p5)).rejected.is_some());
+}
+
+#[test]
+fn a_reply_keeps_its_valid_parts_and_records_the_refused_ones() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 9, 30));
+    let (me, trader) = (sim.roster[PLAYER], sim.roster[TRADER]);
+    beside(&mut sim, me, trader);
+    let say = |sim: &mut Sim, w: &str| sim.apply(Input::Act { actor: me, action: Action::Speak { to: trader, words: w.into() }, source: Source::Player, key: None });
+    let last_words = |sim: &Sim| sim.conversation(me, trader).unwrap().turns.last().map(|t| (t.speaker, t.text.clone())).unwrap();
+    // As played: good words, a memory citing a word that isn't a handle.
+    say(&mut sim, "What is your name?");
+    let j = last_job(&sim);
+    let episodes = sim.episodes.get(&trader).map_or(0, |e| e.len());
+    let reply = Response { speech: Some("What brings you here?".into()), memory: vec![MemoryProposal { kind: "summary".into(), text: "A polite stranger.".into(), cites: vec!["policy".into()] }], ..Default::default() };
+    let r = sim.apply(Input::Proposal(proposal_for(&sim, &j, reply)));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    assert_eq!(last_words(&sim), (trader, "What brings you here?".to_string()), "the words are said");
+    assert_eq!(sim.episodes.get(&trader).map_or(0, |e| e.len()), episodes, "the ungrounded memory is not kept");
+    assert!(sim.journal.last().unwrap().outcome.contains("cites nothing the person holds"));
+    // Handles in speech become words: the listener addressed by handle is
+    // dropped from the address.
+    say(&mut sim, "Hello?");
+    let j = last_job(&sim);
+    let c = context::build(&sim, &j, &ContextBudget::default()).unwrap();
+    let ph = c.allowed.iter().find(|(_, r)| *r == Ref::Agent(me)).unwrap().0.clone();
+    let reply = Response { speech: Some(format!("What brings you to town today, {ph}? {ph}, I asked you.")), ..Default::default() };
+    assert!(sim.apply(Input::Proposal(proposal_for(&sim, &j, reply))).rejected.is_none());
+    assert_eq!(last_words(&sim).1, "What brings you to town today? I asked you.");
+    // An action the rules refuse (more coins than they hold): the action
+    // is dropped, the words still said, no coins move.
+    say(&mut sim, "Trade?");
+    let j = last_job(&sim);
+    let coins = sim.ledger.balance(crate::settlement::economy::Owner::Agent(trader), Good::Coins);
+    let reply = Response { speech: Some("I'll pay well.".into()), action: Some(ProposedAction::OfferTrade { to: ph.clone(), give: "coins".into(), give_qty: 6, get: "grain".into(), get_qty: 1 }), ..Default::default() };
+    if coins > 0 {
+        sim.give(trader, me, Good::Coins, coins).unwrap();
+    }
+    let r = sim.apply(Input::Proposal(proposal_for(&sim, &j, reply)));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    assert_eq!(last_words(&sim).1, "I'll pay well.");
+    assert!(sim.offers.values().all(|o| o.from != trader), "no offer was made");
+    assert!(sim.journal.last().unwrap().outcome.contains("an action ("));
+    // Out of earshot: the whole reply is refused.
+    say(&mut sim, "Bye.");
+    let j = last_job(&sim);
+    let reply = proposal_for(&sim, &j, Response { speech: Some("Farewell.".into()), ..Default::default() });
+    let far = sim.agents[&me].pos;
+    sim.agents.get_mut(&me).unwrap().pos = [far[0] + 200.0, far[1]];
+    assert!(sim.apply(Input::Proposal(reply)).rejected.unwrap().contains("too far away"));
+}
+
+#[test]
+fn a_copied_option_list_shares_the_first_item_only() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 10, 30));
+    let (me, keeper) = (sim.roster[PLAYER], sim.roster[crate::settlement::tests::KEEPER]);
+    beside(&mut sim, me, keeper);
+    sim.apply(Input::Act { actor: me, action: Action::Speak { to: keeper, words: "What happened?".into() }, source: Source::Player, key: None });
+    let j = last_job(&sim);
+    let c = context::build(&sim, &j, &ContextBudget::default()).unwrap();
+    let ctx: serde_json::Value = serde_json::from_str(&c.user).unwrap();
+    let share = ctx["actions"].as_array().unwrap().iter().find(|a| a["kind"] == "ShareClaim").expect("something to share").clone();
+    let list = share["item"].as_str().unwrap().to_string();
+    let first = list.split('|').next().unwrap().to_string();
+    let ph = c.allowed.iter().find(|(_, r)| *r == Ref::Agent(me)).unwrap().0.clone();
+    let reply = Response { speech: Some("Here is what I know.".into()), action: Some(ProposedAction::ShareClaim { item: list.clone(), to: ph }), ..Default::default() };
+    let r = sim.apply(Input::Proposal(proposal_for(&sim, &j, reply)));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    let shared: Vec<crate::settlement::knowledge::Item> = r.changes.iter().filter_map(|c| match c {
+        Change::Exposure(e) if e.recipient == me && e.speaker == Some(keeper) => Some(e.item),
+        _ => None,
+    }).collect();
+    assert_eq!(shared.len(), 1, "one item shared: {shared:?}");
+    assert!(list.contains('|'), "the keeper has several things to share: {list}");
+    assert!(sim.journal.last().unwrap().outcome.contains(&format!("{first} shared")));
+}
+
+#[test]
+fn the_parser_keeps_what_it_can_read() {
+    // Repeated keys keep the last; booleans and numbers written as text
+    // are read; an unreadable action is noted, the words kept.
+    let r = budget::parse_response(r#"Sure. {"speech": "Aye.", "action": {"kind": "AskTestimony", "of": "P1", "of": "P2"}, "cites": ["I1", 3]}"#).unwrap();
+    assert_eq!(r.speech.as_deref(), Some("Aye."));
+    assert_eq!(r.action, Some(ProposedAction::AskTestimony { of: "P2".into() }));
+    assert_eq!(r.cites, vec!["I1".to_string()]);
+    let r = budget::parse_response(r#"{"speech": null, "action": {"kind": "Vote", "ballot": "B1", "yes": "false"}}"#).unwrap();
+    assert_eq!(r.action, Some(ProposedAction::Vote { ballot: "B1".into(), yes: false }));
+    let r = budget::parse_response(r#"{"speech": "Two grain.", "action": {"kind": "OfferTrade", "to": "P1", "give": "grain", "give_qty": "1-6", "get": "coins", "get_qty": "2"}, "memory": [{"text": "no kind"}]}"#).unwrap();
+    assert_eq!(r.speech.as_deref(), Some("Two grain."));
+    assert!(r.action.is_none());
+    assert_eq!(r.unparsed.len(), 2, "{:?}", r.unparsed);
+    let r = budget::parse_response(r#"{"speech": "Hm.", "action": "None"}"#).unwrap();
+    assert!(r.action.is_none() && r.unparsed.is_empty(), "\"None\" as text is no action");
+    assert!(budget::parse_response("I don't know.").is_err());
 }
 
 #[test]
@@ -363,6 +466,16 @@ fn reflections_cannot_act_and_memories_must_rest_on_what_is_held() {
     let job = sim.jobs[&j].clone();
     let acting = proposal_for(&sim, &job, Response { action: Some(ProposedAction::Investigate), ..Default::default() });
     assert!(sim.apply(Input::Proposal(acting)).rejected.unwrap().contains("reflection"));
+    // Speaking in a reflection: the words are dropped, a grounded memory kept.
+    let j = sim.request(keeper, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.5);
+    let job = sim.jobs[&j].clone();
+    let c = context::build(&sim, &job, &ContextBudget::default()).unwrap();
+    let item = c.allowed.iter().find(|(h, _)| h.starts_with('I')).unwrap().0.clone();
+    let before = sim.episodes.get(&keeper).map_or(0, |e| e.len());
+    let speaking = proposal_for(&sim, &job, Response { speech: Some("I'll tell everyone!".into()), memory: vec![MemoryProposal { kind: "summary".into(), text: "The granary burned.".into(), cites: vec![item] }], ..Default::default() });
+    assert!(sim.apply(Input::Proposal(speaking)).rejected.is_none());
+    assert_eq!(sim.episodes[&keeper].len(), before + 1);
+    assert!(sim.journal.last().unwrap().outcome.contains("a reflection is private"));
     let j = sim.request(keeper, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.5);
     let job = sim.jobs[&j].clone();
     let invented = proposal_for(&sim, &job, Response { memory: vec![MemoryProposal { kind: "summary".into(), text: "I saw a dragon do it.".into(), cites: vec![] }], ..Default::default() });

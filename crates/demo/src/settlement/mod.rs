@@ -12,6 +12,8 @@
 //!   server; live: the dialect `FACET_LLM_API` names, see `reasoning::live`)
 //! - `--settlement-model NAME`: the model for local/live (else
 //!   `FACET_LLM_MODEL`)
+//! - `--settlement-fps N`: cap the frame rate (default 60 with a local
+//!   model, so the game leaves it GPU time; 0 for uncapped)
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -75,6 +77,10 @@ pub struct Options {
     pub replay: Option<PathBuf>,
     /// Keep the session in memory only (no recording on disk).
     pub memory_only: bool,
+    /// Frames per second to cap the window at (None: uncapped). A local
+    /// model shares the GPU with the game; at the display's 165 Hz the
+    /// game starved its generation (replies of 4-40 s instead of ~1 s).
+    pub fps_cap: Option<f32>,
 }
 
 impl Options {
@@ -92,6 +98,11 @@ impl Options {
             load: arg::<String>("--settlement-load").map(PathBuf::from),
             replay: arg::<String>("--settlement-replay").map(PathBuf::from),
             memory_only: flag("--settlement-memory"),
+            fps_cap: match arg::<f32>("--settlement-fps") {
+                Some(f) if f > 0.0 => Some(f),
+                Some(_) => None,
+                None => (arg::<String>("--settlement-provider").as_deref() == Some("local")).then_some(60.0),
+            },
         }
     }
 }
@@ -155,7 +166,26 @@ pub fn reasoning(o: &Options, ledger: Option<SavedLedger>) -> Reasoning {
 }
 
 /// Add settlement mode to the app (the world itself is set up by `main`).
+/// Holds each frame to at least `frame` (sleeping at the end of it).
+#[derive(Resource)]
+struct FrameCap {
+    frame: std::time::Duration,
+    last: std::time::Instant,
+}
+
+fn cap_frames(mut c: ResMut<FrameCap>) {
+    let spent = c.last.elapsed();
+    if spent < c.frame {
+        std::thread::sleep(c.frame - spent);
+    }
+    c.last = std::time::Instant::now();
+}
+
 pub fn install(app: &mut App, o: &Options) {
+    if let Some(fps) = o.fps_cap {
+        app.insert_resource(FrameCap { frame: std::time::Duration::from_secs_f32(1.0 / fps), last: std::time::Instant::now() });
+        app.add_systems(Last, cap_frames);
+    }
     // Where the world comes from: a recording to replay, a save, or new.
     let mut ledger = None;
     let mut feed = None;

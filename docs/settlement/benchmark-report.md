@@ -151,6 +151,36 @@ I didn't mean to start a fire." ([screenshot](bench/local/in-game-hilde.png)).
 In one of three in-game runs that reply was refused by validation
 instead, and the panel said so.
 
+### Part-by-part validation (after play-testing)
+
+In play, most refusals turned out to throw away good replies over one bad
+optional part: the first reply in the user's own session ("What brings
+you to our settlement today?") was refused because a memory cited the
+word "policy" instead of a handle. Validation now refuses a whole reply
+only when it can't apply at all (stale context, settled job, speaker or
+listener gone); otherwise each part stands or falls on its own and every
+refused part is recorded with its reason. The same run as above
+([`village-28-qwen7b-partial.json`](bench/local/village-28-qwen7b-partial.json)):
+
+| | Before | After |
+|---|---|---|
+| Replies refused whole | 9 of 26 | 6 of 26, all "the other person has gone" (the scripted player asks someone every 8 s and moves on while replies wait under the dialogue cap) |
+| Replies accepted with a part refused | (counted as refused) | 5: memories citing nothing held (3), an option list copied whole (3, first item shared), an action out of range (1) |
+| Replay | 19/19 | 19/19, 0 provider calls |
+
+### Sharing the GPU with the game
+
+In the game window, 4 of 6 conversations with the 7B model timed out
+(15 s) where headless runs never did. Measured from outside while the
+game rendered: generation fell from ~70 to ~17 tokens/s, and the first
+request after the game started could hang past 40 s; with both loaded,
+6.5 of 8 GB of GPU memory was in use. The display runs at 165 Hz, so even
+with vsync the game kept the GPU busy. Capped at 60 fps (now the default
+with a local model), the 7B model generated at 60-66 tokens/s with the
+game running, and three in-game conversations in a row were answered in
+2.1-2.6 s. A 3B model (`qwen2.5:3b`) generates at ~120 tokens/s under the
+same cap and uses half the memory, with weaker replies.
+
 ## Rendered scene (28 NPCs): not measured
 
 The target (p95 < 2 ms, p99 < 5 ms of added main-thread settlement work

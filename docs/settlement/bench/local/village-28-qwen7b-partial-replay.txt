@@ -1,0 +1,16 @@
+{
+  "recording": "target/settlement/local/bench/bench-ashgrove-false-accusation-paced-17908.sqlite",
+  "replay_ms": 28,
+  "report": {
+    "checkpoints": 19,
+    "final_hash": "7f85ab5b28d9d07c",
+    "inputs": 6550,
+    "matched": 19,
+    "mismatches": [],
+    "proposals": 26,
+    "provider_calls": 0,
+    "ticks": 6479,
+    "trades": 4
+  },
+  "sim_time_end": "day 2 00:59"
+}
