@@ -255,6 +255,9 @@ impl Terrain {
     pub fn sculpt(&mut self, shape: Shape, brush: Brush) -> bool {
         let _t = crate::profile::scope("sculpt");
         self.filled = 0;
+        if self.locked {
+            return false;
+        }
         let s = self.voxel_size();
         let (lo, hi) = shape.bounds();
         let (thick, bite) = (shape.thickness(), self.bite);

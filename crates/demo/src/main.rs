@@ -35,6 +35,7 @@ use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, Fi
 
 mod dungeon_ui;
 mod inventory_ui;
+mod settlement;
 
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
@@ -45,6 +46,9 @@ fn arg<T: std::str::FromStr>(name: &str) -> Option<T> {
 
 fn main() {
     let seed = arg("--seed").unwrap_or(7);
+    // --settlement: the settlement prototype instead of the Dungeon Core
+    // game (see `settlement`); without it nothing below changes.
+    let settlement = settlement::Options::from_args();
     let mut app = App::new();
     // --bench SECS: fly straight ahead (streaming new terrain the whole
     // way), then print frame-time stats and quit.
@@ -88,9 +92,15 @@ fn main() {
         .set(AssetPlugin { file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(), ..default() }))
         .add_plugins(terrain_plugin(seed))
         .init_resource::<Tool>()
-        .add_plugins((inventory_ui::InventoryUiPlugin, dungeon_ui::DungeonUiPlugin))
-        .add_systems(Startup, (spawn_player, spawn_water, spawn_hud))
-        .add_systems(PostStartup, (spawn_creatures, spawn_models))
+        .add_plugins(inventory_ui::InventoryUiPlugin)
+        .add_systems(Startup, (spawn_player, spawn_hud))
+        .add_systems(PostStartup, spawn_models);
+    if settlement.enabled {
+        settlement::install(&mut app, &settlement);
+    } else {
+        app.add_plugins(dungeon_ui::DungeonUiPlugin).add_systems(Startup, spawn_water).add_systems(PostStartup, spawn_creatures);
+    }
+    app
         .add_systems(Update, wave_models)
         .add_systems(Update, respawn)
         .add_systems(Update, (hold_item, tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet))
@@ -128,6 +138,11 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
             })
             .collect();
         FacetPlugin::new(Forest::new(facet::generate::Flat { height: 2.2 }, TreeConfig { seed, specimens, ..TreeConfig::default() }))
+    } else if settlement::enabled() {
+        // Settlement mode: a small flat map, no Core, raids or waves.
+        let mut p = FacetPlugin::new(facet::generate::Flat { height: settlement::scene::GROUND });
+        p.gameplay = facet::Gameplay::Settlement;
+        p
     } else if std::env::args().any(|a| a == "--flat") || arg::<String>("--model").is_some() {
         FacetPlugin::new(facet::generate::Flat { height: 2.2 })
     } else {
@@ -500,9 +515,12 @@ fn starting_kit() -> Inventory {
         }
         inv.hotbar = [None, Some(Item::WoodenSword), Some(Item::Stone), None];
     }
-    // The dungeon Core: yours to carry until you seat it.
-    inv.add(Item::Core, 1);
-    inv.assign(HOTBAR - 1, Some(Item::Core));
+    // The dungeon Core: yours to carry until you seat it (not in the
+    // settlement, which has none).
+    if !settlement::enabled() {
+        inv.add(Item::Core, 1);
+        inv.assign(HOTBAR - 1, Some(Item::Core));
+    }
     // --slot N: start with hotbar slot N (1-4) in hand.
     inv.selected = arg::<usize>("--slot").unwrap_or(1).clamp(1, HOTBAR) - 1;
     inv

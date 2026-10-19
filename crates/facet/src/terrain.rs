@@ -91,6 +91,9 @@ pub struct Terrain {
     /// through (0 bare hands .. 1 all of it; see `mat::give`). Set by
     /// `Combat::step` from the weapon, like `sculptor`.
     pub bite: f32,
+    /// No edits at all: every `sculpt` is refused (returns false). Settlement
+    /// mode locks the terrain because its saves don't hold terrain edits.
+    pub locked: bool,
     pub settings: MeshSettings,
     pub(crate) generator: Arc<dyn Generator>,
     pub(crate) dirty: HashSet<IVec3>,
@@ -108,6 +111,7 @@ impl Terrain {
             sculptor: None,
             filled: 0,
             bite: 0.0,
+            locked: false,
             settings,
             generator,
             dirty: HashSet::default(),

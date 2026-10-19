@@ -145,7 +145,10 @@ const THIRD_PERSON: Vec3 = Vec3::new(0.55, 0.15, 2.6);
 
 impl Plugin for FirstPersonPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CursorFree>().add_systems(
+        app.init_resource::<CursorFree>()
+            .init_resource::<TextEntry>()
+            .add_systems(PreUpdate, swallow_keys.after(bevy::input::InputSystems))
+            .add_systems(
             Update,
             (grab_cursor, look, place_on_ground, toggle_fly, knocked_back, walk).chain().in_set(PlayerSet).after(TerrainSet),
         );
@@ -155,6 +158,19 @@ impl Plugin for FirstPersonPlugin {
 /// A menu is open: clicks go to it instead of capturing the mouse.
 #[derive(Resource, Default)]
 pub struct CursorFree(pub bool);
+
+/// A text field owns the keyboard: while set, no key press reaches the
+/// game (`ButtonInput<KeyCode>` is emptied each frame, so walking, the
+/// hotbar, flying and every other key binding stand still). The field
+/// reads `KeyboardInput` messages itself.
+#[derive(Resource, Default)]
+pub struct TextEntry(pub bool);
+
+fn swallow_keys(entry: Res<TextEntry>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+    if entry.0 {
+        keys.reset_all();
+    }
+}
 
 pub fn cursor_locked(cursors: &Query<&CursorOptions>) -> bool {
     cursors.iter().any(|c| c.grab_mode != CursorGrabMode::None)

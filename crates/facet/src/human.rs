@@ -350,7 +350,7 @@ fn body_burst(tf: &Transform, h: &Hittable, c: &BodyColors) -> Burst {
     Burst { points, size: step, fling: Vec3::ZERO }
 }
 
-fn flee(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Flee, &mut Creature, &Transform)>) {
+pub(crate) fn flee(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Flee, &mut Creature, &Transform)>) {
     for (e, mut f, mut c, tf) in &mut q {
         f.left -= time.delta_secs();
         if f.left <= 0.0 {

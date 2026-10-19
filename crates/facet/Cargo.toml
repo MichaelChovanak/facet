@@ -6,6 +6,10 @@ edition = "2024"
 [dependencies]
 bevy = { workspace = true }
 noise = "0.9"
+# Settlement records: snapshots, saves, the journal, provider request and
+# response JSON (both already in the tree through Bevy).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 # Checks assets/models against the model contract (already in the tree

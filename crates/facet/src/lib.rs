@@ -37,6 +37,7 @@
 //! - `raid`       heroes come to steal the Core
 //! - `waves`      the horde: ever more wild things, and special waves
 //! - `profile`    wall-clock scopes for benchmarks
+//! - `settlement` opt-in social simulation: residents, beliefs, council, budgeted reasoning
 
 pub mod armed;
 pub mod atmosphere;
@@ -61,6 +62,7 @@ pub mod palette;
 pub mod player;
 pub mod query;
 pub mod raid;
+pub mod settlement;
 pub mod slash;
 pub mod slime;
 pub mod stats;
@@ -83,11 +85,26 @@ pub use slash::{Slash, SlashKind};
 pub use terrain::{StreamAnchor, Terrain, TerrainConfig, TerrainSet};
 pub use trees::{Forest, TreeConfig};
 
+/// Which game runs on the engine. The engine plugins (terrain, player,
+/// creatures, combat, stats, inventory) are shared; the game decides what
+/// else is added.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gameplay {
+    /// The default: the dungeon Core, raids and the horde.
+    #[default]
+    DungeonCore,
+    /// The settlement experiment: no Core, raids or waves (add
+    /// `settlement::SettlementPlugin` yourself). Terrain edits are locked
+    /// (`Terrain::locked`) until settlement saves can hold them.
+    Settlement,
+}
+
 /// Everything: terrain streaming, the first-person controller and atmosphere.
 pub struct FacetPlugin {
     pub generator: Arc<dyn Generator>,
     pub settings: MeshSettings,
     pub config: TerrainConfig,
+    pub gameplay: Gameplay,
 }
 
 impl FacetPlugin {
@@ -96,6 +113,7 @@ impl FacetPlugin {
             generator: Arc::new(generator),
             settings: MeshSettings { voxel_size: 0.25, interpolation: 1.0 },
             config: TerrainConfig::default(),
+            gameplay: Gameplay::default(),
         }
     }
 }
@@ -119,10 +137,15 @@ impl Plugin for FacetPlugin {
             debris::DebrisPlugin,
             stats::StatsPlugin,
             inventory::InventoryPlugin,
-            dungeon::DungeonPlugin,
-            raid::RaidPlugin,
-            waves::WavesPlugin,
         ))
         .add_plugins((flash::FlashPlugin, model::ModelPlugin));
+        match self.gameplay {
+            Gameplay::DungeonCore => {
+                app.add_plugins((dungeon::DungeonPlugin, raid::RaidPlugin, waves::WavesPlugin));
+            }
+            Gameplay::Settlement => {
+                app.add_systems(Startup, |mut terrain: ResMut<Terrain>| terrain.locked = true);
+            }
+        }
     }
 }

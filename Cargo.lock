@@ -2482,6 +2482,8 @@ dependencies = [
  "bevy",
  "gltf",
  "noise",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
