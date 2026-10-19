@@ -165,13 +165,17 @@ impl Sim {
     }
 
     fn journal_time(&self, e: EventId) -> SimTime {
-        self.journal.iter().rev().find(|x| x.id == e).map_or(self.now, |x| x.at)
+        // (The fire's time is kept with it; other events are looked up.)
+        match &self.fire.snapshot {
+            Some(f) if f.fire == e => f.at,
+            _ => self.journal.iter().rev().find(|x| x.id == e).map_or(self.now, |x| x.at),
+        }
     }
 
     pub fn traders_at(&self, place: LocationId) -> Vec<AgentId> {
         let p = self.graph.pos(place);
         let r = self.graph.locations[&place].radius;
-        self.agents.values().filter(|a| a.kind == AgentKind::Visitor && a.active() && a.travel.is_none() && dist(a.pos, p) <= r).map(|a| a.id).collect()
+        self.visitors.iter().filter_map(|v| self.agents.get(v)).filter(|a| a.active() && a.travel.is_none() && dist(a.pos, p) <= r).map(|a| a.id).collect()
     }
 
     /// Start walking to `place`, or report it unreachable.
@@ -283,8 +287,10 @@ impl Sim {
                     break;
                 }
             }
-            // Keep the last two hours.
-            v.retain(|(_, _, left)| left.is_none_or(|l| now.since(l) < 2 * HOUR));
+            // Keep the last two hours (pruned only when the log grows long).
+            if v.len() > 256 {
+                v.retain(|(_, _, left)| left.is_none_or(|l| now.since(l) < 2 * HOUR));
+            }
         }
     }
 
@@ -717,6 +723,9 @@ impl Sim {
             self.summaries.on_leave(id, g);
             for m in self.groups.get_mut(&g).unwrap().members.iter_mut().filter(|m| m.agent == id && m.until.is_none()) {
                 m.until = Some(now);
+            }
+            if let Some(gs) = self.member_of.get_mut(&id) {
+                gs.retain(|x| *x != g);
             }
         }
         for o in self.offers.values_mut().filter(|o| (o.from == id || o.to == id) && matches!(o.status, OfferStatus::Open | OfferStatus::Delayed)) {

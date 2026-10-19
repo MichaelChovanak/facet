@@ -1,0 +1,86 @@
+HEADLESS synthetic-2400 : 2400 residents + 5 others, 600 households; built in 6 ms; 300 s paced at the configured rate; provider Reasoning: mock (mock-1) | 0 queued, 0 thinking | last 60 s: 0/12 calls, 0 in / 0 out tokens
+{
+  "changes_per_real_second": 564.5264282226562,
+  "contacts": 12436,
+  "contacts_deferred": 4695,
+  "due_lag_ms_sim": {
+    "max": 50000.0,
+    "p95": 10000.0
+  },
+  "events_per_real_second": 41.785911560058594,
+  "exposures": 22625,
+  "fidelity": "reduced simulation: identical rules per person, coarse (reducer-stepped) movement, no bodies or rendering, one global reasoning allowance of 12 calls a minute shared by everyone; language is generated only for the people the scheduler dispatched (see fraction_of_population)",
+  "fire_happened": true,
+  "frame_work_ms": {
+    "max": 437.85418701171875,
+    "p50": 0.008200000040233135,
+    "p95": 1.4160999059677124,
+    "p99": 5.128699779510498
+  },
+  "max_due_backlog": 180,
+  "memory": {
+    "journal": 14973,
+    "revisions_kept": 42107,
+    "state_json_mb_end": 60.61312961578369,
+    "state_json_mb_start": 3.76107120513916,
+    "working_set_mb_end": 88.8046875,
+    "working_set_mb_start": 21.65234375
+  },
+  "mode": "paced",
+  "persistence": {
+    "acknowledged_seq": 114283,
+    "db_mb": 60.96497344970703,
+    "errors": 0,
+    "max_writer_pending": 6
+  },
+  "policies": 0,
+  "population": 2404,
+  "provider": "Reasoning: mock (mock-1) | 2 queued, 0 thinking | last 60 s: 6/12 calls, 4084 in / 177 out tokens",
+  "real_seconds": 300.00543212890625,
+  "reasoning": {
+    "actual_in": 14147,
+    "actual_out": 689,
+    "calls_per_minute": 5.99989128112793,
+    "completed": 30,
+    "dispatched": [
+      30,
+      0,
+      0
+    ],
+    "dropped": 0,
+    "expired_in_queue": 5,
+    "failed": 0,
+    "fraction_of_population": 0.012479200959205627,
+    "latency_ms_p50": 700,
+    "latency_ms_p95": 716,
+    "max_queue": 2,
+    "max_queue_age_ms": 15000,
+    "people_reasoned": 30,
+    "rejected": 0,
+    "rejection_reasons": [],
+    "reserved_in": 19706,
+    "superseded": 0,
+    "timeouts": 0
+  },
+  "residents": 2400,
+  "revisions": 42107,
+  "scenario": "synthetic-2400",
+  "sim_time_end": "day 1 12:59",
+  "simulated_hours": 5.997222423553467,
+  "slice_overruns": 556,
+  "step_ms": {
+    "max": 436.2091979980469,
+    "p50": 1.2243000268936157,
+    "p95": 6.591400146484375,
+    "p99": 9.712800025939941
+  },
+  "steps": 2159,
+  "steps_owed_at_end": 0,
+  "trade": {
+    "attempted": 0,
+    "completed": 0,
+    "delayed": 0,
+    "refused": 0
+  }
+}
+recording: C:\Users\mchov\code\facet\crates\demo/../../target/settlement\bench\bench-synthetic-2400-paced-4796.sqlite

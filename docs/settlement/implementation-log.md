@@ -25,7 +25,7 @@ Bevy 0.19.0.
 | 4 | Collective decisions and cultural feedback | Complete | see git log "Settlement prototype, phase 4" |
 | 5 | Budgeted reasoning with mock and failure modes | Complete | see git log "Settlement prototype, phase 5" |
 | 6 | Durable saves, recorded replay, live inference | Complete except A13 (no credentials; adapter and offline tests done) | see git log "Settlement prototype, phase 6" |
-| 7 | Performance, scenario validation, handoff | Planned | |
+| 7 | Performance, scenario validation, handoff | Partly complete: headless benchmarks and handoff done; rendered-scene timing blocked (GPU in use by another application); A13 outstanding | see git log "Settlement prototype, phase 7" |
 
 The reducer for phases 1–4 was written alongside phase 0 (it is one
 coherent state machine); each phase is marked complete only once its exit
@@ -358,6 +358,81 @@ Exit evidence:
   network call is built and tested; see the launch instructions for the
   command that would close it.
 
+## Phase 7: measurement and handoff
+
+- Headless entry (`--settlement-headless`): the same reducer, scheduler,
+  context builder and providers as the game, coarse movement, synthetic
+  populations (households of four plus the four traders), paced or fast,
+  an early fire, a scripted conversation load, and a windowless replay
+  check (`--settlement-replay`).
+- Rendered benchmark (`--settlement-bench S`, baseline with
+  `--settlement-social off`): every settlement system times itself into
+  one counter, so the number is the settlement's own work, not executor
+  gaps.
+- Two full headless rounds (28 / 240 / 2,400; paced, delayed mock, no
+  reasoning, fast), a recorded scenario, and fixes for what they found:
+  quadratic crowd perception, an unbounded fire step (now snapshot plus
+  64-person chunks), holdings cloned per proposition, a group-membership
+  scan, full-state hashing on the game thread every simulated hour (now a
+  rolling transcript hash on the writer thread; full-state hashes at
+  session start and end and at saves), market and route lookups, and
+  recordings that weren't self-contained without SQLite's log (now folded
+  in when a run ends). Record schema bumped to 2 for the state layout and
+  rule changes; a save or recording of another version is refused with a
+  message.
+- Results and their fidelity: [benchmark-report.md](benchmark-report.md).
+  Launch, controls, limits, versions and simplifications:
+  [README.md](README.md).
+
+Not done in this phase, with reasons:
+
+- **Rendered-scene timing** (five minutes after warmup, with and without
+  social processing): another application held the GPU at 100% all
+  session (the engine's own default-game benchmark ran at 4 fps). The
+  command to run it on an idle machine is in the report.
+- **A round 3 with the optimized build**: round 2 was the last full set.
+  Its background job was stopped by the session's low-memory guard after
+  all eight runs had finished, and the instruction from that guard is not
+  to restart it unasked. One post-fix verification of the 2,400 noon fire
+  was run (worst step 437.9 ms → 60.7 ms).
+- **A shipped recorded scenario**: one was recorded and replayed (5,448
+  inputs, 20 recorded reasoning results, 14/14 checkpoints matched, no
+  provider calls), but the later rule changes made it a schema-1
+  recording that this build correctly refuses, so it was removed rather
+  than shipped stale. One command makes a fresh one (README).
+
+## Acceptance matrix
+
+| ID | Result | Evidence |
+|---|---|---|
+| A01 | Met | `--settlement-selfcheck`: 24 residents in 6 households of 4, 4 visitors, 28/28 bound to distinct bodies, no Core/raid/wave entities or resources; default demo, `--flat`, `--model` screenshots unchanged; `cargo test` baseline (100 facet tests) still passing |
+| A02 | Met | `a_player_spends_a_day_trades_keeps_a_promise_and_investigates_the_fire` (no provider); rendered panel screenshots (ask, evidence list) with `--settlement-provider mock` and `off` paths |
+| A03 | Met | `hidden_truth_never_changes_an_uninformed_persons_context` (byte-identical serialized contexts across fixtures and five randomized hidden-field rewrites; no fixture names in any context); `an_absent_resident_learns_of_the_fire_only_through_a_valid_delivery`; the mock receives only the request strings (`the_mock_decides_from_the_request_alone`) |
+| A04 | Met | `ten_retellings_make_one_contribution_and_one_reputation_penalty`; belief unit test of ten relays |
+| A05 | Met | `contrary_evidence_revises_beliefs_and_keeps_the_history`; `a_correction_moves_hearsay_but_not_a_witness`; the player's lantern lowering "deliberate" in the play test |
+| A06 | Met | `households_hold_different_private_views_of_the_same_accusation` (Thatcher 0.47 vs Fenwick 0.15); public stances on the rule's rationale recorded separately from private confidence; `group_summaries_never_feed_back_into_members_beliefs`; official policy only via ballots |
+| A07 | Met | `rules_change_only_through_authorized_votes_and_can_be_repealed`; `the_escort_rule_costs_guard_time_and_trade` (839 vs 0 escort minutes, 6 vs 0 delayed, 6 vs 0 refused) |
+| A08 | Met | Scheduler tests: minute-boundary limits, every retry counted, 1,000-job burst within every cap, output reserved in full, underestimate fault blocks dispatch, timeouts keep slot and reservation until settled, dialogue slot kept, fair rotation (9 each of 10), restart-safe ledger; headless runs held 6 dialogue calls a minute under a 7.5 load |
+| A09 | Met | `a_hung_provider_never_stalls_routines_or_flight`; `immediate_danger_overrides_a_pending_conversation`; `stale_or_unauthorized_proposals_are_refused` (newer turn, dead speaker, duplicate completion); `a_late_trade_answer_cannot_trade_twice` |
+| A10 | Met | `saves_restore_the_world_at_pre_fire_post_fire_post_policy_and_mid_job_points`; `a_session_is_durable_and_replays_to_the_same_checkpoints_without_a_provider` (also: a copied file alone replays; a changed input is caught); `the_spending_ledger_survives_a_restart_conservatively`; rendered save → load → replay (`4/4 checkpoints matched, provider calls 0`) |
+| A11 | Met | `the_inspector_explains_a_belief_through_its_evidence`; F2/F3/F4/F6 views; the truth view is separate and never used to build contexts (A03 tests) |
+| A12 | Partly met | Headless CPU, persistence, memory and inference metrics at 28 / 240 / 2,400 with fidelity stated ([benchmark-report.md](benchmark-report.md)); rendered-scene frame-time comparison not measured (GPU in use); live provider metrics not available |
+| A13 | **Outstanding** | No credentials or local model server on the build machine. The Anthropic adapter is built and tested offline (request format, usage reconciliation, transient/permanent errors, credential redaction); the command to close it is in the README |
+
+## Final handoff checklist
+
+- [x] Runnable settlement scene and default demo regression check.
+- [x] Design decisions and deviations recorded with reasons (below).
+- [x] All three fire truth fixtures and the player investigation flow.
+- [x] Autonomous routines, trades, commitments and bounded claim sharing.
+- [x] Private beliefs, public positions, council policies, observable consequences.
+- [x] Inspector for evidence, relationships, groups, actions and budgets.
+- [x] Mock and recorded-replay paths; [ ] live path exercised against a real provider (A13).
+- [x] Save/load checkpoints and failure recovery.
+- [x] Acceptance-test results and commands actually executed.
+- [x] Larger-population benchmark report with fidelity stated; [ ] rendered baseline comparison.
+- [x] Known limitations and remaining external blockers (README).
+
 ## Decisions and deviations
 
 - Scenario construction lives in `crates/demo/src/settlement/scenario.rs` as
@@ -366,6 +441,15 @@ Exit evidence:
 - Buildings are non-colliding meshes from the existing low-poly primitives,
   so routes stay unobstructed (as the plan allows before blockage handling
   is exercised by walls).
+- Replay checkpoints: hourly checkpoints are a rolling hash of every
+  committed transaction (input and changes), computed on the writer
+  thread; full social-state hashes are taken at session start and end and
+  at saves. Equal transcripts mean the same mutations in the same order;
+  the end-of-session state hash confirms the final state. (Hashing the
+  whole state hourly on the game thread cost ~280 ms at 2,400 people.)
+- Fire perception is processed in chunks of 64 people per step from a
+  snapshot of positions at the moment of the fire, so a large crowd's
+  perception spreads over a few steps (evidence keeps the fire's time).
 - Cancellation semantics: a timed-out request releases the turn (the
   person stops waiting, the UI says so, nothing is retried) but not its
   concurrency slot or token reservation, which stay until the provider

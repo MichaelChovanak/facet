@@ -59,7 +59,7 @@ fn a_session_is_durable_and_replays_to_the_same_checkpoints_without_a_provider()
     s.store = Box::new(SqliteStore::open(&path, 4096, vec![("seed".into(), "3".into())], FailAfter(None)).unwrap());
     s.begin_session().unwrap();
     play(&mut s);
-    s.checkpoint();
+    s.state_checkpoint();
     let live_hash = format!("{:016x}", s.sim.state_hash());
     // Wait for the writer to acknowledge everything.
     let t0 = std::time::Instant::now();
@@ -70,7 +70,11 @@ fn a_session_is_durable_and_replays_to_the_same_checkpoints_without_a_provider()
     }
     assert!(s.store.acknowledged().0 > 0);
     assert!(s.store_errors.is_empty(), "{:?}", s.store_errors);
-    let rec = read_recording(&path).unwrap();
+    // Finished, the database file alone is the whole recording.
+    s.store.finish(std::time::Duration::from_secs(20)).unwrap();
+    let copy = d.join("copied.sqlite");
+    std::fs::copy(&path, &copy).unwrap();
+    let rec = read_recording(&copy).unwrap();
     assert_eq!(rec.txs.len() as u64, s.committed);
     let (replayed, report) = replay(&rec);
     assert!(report.checkpoints >= 15, "{report:?}");
@@ -83,6 +87,12 @@ fn a_session_is_durable_and_replays_to_the_same_checkpoints_without_a_provider()
     assert_eq!(replayed.trade, s.sim.trade);
     assert_eq!(replayed.ledger.txs.len(), s.sim.ledger.txs.len());
     assert_eq!(replayed.rels.log.len(), s.sim.rels.log.len());
+    // And replay does notice when something differs: drop one player action.
+    let mut tampered = read_recording(&copy).unwrap();
+    let i = tampered.txs.iter().position(|(_, _, inp)| matches!(inp, Input::Act { .. })).unwrap();
+    tampered.txs[i].2 = Input::Positions(vec![]);
+    let (_, bad) = replay(&tampered);
+    assert!(!bad.mismatches.is_empty(), "a changed input is caught at the next checkpoint");
 }
 
 #[test]

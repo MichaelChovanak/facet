@@ -253,11 +253,17 @@ pub struct BeliefRevision {
 /// whether the holder takes that claim to be false; `derived` supplies
 /// any generalization contributions.
 pub fn evaluate(prop: &Prop, held: &[Held], d: &Disposition, trust: &dyn TrustView, discredited: &dyn Fn(ClaimId) -> bool, derived: Vec<Contribution>, c: &BeliefConfig) -> (f32, f32, Vec<Contribution>, Vec<Family>) {
+    evaluate_with(prop, held, &[], d, trust, discredited, derived, c)
+}
+
+/// `evaluate` over the person's holdings plus `extra` synthetic items.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_with(prop: &Prop, held: &[Held], extra: &[Held], d: &Disposition, trust: &dyn TrustView, discredited: &dyn Fn(ClaimId) -> bool, derived: Vec<Contribution>, c: &BeliefConfig) -> (f32, f32, Vec<Contribution>, Vec<Family>) {
     let prior = prior(prop, d);
     // Per family: the latest stance, then its strongest version.
     let mut families: BTreeMap<Family, Vec<(Seq, f32, ExposureId, &str)>> = BTreeMap::new();
     let mut discounted = Vec::new();
-    for h in held {
+    for h in held.iter().chain(extra) {
         for (p, base, rule) in &h.base {
             if p != prop {
                 continue;

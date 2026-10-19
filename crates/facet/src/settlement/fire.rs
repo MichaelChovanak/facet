@@ -19,6 +19,8 @@ use super::world::*;
 
 /// How many people at the scene one observer notes (a crowd is not a list).
 pub const SCENE_NOTICE: usize = 8;
+/// People perceiving the fire per unit of work.
+pub const PERCEIVE_CHUNK: usize = 64;
 
 impl Sim {
     pub(crate) fn start_fire(&mut self) {
@@ -53,68 +55,28 @@ impl Sim {
             }
         }
         self.hazards.push(Hazard { place, center, radius: self.config.hazard_radius, until: self.now.plus(self.config.hazard_minutes * MINUTE), event: fire });
-        // Perception, from where people actually stand.
+        // Perception, from where people actually stand at this moment:
+        // snapshot it, then perceive a bounded chunk of people per unit of
+        // work (the first chunk now). A widely witnessed event still costs
+        // a delivery per witness; it just doesn't all land in one step.
         let c = self.config.clone();
-        let everyone: Vec<Agent> = self.agents.values().filter(|a| a.active()).cloned().collect();
-        let mut at_scene: Vec<(f32, AgentId)> = everyone.iter().filter(|a| dist(a.pos, center) <= c.scene_radius).map(|a| (dist(a.pos, center), a.id)).collect();
+        let people: Vec<(AgentId, [f32; 2], bool)> = self.agents.values().filter(|a| a.active()).map(|a| (a.id, a.pos, a.has(Role::Guard))).collect();
+        let mut at_scene: Vec<(f32, AgentId)> = people.iter().filter(|p| dist(p.1, center) <= c.scene_radius).map(|p| (dist(p.1, center), p.0)).collect();
         at_scene.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let at_scene: Vec<AgentId> = at_scene.into_iter().map(|x| x.1).collect();
-        let actor = truth.cause.and_then(|x| everyone.iter().find(|a| a.id == x)).filter(|a| dist(a.pos, center) <= c.scene_radius).cloned();
-        let mut alarm_by: Option<(f32, AgentId, EvidenceId)> = None;
-        for o in self.nearby(center, c.smoke_radius) {
-            let Some(me) = everyone.iter().find(|a| a.id == o).cloned() else { continue };
-            let d = dist(me.pos, center);
-            if d > c.smoke_radius {
-                continue;
-            }
-            let sight = if d <= c.flames_radius { Sight::Flames } else { Sight::Smoke };
-            let seen = self.new_evidence(EvidenceKind::Observation, Observation::FireSeen { event: fire, place, sight }, fire, place, Visibility::Witness(o));
-            let mut xs: Vec<ExposureId> = self.expose(o, Item::Evidence(seen), Channel::Perception, None, None).into_iter().collect();
-            if sight == Sight::Flames {
-                let rank = if me.has(Role::Guard) { d - 100.0 } else { d };
-                if alarm_by.is_none_or(|(r, _, _)| rank < r) {
-                    alarm_by = Some((rank, o, seen));
-                }
-            }
-            // Who was standing at the scene.
-            if d <= c.scene_radius * 1.6 {
-                // In a crowd one notes a few people, the nearest to the fire.
-                for &w in at_scene.iter().filter(|w| **w != o).take(SCENE_NOTICE) {
-                    let ev = self.new_evidence(EvidenceKind::Observation, Observation::PersonSeen { who: w, place, event: fire, minutes: 0, at_scene: true }, fire, place, Visibility::Witness(o));
-                    xs.extend(self.expose(o, Item::Evidence(ev), Channel::Perception, None, None));
-                }
-                // Who had been there in the last half hour and left.
-                let earlier: Vec<(AgentId, SimTime)> = self.visits.get(&place).into_iter().flatten().filter(|(w, _, left)| *w != o && left.is_some_and(|l| self.now.since(l) <= 30 * MINUTE)).map(|(w, _, l)| (*w, l.unwrap())).collect();
-                let here_since = self.visits.get(&place).into_iter().flatten().filter(|(w, _, left)| *w == o && left.is_none()).map(|(_, a, _)| *a).min();
-                for (w, left) in earlier.into_iter().take(SCENE_NOTICE / 2) {
-                    if here_since.is_some_and(|s| s <= left) {
-                        let minutes = -(self.now.since(left) / MINUTE) as i32;
-                        let ev = self.new_evidence(EvidenceKind::Observation, Observation::PersonSeen { who: w, place, event: fire, minutes, at_scene: true }, fire, place, Visibility::Witness(o));
-                        xs.extend(self.expose(o, Item::Evidence(ev), Channel::Perception, None, None));
-                    }
-                }
-            }
-            // The act itself, only from a few meters.
-            if let Some(x) = &actor
-                && x.id != o
-                && dist(me.pos, x.pos) <= c.act_radius
-            {
-                let ev = self.new_evidence(EvidenceKind::Observation, Observation::ActSeen { who: x.id, event: fire, deliberate: truth.deliberate }, fire, place, Visibility::Witness(o));
-                xs.extend(self.expose(o, Item::Evidence(ev), Channel::Perception, None, None));
-            }
-            let s = format!("Saw {} at the {}.", if sight == Sight::Flames { "the granary burn" } else { "smoke" }, self.graph.name(place));
-            self.episode(o, Topic::Fire, at_scene.iter().copied().take(SCENE_NOTICE).collect(), vec![fire], xs, s, if sight == Sight::Flames { 0.9 } else { 0.6 });
-        }
-        // People together elsewhere see each other there (alibis).
-        for me in everyone.iter().filter(|a| dist(a.pos, center) > c.scene_radius) {
-            let Some(here) = self.graph.at_pos(me.pos) else { continue };
-            let mut with: Vec<&Agent> = everyone.iter().filter(|b| b.id != me.id && dist(b.pos, me.pos) <= 10.0 && dist(b.pos, center) > c.scene_radius).collect();
-            with.sort_by(|a, b| dist(a.pos, me.pos).total_cmp(&dist(b.pos, me.pos)).then(a.id.cmp(&b.id)));
-            for b in with.into_iter().take(6) {
-                let ev = self.new_evidence(EvidenceKind::Observation, Observation::PersonSeen { who: b.id, place: here, event: fire, minutes: 0, at_scene: false }, fire, here, Visibility::Witness(me.id));
-                self.expose(me.id, Item::Evidence(ev), Channel::Perception, None, None);
-            }
-        }
+        let actor = truth.cause.and_then(|x| people.iter().find(|p| p.0 == x)).filter(|p| dist(p.1, center) <= c.scene_radius).map(|p| (p.0, p.1));
+        let earlier: Vec<(AgentId, SimTime)> = self.visits.get(&place).into_iter().flatten().filter(|(_, _, left)| left.is_some_and(|l| self.now.since(l) <= 30 * MINUTE)).map(|(w, _, l)| (*w, l.unwrap())).collect();
+        let here_since: Vec<(AgentId, SimTime)> = self.visits.get(&place).into_iter().flatten().filter(|(_, _, left)| left.is_none()).map(|(w, a, _)| (*w, *a)).collect();
+        // The alarm: a guard who saw the flames, else whoever was nearest.
+        let alarm_by = people
+            .iter()
+            .filter(|p| dist(p.1, center) <= c.flames_radius)
+            .min_by(|a, b| {
+                let rank = |p: &(AgentId, [f32; 2], bool)| dist(p.1, center) - if p.2 { 100.0 } else { 0.0 };
+                rank(a).total_cmp(&rank(b)).then(a.0.cmp(&b.0))
+            })
+            .map(|p| p.0);
+        self.fire.snapshot = Some(FireSnapshot { fire, place, center, at: self.now, people, at_scene: at_scene.into_iter().map(|x| x.1).collect(), actor, deliberate: truth.deliberate, earlier, here_since });
+        self.perceive(0);
         // The actor remembers their own act (wherever they were).
         if let Some(x) = truth.cause.filter(|x| self.agents.get(x).is_some_and(|a| a.alive())) {
             let ev = self.new_evidence(EvidenceKind::Observation, Observation::OwnAct { event: fire, deliberate: truth.deliberate }, fire, place, Visibility::Witness(x));
@@ -139,26 +101,97 @@ impl Sim {
         if let Fixture::FalseAccusation { after, .. } = spec.fixture {
             self.schedule(self.now.plus(after * MINUTE), Due::Accusation { fire });
         }
-        if let Some((_, by, seen)) = alarm_by {
-            self.schedule(self.now.plus(5 * MINUTE), Due::Alarm { fire, by, evidence: seen });
+        if let Some(by) = alarm_by {
+            self.schedule(self.now.plus(5 * MINUTE), Due::Alarm { fire, by });
         }
         // Those in the hazard react at once.
-        for a in everyone.iter().filter(|a| dist(a.pos, center) <= c.hazard_radius * 1.5) {
-            self.schedule(self.now, Due::Wake(a.id));
-            if let Some(ag) = self.agents.get_mut(&a.id) {
+        let close: Vec<AgentId> = self.fire.snapshot.as_ref().unwrap().people.iter().filter(|p| dist(p.1, center) <= c.hazard_radius * 1.5).map(|p| p.0).collect();
+        for a in close {
+            self.schedule(self.now, Due::Wake(a));
+            if let Some(ag) = self.agents.get_mut(&a) {
                 ag.travel = None;
             }
-            self.moving.remove(&a.id);
+            self.moving.remove(&a);
         }
         self.bump_version("fire".into());
     }
 
+    /// The next chunk of people perceives the fire, from the snapshot.
+    pub(crate) fn perceive(&mut self, from: usize) {
+        let Some(snap) = self.fire.snapshot.clone() else { return };
+        let c = self.config.clone();
+        let (fire, place, center, at) = (snap.fire, snap.place, snap.center, snap.at);
+        let end = (from + PERCEIVE_CHUNK).min(snap.people.len());
+        let grid = Buckets::from_points(16.0, snap.people.iter().map(|p| (p.0, p.1)));
+        let pos: std::collections::BTreeMap<AgentId, [f32; 2]> = snap.people.iter().map(|p| (p.0, p.1)).collect();
+        let since: std::collections::BTreeMap<AgentId, SimTime> = snap.here_since.iter().copied().collect();
+        let ev = |s: &mut Sim, content: Observation, place: LocationId, o: AgentId, p: [f32; 2]| s.new_evidence_at(EvidenceKind::Observation, content, fire, place, Visibility::Witness(o), at, Some(p));
+        for &(o, p, _) in &snap.people[from..end] {
+            if !self.agents.get(&o).is_some_and(|a| a.alive()) {
+                continue;
+            }
+            let d = dist(p, center);
+            let mut xs: Vec<ExposureId> = Vec::new();
+            if d <= c.smoke_radius {
+                let sight = if d <= c.flames_radius { Sight::Flames } else { Sight::Smoke };
+                let seen = ev(self, Observation::FireSeen { event: fire, place, sight }, place, o, p);
+                xs.extend(self.expose(o, Item::Evidence(seen), Channel::Perception, None, None));
+                // Who was standing at the scene (a few, in a crowd).
+                if d <= c.scene_radius * 1.6 {
+                    for &w in snap.at_scene.iter().filter(|w| **w != o).take(SCENE_NOTICE) {
+                        let e = ev(self, Observation::PersonSeen { who: w, place, event: fire, minutes: 0, at_scene: true }, place, o, p);
+                        xs.extend(self.expose(o, Item::Evidence(e), Channel::Perception, None, None));
+                    }
+                    // Who had been there and left, if they were there to see it.
+                    if let Some(s) = since.get(&o) {
+                        for &(w, left) in snap.earlier.iter().filter(|(w, l)| *w != o && *s <= *l).take(SCENE_NOTICE / 2) {
+                            let minutes = -(at.since(left) / MINUTE) as i32;
+                            let e = ev(self, Observation::PersonSeen { who: w, place, event: fire, minutes, at_scene: true }, place, o, p);
+                            xs.extend(self.expose(o, Item::Evidence(e), Channel::Perception, None, None));
+                        }
+                    }
+                }
+                // The act itself, only from a few meters.
+                if let Some((x, xp)) = snap.actor
+                    && x != o
+                    && dist(p, xp) <= c.act_radius
+                {
+                    let e = ev(self, Observation::ActSeen { who: x, event: fire, deliberate: snap.deliberate }, place, o, p);
+                    xs.extend(self.expose(o, Item::Evidence(e), Channel::Perception, None, None));
+                }
+                let text = format!("Saw {} at the {}.", if sight == Sight::Flames { "the granary burn" } else { "smoke" }, self.graph.name(place));
+                self.episode(o, Topic::Fire, snap.at_scene.iter().copied().take(SCENE_NOTICE).collect(), vec![fire], xs, text, if sight == Sight::Flames { 0.9 } else { 0.6 });
+            }
+            // People together elsewhere see each other there (alibis).
+            if d > c.scene_radius
+                && let Some(here) = self.graph.at_pos(p)
+            {
+                let mut with: Vec<(f32, AgentId)> = grid.near(p, 10.0).into_iter().filter(|b| *b != o).filter_map(|b| pos.get(&b).map(|bp| (dist(*bp, p), b, *bp))).filter(|(dd, _, bp)| *dd <= 10.0 && dist(*bp, center) > c.scene_radius).map(|(dd, b, _)| (dd, b)).collect();
+                with.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                for (_, b) in with.into_iter().take(6) {
+                    let e = ev(self, Observation::PersonSeen { who: b, place: here, event: fire, minutes: 0, at_scene: false }, here, o, p);
+                    self.expose(o, Item::Evidence(e), Channel::Perception, None, None);
+                }
+            }
+        }
+        if end < snap.people.len() {
+            // The rest in the next steps (bounded work per step).
+            self.schedule(self.now.plus(1), Due::Perceive { from: end });
+        }
+    }
+
     /// Someone who saw the flames raises the alarm at the meeting point:
     /// their own report, announced for the town.
-    pub(crate) fn alarm(&mut self, fire: EventId, by: AgentId, evidence: EvidenceId) {
+    pub(crate) fn alarm(&mut self, fire: EventId, by: AgentId) {
         if !self.agents.get(&by).is_some_and(|a| a.active()) {
             return;
         }
+        let Some(evidence) = self.held.get(&by).into_iter().flatten().find_map(|h| match h.item {
+            Item::Evidence(e) if matches!(self.evidence[&e].content, Observation::FireSeen { event, .. } if event == fire) => Some(e),
+            _ => None,
+        }) else {
+            return;
+        };
         let claim = self.testimony_for(by, evidence);
         let place = self.graph.first_of(LocationKind::Council);
         let e = self.event(EventKind::Alarm, vec![by], place, "raised the alarm", Some(fire), None);

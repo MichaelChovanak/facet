@@ -54,6 +54,32 @@ pub struct Graph {
     pub edges: BTreeMap<(LocationId, LocationId), Edge>,
     /// Neighbours of each place (both directions).
     pub adj: BTreeMap<LocationId, Vec<LocationId>>,
+    /// Latest time any segment stays invalidated (routes are cached while
+    /// none is).
+    #[serde(default)]
+    pub blocked_until: Option<SimTime>,
+    #[serde(skip)]
+    cache: RouteCache,
+}
+
+/// Shortest routes already found (valid while no segment is blocked).
+#[derive(Default)]
+struct RouteCache(std::sync::Mutex<BTreeMap<(LocationId, LocationId), Option<Vec<LocationId>>>>);
+
+impl Clone for RouteCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+impl PartialEq for RouteCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl std::fmt::Debug for RouteCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RouteCache")
+    }
 }
 
 pub fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -112,6 +138,8 @@ impl Graph {
     pub fn block(&mut self, a: LocationId, b: LocationId, until: SimTime) {
         if let Some(e) = self.edges.get_mut(&key(a, b)) {
             e.blocked_until = Some(until);
+            self.blocked_until = Some(self.blocked_until.map_or(until, |t| t.max(until)));
+            self.cache.0.lock().unwrap().clear();
         }
     }
 
@@ -122,6 +150,18 @@ impl Graph {
     /// Shortest open route `from`..=`to` (both included), or None when the
     /// destination can't be reached.
     pub fn route(&self, from: LocationId, to: LocationId, now: SimTime) -> Option<Vec<LocationId>> {
+        let cacheable = self.blocked_until.is_none_or(|t| t <= now);
+        if cacheable && let Some(r) = self.cache.0.lock().unwrap().get(&(from, to)) {
+            return r.clone();
+        }
+        let r = self.search(from, to, now);
+        if cacheable {
+            self.cache.0.lock().unwrap().insert((from, to), r.clone());
+        }
+        r
+    }
+
+    fn search(&self, from: LocationId, to: LocationId, now: SimTime) -> Option<Vec<LocationId>> {
         if from == to {
             return Some(vec![from]);
         }
@@ -368,6 +408,15 @@ impl Buckets {
         }
         b
     }
+    /// From positions as they were at some moment (a snapshot).
+    pub fn from_points(cell: f32, points: impl Iterator<Item = (AgentId, [f32; 2])>) -> Self {
+        let mut b = Buckets { cell, cells: BTreeMap::new() };
+        for (id, p) in points {
+            b.cells.entry(b.key(p)).or_default().push(id);
+        }
+        b
+    }
+
     fn key(&self, p: [f32; 2]) -> (i32, i32) {
         ((p[0] / self.cell).floor() as i32, (p[1] / self.cell).floor() as i32)
     }

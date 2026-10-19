@@ -1,0 +1,88 @@
+HEADLESS ashgrove-accident : 24 residents + 5 others, 6 households; built in 0 ms; 60 s as fast as possible; provider Reasoning: mock (mock-1) | 0 queued, 0 thinking | last 60 s: 0/12 calls, 0 in / 0 out tokens
+{
+  "changes_per_real_second": 1464.1796875,
+  "contacts": 10740,
+  "contacts_deferred": 0,
+  "due_lag_ms_sim": {
+    "max": 0.0,
+    "p95": 0.0
+  },
+  "events_per_real_second": 171.9890899658203,
+  "exposures": 4268,
+  "fidelity": "reduced simulation: identical rules per person, coarse (reducer-stepped) movement, no bodies or rendering, one global reasoning allowance of 12 calls a minute shared by everyone; language is generated only for the people the scheduler dispatched (see fraction_of_population)",
+  "fire_happened": true,
+  "frame_work_ms": {
+    "max": 107.42070770263672,
+    "p50": 0.0024999999441206455,
+    "p95": 0.033799998462200165,
+    "p99": 3.3702001571655273
+  },
+  "max_due_backlog": 0,
+  "memory": {
+    "journal": 10360,
+    "revisions_kept": 7483,
+    "state_json_mb_end": 17.89061737060547,
+    "state_json_mb_start": 0.05961799621582031,
+    "working_set_mb_end": 43.3671875,
+    "working_set_mb_start": 13.3203125
+  },
+  "mode": "fast",
+  "persistence": {
+    "acknowledged_seq": 48138,
+    "db_mb": 36.917747497558594,
+    "errors": 0,
+    "max_writer_pending": 759
+  },
+  "policies": 0,
+  "population": 28,
+  "provider": "Reasoning: mock (mock-1) | 1 queued, 0 thinking | last 60 s: 9/12 calls, 8221 in / 254 out tokens",
+  "real_seconds": 60.06776428222656,
+  "reasoning": {
+    "actual_in": 8580,
+    "actual_out": 267,
+    "calls_per_minute": 9.98871898651123,
+    "completed": 10,
+    "dispatched": [
+      6,
+      4,
+      0
+    ],
+    "dropped": 0,
+    "expired_in_queue": 0,
+    "failed": 0,
+    "fraction_of_population": 0.2857142984867096,
+    "latency_ms_p50": 703,
+    "latency_ms_p95": 715,
+    "max_queue": 4,
+    "max_queue_age_ms": 4065,
+    "people_reasoned": 8,
+    "rejected": 10,
+    "rejection_reasons": [
+      "job already completed"
+    ],
+    "reserved_in": 11719,
+    "superseded": 83,
+    "timeouts": 0
+  },
+  "residents": 24,
+  "revisions": 7483,
+  "scenario": "ashgrove-accident",
+  "sim_time_end": "day 32 13:00",
+  "simulated_hours": 750.0,
+  "slice_overruns": 5154,
+  "step_ms": {
+    "max": 107.41270446777344,
+    "p50": 0.0020000000949949026,
+    "p95": 0.03179999813437462,
+    "p99": 3.3619000911712646
+  },
+  "steps": 270000,
+  "steps_owed_at_end": 0,
+  "trade": {
+    "attempted": 285,
+    "completed": 285,
+    "delayed": 0,
+    "refused": 0
+  }
+}
+recording: C:\Users\mchov\code\facet\crates\demo/../../target/settlement\bench\bench-ashgrove-accident-fast-10416.sqlite

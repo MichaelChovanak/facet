@@ -73,7 +73,7 @@ impl Default for SimConfig {
             contact_interval: HOUR,
             contacts_per_step: 6,
             due_per_step: 64,
-            followups_per_input: 256,
+            followups_per_input: 48,
             flames_radius: 18.0,
             smoke_radius: 70.0,
             scene_radius: 14.0,
@@ -102,7 +102,9 @@ pub enum Due {
     Wake(AgentId),
     Contact(AgentId),
     Fire,
-    Alarm { fire: EventId, by: AgentId, evidence: EvidenceId },
+    Alarm { fire: EventId, by: AgentId },
+    /// The next chunk of observers perceives the fire (from the snapshot).
+    Perceive { from: usize },
     Messenger { claim: ClaimId, by: AgentId, home: LocationId, event: EventId },
     Accusation { fire: EventId },
     Rations,
@@ -156,6 +158,28 @@ pub struct FireState {
     pub event: Option<EventId>,
     pub place: Option<LocationId>,
     pub grain_lost: i64,
+    /// Who stood where when it broke out, perceived a chunk at a time.
+    pub snapshot: Option<FireSnapshot>,
+}
+
+/// Positions at the moment of the fire. (The privileged actor is kept
+/// here only to decide who could see the act; it never reaches a context.)
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FireSnapshot {
+    pub fire: EventId,
+    pub place: LocationId,
+    pub center: [f32; 2],
+    pub at: SimTime,
+    /// Everyone present, sorted by ID: (who, where, a guard?).
+    pub people: Vec<(AgentId, [f32; 2], bool)>,
+    /// Those at the scene, nearest the fire first.
+    pub at_scene: Vec<AgentId>,
+    pub actor: Option<(AgentId, [f32; 2])>,
+    pub deliberate: bool,
+    /// Who had left the scene in the last half hour, and when.
+    pub earlier: Vec<(AgentId, SimTime)>,
+    /// When each person at the scene got there (to know who saw the earlier ones).
+    pub here_since: Vec<(AgentId, SimTime)>,
 }
 
 /// An escort under way: guard with trader.
@@ -184,6 +208,10 @@ pub struct Metrics {
     pub followups_deferred: u64,
     pub rejected: u64,
     pub path_failures: u64,
+    /// Units of work that overran the 2 ms slice: (sim time, what, ms).
+    pub slow_units: Vec<(SimTime, String, f32)>,
+    /// The slowest step so far: (sim time, total ms, breakdown).
+    pub slowest_step: (SimTime, f32, String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -268,6 +296,12 @@ pub struct Sim {
     /// Persistent IDs of the spec's places and people, by spec index.
     pub places: Vec<LocationId>,
     pub roster: Vec<AgentId>,
+    /// Current group memberships per person (an index over `groups`).
+    #[serde(default)]
+    pub member_of: BTreeMap<AgentId, Vec<GroupId>>,
+    /// The visitors (a short list: market lookups don't scan everyone).
+    #[serde(default)]
+    pub visitors: Vec<AgentId>,
     /// Recent arrivals at each place: (who, arrived, left).
     pub visits: BTreeMap<LocationId, Vec<(AgentId, SimTime, Option<SimTime>)>>,
     truth: Truth,
@@ -365,7 +399,7 @@ impl Sim {
             due: BTreeMap::new(),
             due_n: 0,
             hazards: Vec::new(),
-            fire: FireState { spec: spec.fire.clone(), event: None, place: None, grain_lost: 0 },
+            fire: FireState { spec: spec.fire.clone(), event: None, place: None, grain_lost: 0, snapshot: None },
             receipts: BTreeSet::new(),
             versions: BTreeMap::new(),
             errands: BTreeMap::new(),
@@ -376,6 +410,8 @@ impl Sim {
             visits: BTreeMap::new(),
             places: Vec::new(),
             roster: Vec::new(),
+            visitors: Vec::new(),
+            member_of: BTreeMap::new(),
             truth: Truth { fixture: String::new(), cause: None, deliberate: false, liar: None, accused: None, false_claim: None, note: String::new() },
             metrics: Metrics::default(),
             buckets: Buckets::default(),
@@ -445,6 +481,7 @@ impl Sim {
                 }
                 for &g in &a.groups {
                     s.groups.get_mut(&groups[g]).unwrap().members.push(Membership { agent: id, from: start, until: None });
+                    s.member_of.entry(id).or_default().push(groups[g]);
                 }
                 for &g in &a.official_of {
                     s.groups.get_mut(&groups[g]).unwrap().officials.push(id);
@@ -454,6 +491,7 @@ impl Sim {
             .collect();
         s.places = locs.clone();
         s.roster = agents.clone();
+        s.visitors = s.agents.values().filter(|a| a.kind == AgentKind::Visitor).map(|a| a.id).collect();
         for r in &spec.relationships {
             let (from, to) = (agents[r.from], agents[r.to]);
             s.rels.seed(Relationship {
@@ -599,7 +637,12 @@ impl Sim {
 
     /// Groups a person currently belongs to.
     pub fn groups_of(&self, a: AgentId) -> Vec<GroupId> {
-        self.groups.values().filter(|g| g.member_at(a, self.now)).map(|g| g.id).collect()
+        match self.member_of.get(&a) {
+            Some(gs) => gs.clone(),
+            // (A snapshot from before the index existed.)
+            None if self.member_of.is_empty() => self.groups.values().filter(|g| g.member_at(a, self.now)).map(|g| g.id).collect(),
+            None => vec![],
+        }
     }
 
     pub fn escort_in_force(&self) -> Option<&Policy> {
@@ -683,6 +726,7 @@ impl Sim {
     }
 
     fn run_followups(&mut self) {
+        let t0 = std::time::Instant::now();
         let mut n = 0;
         while let Some(f) = self.followups.pop_front() {
             if n >= self.config.followups_per_input {
@@ -700,6 +744,10 @@ impl Sim {
                 }
             }
         }
+        let ms = t0.elapsed().as_secs_f32() * 1e3;
+        if ms > 2.0 && self.metrics.slow_units.len() < 200 {
+            self.metrics.slow_units.push((self.now, format!("followups x{n}"), ms));
+        }
     }
 
     /// One social step: advance the clock, integrate movement, run due
@@ -714,9 +762,11 @@ impl Sim {
                 agent.pos = [p[0] as f32 / 10.0, p[1] as f32 / 10.0];
             }
         }
+        let t_step = std::time::Instant::now();
         if self.config.movement == Movement::Simulated {
             self.walk(dt);
         }
+        let t_walk = t_step.elapsed().as_secs_f32() * 1e3;
         self.hazards.retain(|h| h.until > self.now);
         // Reasoning nobody answered for four simulated hours is dropped.
         if self.tick % 360 == 0 {
@@ -727,6 +777,8 @@ impl Sim {
             }
         }
         self.buckets = Buckets::build(16.0, self.agents.values());
+        let t_grid = t_step.elapsed().as_secs_f32() * 1e3 - t_walk;
+        let mut kinds: BTreeMap<String, (u32, f32)> = BTreeMap::new();
         let mut done = 0;
         let mut contacts = 0;
         let mut skipped: Vec<((SimTime, u64), Due)> = Vec::new();
@@ -746,11 +798,25 @@ impl Sim {
             }
             done += 1;
             self.metrics.due_processed += 1;
+            let what = format!("{due:?}").split([' ', '(', '{']).next().unwrap_or("").to_string();
+            let t0 = std::time::Instant::now();
             self.run_due(due, key.0);
+            let ms = t0.elapsed().as_secs_f32() * 1e3;
+            let k = kinds.entry(what.clone()).or_default();
+            k.0 += 1;
+            k.1 += ms;
+            if ms > 2.0 && self.metrics.slow_units.len() < 200 {
+                self.metrics.slow_units.push((self.now, what, ms));
+            }
         }
         // Deferred contacts wait for the next step, in their original order.
         for (k, d) in skipped {
             self.due.insert(k, d);
+        }
+        let total = t_step.elapsed().as_secs_f32() * 1e3;
+        if total > self.metrics.slowest_step.1 {
+            let parts: Vec<String> = kinds.iter().map(|(k, (n, ms))| format!("{k} x{n} {ms:.1}ms")).collect();
+            self.metrics.slowest_step = (self.now, total, format!("walk {t_walk:.1}ms, grid {t_grid:.1}ms, {}", parts.join(", ")));
         }
         let waiting: Vec<i64> = self.due.range(..(self.now, u64::MAX)).map(|(k, _)| k.0.0).collect();
         self.metrics.due_backlog = waiting.len();
@@ -767,7 +833,8 @@ impl Sim {
             Due::Wake(a) => self.reconsider(a),
             Due::Contact(a) => self.contact(a),
             Due::Fire => self.start_fire(),
-            Due::Alarm { fire, by, evidence } => self.alarm(fire, by, evidence),
+            Due::Alarm { fire, by } => self.alarm(fire, by),
+            Due::Perceive { from } => self.perceive(from),
             Due::Messenger { claim, by, home, event } => self.messenger(claim, by, home, event),
             Due::Accusation { fire } => self.accusation(fire),
             Due::Rations => self.rations(),
@@ -785,12 +852,19 @@ impl Sim {
     // ── Knowledge delivery ──────────────────────────────────────────────
 
     pub fn new_evidence(&mut self, kind: EvidenceKind, content: Observation, origin: EventId, place: LocationId, visibility: Visibility) -> EvidenceId {
+        self.new_evidence_at(kind, content, origin, place, visibility, self.now, None)
+    }
+
+    /// Evidence observed at `at` (perception processed a little later), the
+    /// observer standing at `from` (or where they are now, if None).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_evidence_at(&mut self, kind: EvidenceKind, content: Observation, origin: EventId, place: LocationId, visibility: Visibility, at: SimTime, observer_pos: Option<[f32; 2]>) -> EvidenceId {
         let id = self.ids.evidence();
         let from = match visibility {
-            Visibility::Witness(w) => self.agents.get(&w).and_then(|a| self.graph.at_pos(a.pos)),
+            Visibility::Witness(w) => observer_pos.or_else(|| self.agents.get(&w).map(|a| a.pos)).and_then(|p| self.graph.at_pos(p)),
             Visibility::OnSite { .. } => None,
         };
-        let e = EvidenceRecord { id, kind, content, origin, place, from, at: self.now, visibility };
+        let e = EvidenceRecord { id, kind, content, origin, place, from, at, visibility };
         self.evidence.insert(id, e.clone());
         self.changes.push(Change::Evidence(e));
         id
@@ -996,20 +1070,22 @@ impl Sim {
         let mut seen: BTreeSet<Prop> = BTreeSet::new();
         let mut changed_cause = BTreeSet::new();
         let d = self.agents[&agent].disposition;
+        let groups = self.groups_of(agent);
+        let empty: Vec<Held> = Vec::new();
         while let Some(prop) = queue.pop_front() {
             if !seen.insert(prop) {
                 continue;
             }
-            let held = self.held.get(&agent).cloned().unwrap_or_default();
+            // (Borrowed, not copied: a person's holdings can be long.)
             let extra = if let Prop::TestimonyFalse { claim } = prop { self.story_checks(agent, claim) } else { vec![] };
-            let all: Vec<Held> = held.into_iter().chain(extra).collect();
+            let held = self.held.get(&agent).unwrap_or(&empty);
             let trust = TrustOf { sim: self, holder: agent };
             let derived = self.derived(agent, &prop);
             let discredited = |c: ClaimId| self.discredited(agent, c);
-            let (score, conf, contributions, discounted) = evaluate(&prop, &all, &d, &trust, &discredited, derived, &self.config.beliefs);
+            let (score, conf, contributions, discounted) = evaluate_with(&prop, held, &extra, &d, &trust, &discredited, derived, &self.config.beliefs);
             let pressure = {
                 let mut speakers = BTreeSet::new();
-                for h in &all {
+                for h in held.iter().chain(&extra) {
                     if let Route::Told { issuer, by } = h.route
                         && h.base.iter().any(|(p, v, _)| *p == prop && *v > 0.0)
                     {
@@ -1056,7 +1132,6 @@ impl Sim {
                 .entry(agent)
                 .or_default()
                 .insert(prop, BeliefState { prior: prior(&prop, &d), score, confidence: conf, contributions, revision: Some(rid), pressure, discounted });
-            let groups = self.groups_of(agent);
             self.summaries.on_belief(agent, &groups, prop, conf);
             match prop {
                 Prop::TestimonyFalse { claim } => {

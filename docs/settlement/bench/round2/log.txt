@@ -1,0 +1,20 @@
+Mon Oct 19 12:25:23 SAPST 2026
+== village-28-paced: --settlement-population 24 --settlement-provider mock --settlement-fire-at 20 --settlement-bench-seconds 300
+   exit 0
+== synthetic-240-paced: --settlement-population 240 --settlement-provider mock --settlement-bench-seconds 300
+   exit 0
+== synthetic-2400-paced: --settlement-population 2400 --settlement-provider mock --settlement-bench-seconds 300
+   exit 0
+== village-28-delayed-mock: --settlement-population 24 --settlement-provider mock --settlement-mock-latency 6000 --settlement-fire-at 20 --settlement-bench-seconds 180
+   exit 0
+== village-28-no-reasoning: --settlement-population 24 --settlement-provider off --settlement-fire-at 20 --settlement-bench-seconds 180
+   exit 0
+== village-28-fast: --settlement-population 24 --settlement-provider mock --settlement-fire-at 5 --settlement-bench-seconds 60 --settlement-bench-fast
+   exit 0
+== synthetic-240-fast: --settlement-population 240 --settlement-provider mock --settlement-bench-seconds 60 --settlement-bench-fast
+   exit 0
+== synthetic-2400-fast: --settlement-population 2400 --settlement-provider mock --settlement-bench-seconds 60 --settlement-bench-fast
+   exit 0
+Mon Oct 19 12:49:31 SAPST 2026
+== recording
+   replay exit 2

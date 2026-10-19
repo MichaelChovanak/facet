@@ -212,11 +212,11 @@ pub fn run(o: &Options) {
         }
     }
     let real = start.elapsed().as_secs_f32();
-    // Let the writer finish.
-    let t0 = Instant::now();
-    while s.store.pending() > 0 && t0.elapsed() < Duration::from_secs(30) {
-        s.flowing();
-        std::thread::sleep(Duration::from_millis(10));
+    // A full state checkpoint, then let the writer finish and fold its log
+    // into the file.
+    s.state_checkpoint();
+    if let Err(e) = s.store.finish(Duration::from_secs(60)) {
+        eprintln!("recording may be incomplete: {e}");
     }
     let mem1 = working_set_mb();
     let state1 = serde_json::to_vec(&s.sim).map(|v| v.len()).unwrap_or(0);
@@ -246,6 +246,8 @@ pub fn run(o: &Options) {
         "exposures": m.exposures, "revisions": m.revisions, "contacts": m.contacts, "contacts_deferred": m.contacts_deferred,
         "due_lag_ms_sim": {"p95": pct(&mut lag_ms.clone(), 0.95), "max": pct(&mut lag_ms.clone(), 1.0)},
         "max_due_backlog": max_backlog,
+        "slowest_step": format!("{} {:.1} ms: {}", m.slowest_step.0.label(), m.slowest_step.1, m.slowest_step.2),
+        "slow_units": m.slow_units.iter().map(|(t, w, ms)| format!("{} {w} {ms:.1} ms", t.label())).collect::<Vec<_>>(),
         "persistence": {"db_mb": db_mb, "max_writer_pending": max_store_pending, "acknowledged_seq": s.store.acknowledged().0, "errors": s.store_errors.len()},
         "memory": {"working_set_mb_start": mem0, "working_set_mb_end": mem1, "state_json_mb_start": state0 as f64 / 1048576.0, "state_json_mb_end": state1 as f64 / 1048576.0, "journal": s.sim.journal.len(), "revisions_kept": s.sim.revisions.len()},
         "reasoning": {

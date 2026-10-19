@@ -156,6 +156,8 @@ pub struct Settlement {
 pub struct ReplayFeed {
     pub txs: VecDeque<(u64, u64, Input)>,
     pub checkpoints: BTreeMap<u64, String>,
+    pub state_checkpoints: BTreeMap<u64, String>,
+    pub transcript: u64,
     pub matched: u64,
     pub mismatches: Vec<(u64, String, String)>,
 }
@@ -191,7 +193,9 @@ impl Settlement {
     /// Start a recording: the state everything after it applies to.
     pub fn begin_session(&mut self) -> Result<(), String> {
         let state = serde_json::to_string(&self.sim).map_err(|e| e.to_string())?;
-        self.store.control(Control::Initial { state }).map_err(|e| format!("{e:?}"))
+        self.store.control(Control::Initial { state }).map_err(|e| format!("{e:?}"))?;
+        self.state_checkpoint();
+        Ok(())
     }
 
     /// Apply one input now and hand the committed transaction to the
@@ -210,9 +214,19 @@ impl Settlement {
         applied
     }
 
-    /// Record the state hash after the latest transaction.
+    /// A transcript checkpoint after the latest transaction (the writer
+    /// records its rolling hash: nothing to compute here).
     pub fn checkpoint(&mut self) {
-        let c = Control::Checkpoint { n: self.committed, tick: self.sim.tick, hash: self.sim.state_hash() };
+        let c = Control::Checkpoint { n: self.committed, tick: self.sim.tick, state: None };
+        if let Err(e) = self.store.control(c) {
+            self.store_errors.push(format!("checkpoint: {e:?}"));
+        }
+    }
+
+    /// A full social-state hash after the latest transaction (costly at
+    /// large populations: session start and end, saves).
+    pub fn state_checkpoint(&mut self) {
+        let c = Control::Checkpoint { n: self.committed, tick: self.sim.tick, state: Some(self.sim.state_hash()) };
         if let Err(e) = self.store.control(c) {
             self.store_errors.push(format!("checkpoint: {e:?}"));
         }
@@ -299,7 +313,7 @@ impl Settlement {
         self.next_save += 1;
         let id = self.next_save;
         let meta = vec![("scenario".to_string(), save.scenario.clone()), ("sim_time".to_string(), self.sim.now.label()), ("through".to_string(), self.committed.to_string())];
-        self.checkpoint();
+        self.state_checkpoint();
         self.store.control(Control::Save { id, path, payload, meta }).map_err(|e| format!("{e:?}"))?;
         self.saving = Some(id);
         self.persistence_status = "Saving...".into();
@@ -319,7 +333,8 @@ impl Plugin for SettlementPlugin {
             .configure_sets(Update, (SettlementSet::Drive.after(PlayerSet), SettlementSet::Steer.after(SettlementSet::Drive).after(crate::human::flee).before(CreatureSet)))
             .add_systems(Update, (bind_player, sync_bodies, drive).chain().in_set(SettlementSet::Drive))
             .add_systems(Update, steer.in_set(SettlementSet::Steer))
-            .add_systems(PostUpdate, capture_combat.after(DamageSet).before(crate::human::fall_apart));
+            .add_systems(PostUpdate, capture_combat.after(DamageSet).before(crate::human::fall_apart))
+            .add_systems(Last, finish_on_exit);
     }
 }
 
@@ -412,10 +427,18 @@ fn drive(time: Res<Time>, mut s: ResMut<Settlement>, bodies: Query<(&SettlementB
             // Everything up to and including the next step.
             while let Some((n, _, input)) = s.replay.as_mut().unwrap().txs.pop_front() {
                 let is_tick = matches!(input, Input::Tick { .. });
-                let applied = s.sim.apply(input);
-                out.write_batch(applied.changes.into_iter().map(SettlementChange));
-                let expected = s.replay.as_ref().unwrap().checkpoints.get(&n).cloned();
-                if let Some(expected) = expected {
+                let applied = s.sim.apply(input.clone());
+                let feed = s.replay.as_mut().unwrap();
+                feed.transcript = super::persistence::roll(feed.transcript, &input, &applied.changes);
+                if let Some(expected) = feed.checkpoints.get(&n).cloned() {
+                    let got = format!("{:016x}", feed.transcript);
+                    if expected == got {
+                        feed.matched += 1;
+                    } else {
+                        feed.mismatches.push((n, expected, got));
+                    }
+                }
+                if let Some(expected) = s.replay.as_ref().unwrap().state_checkpoints.get(&n).cloned() {
                     let got = format!("{:016x}", s.sim.state_hash());
                     let feed = s.replay.as_mut().unwrap();
                     if expected == got {
@@ -424,6 +447,7 @@ fn drive(time: Res<Time>, mut s: ResMut<Settlement>, bodies: Query<(&SettlementB
                         feed.mismatches.push((n, expected, got));
                     }
                 }
+                out.write_batch(applied.changes.into_iter().map(SettlementChange));
                 if is_tick {
                     break;
                 }
@@ -567,6 +591,19 @@ fn steer(
         if !s.inbox.contains(&i) {
             s.inbox.push_back(i);
         }
+    }
+}
+
+/// Closing the game: the recording is written out and its log folded in.
+fn finish_on_exit(mut exits: MessageReader<AppExit>, mut s: ResMut<Settlement>) {
+    if exits.read().next().is_none() {
+        return;
+    }
+    if s.replay.is_none() {
+        s.state_checkpoint();
+    }
+    if let Err(e) = s.store.finish(std::time::Duration::from_secs(10)) {
+        eprintln!("settlement: the recording may be incomplete: {e}");
     }
 }
 

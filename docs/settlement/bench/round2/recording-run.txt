@@ -1,0 +1,88 @@
+HEADLESS ashgrove-false-accusation : 24 residents + 5 others, 6 households; built in 0 ms; 150 s paced at the configured rate; provider Reasoning: mock (mock-1) | 0 queued, 0 thinking | last 60 s: 0/12 calls, 0 in / 0 out tokens
+{
+  "changes_per_real_second": 21.692852020263672,
+  "contacts": 320,
+  "contacts_deferred": 0,
+  "due_lag_ms_sim": {
+    "max": 0.0,
+    "p95": 0.0
+  },
+  "events_per_real_second": 2.013288736343384,
+  "exposures": 390,
+  "fidelity": "reduced simulation: identical rules per person, coarse (reducer-stepped) movement, no bodies or rendering, one global reasoning allowance of 12 calls a minute shared by everyone; language is generated only for the people the scheduler dispatched (see fraction_of_population)",
+  "fire_happened": true,
+  "frame_work_ms": {
+    "max": 5.069900035858154,
+    "p50": 0.026100000366568565,
+    "p95": 0.11050000041723251,
+    "p99": 0.22190000116825104
+  },
+  "max_due_backlog": 0,
+  "memory": {
+    "journal": 354,
+    "revisions_kept": 651,
+    "state_json_mb_end": 1.0626468658447266,
+    "state_json_mb_start": 0.05977916717529297,
+    "working_set_mb_end": 18.0,
+    "working_set_mb_start": 13.31640625
+  },
+  "mode": "paced",
+  "persistence": {
+    "acknowledged_seq": 2272,
+    "db_mb": 5.261405944824219,
+    "errors": 0,
+    "max_writer_pending": 5
+  },
+  "policies": 0,
+  "population": 28,
+  "provider": "Reasoning: mock (mock-1) | 1 queued, 0 thinking | last 60 s: 10/12 calls, 8945 in / 474 out tokens",
+  "real_seconds": 150.00332641601562,
+  "reasoning": {
+    "actual_in": 17631,
+    "actual_out": 868,
+    "calls_per_minute": 7.99982213973999,
+    "completed": 20,
+    "dispatched": [
+      14,
+      3,
+      3
+    ],
+    "dropped": 0,
+    "expired_in_queue": 0,
+    "failed": 0,
+    "fraction_of_population": 0.6071428656578064,
+    "latency_ms_p50": 714,
+    "latency_ms_p95": 716,
+    "max_queue": 4,
+    "max_queue_age_ms": 27484,
+    "people_reasoned": 17,
+    "rejected": 3,
+    "rejection_reasons": [
+      "too far away"
+    ],
+    "reserved_in": 24074,
+    "superseded": 0,
+    "timeouts": 0
+  },
+  "residents": 24,
+  "revisions": 651,
+  "scenario": "ashgrove-false-accusation",
+  "sim_time_end": "day 1 21:59",
+  "simulated_hours": 14.997221946716309,
+  "slice_overruns": 12,
+  "step_ms": {
+    "max": 4.680099964141846,
+    "p50": 0.022099999710917473,
+    "p95": 0.12070000171661377,
+    "p99": 0.2533000111579895
+  },
+  "steps": 5399,
+  "steps_owed_at_end": 0,
+  "trade": {
+    "attempted": 4,
+    "completed": 4,
+    "delayed": 0,
+    "refused": 0
+  }
+}
+recording: target/settlement/recording\bench\bench-ashgrove-false-accusation-paced-21536.sqlite

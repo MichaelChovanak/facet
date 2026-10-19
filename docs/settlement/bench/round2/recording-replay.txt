@@ -1,0 +1,87 @@
+{
+  "recording": "docs/settlement/recordings/false-accusation-day1.sqlite",
+  "replay_ms": 60,
+  "report": {
+    "checkpoints": 14,
+    "final_hash": "e1328fcc8b7102e9",
+    "inputs": 5448,
+    "matched": 0,
+    "mismatches": [
+      [
+        363,
+        "258a79a04eaea189",
+        "2ad9e6f84ad4c707"
+      ],
+      [
+        726,
+        "5f0ee9bb2685e685",
+        "20e21da38f846fe4"
+      ],
+      [
+        1089,
+        "7e6edea20a7206cc",
+        "c4fc750045e3d1d9"
+      ],
+      [
+        1452,
+        "2541af3a4639250b",
+        "b0ce11894c87b1f1"
+      ],
+      [
+        1815,
+        "312be749164da9a2",
+        "ba5107cdbb827503"
+      ],
+      [
+        2179,
+        "95559cc0ac760718",
+        "beca880bfbfe3699"
+      ],
+      [
+        2542,
+        "00413e2ef1bb107a",
+        "2a24529c36733cd3"
+      ],
+      [
+        2905,
+        "be8872d9324dba19",
+        "6208bab3cc7b147e"
+      ],
+      [
+        3268,
+        "fa221a4007285c17",
+        "c770a0a3f8c5f3b6"
+      ],
+      [
+        3631,
+        "5b9a0264a421fd02",
+        "4df3c2309e6ee9cf"
+      ],
+      [
+        3994,
+        "9a302b3aca783212",
+        "0521c85a202c831d"
+      ],
+      [
+        4361,
+        "69f9834c36111ba3",
+        "72ee17d8680afa07"
+      ],
+      [
+        4725,
+        "68c466dd1ca06dab",
+        "3c00751a95c1ba57"
+      ],
+      [
+        5088,
+        "deed7220254928aa",
+        "af22bbd7e0cf16f1"
+      ]
+    ],
+    "proposals": 20,
+    "provider_calls": 0,
+    "ticks": 5399,
+    "trades": 0
+  },
+  "sim_time_end": "day 1 21:59"
+}

@@ -152,7 +152,7 @@ pub fn install(app: &mut App, o: &Options) {
         for m in report.mismatches.iter().take(5) {
             println!("  mismatch after transaction {}: recorded {} replayed {}", m.0, m.1, m.2);
         }
-        feed = Some(ReplayFeed { txs: rec.txs.into_iter().collect(), checkpoints: rec.checkpoints, matched: 0, mismatches: vec![] });
+        feed = Some(ReplayFeed { txs: rec.txs.into_iter().collect(), checkpoints: rec.checkpoints, state_checkpoints: rec.state_checkpoints, transcript: 0, matched: 0, mismatches: vec![] });
         rec.initial
     } else if let Some(path) = &o.load {
         let save = read_save(path).unwrap_or_else(|e| {

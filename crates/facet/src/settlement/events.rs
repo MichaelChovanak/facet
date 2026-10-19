@@ -15,7 +15,11 @@ use super::knowledge::*;
 use super::relationships::EffectRecord;
 use super::world::Intent;
 
-pub const SCHEMA_VERSION: u32 = 1;
+/// Record schema (state layout and reducer rules). Saves and recordings
+/// from another version are refused: replay is only faithful under the
+/// reducer that recorded it. 2: indexes, chunked fire perception, transcript
+/// checkpoints.
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EventKind {

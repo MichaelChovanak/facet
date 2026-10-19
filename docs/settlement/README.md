@@ -51,7 +51,18 @@ cargo test -p demo
 
 Every run records its session to `target/settlement/sessions/` (SQLite;
 `--settlement-memory` to skip, `--settlement-data DIR` to move it). Those
-recordings are what `--settlement-replay` takes.
+recordings are what `--settlement-replay` takes; the database file alone is
+the whole recording once the run has ended. To make a short one (the false
+accusation, a simulated day in about 2.5 minutes, with mock reasoning) and
+check it without opening the game:
+
+```powershell
+cargo run --release -p demo -- --settlement-headless --settlement-case false-accusation --settlement-day-seconds 240 --settlement-fire-at 10 --settlement-chatter 10 --settlement-bench-seconds 150 --settlement-data target/settlement/recording
+cargo run --release -p demo -- --settlement-headless --settlement-replay <the .sqlite it printed>
+```
+
+A recording replays faithfully only under the reducer that made it, so
+one from another record-schema version is refused with a message.
 
 ### Live inference (not yet exercised: no credentials on the build machine)
 
@@ -144,9 +155,11 @@ tests (`tests*.rs`).
 | Context sections | 500 / 300 / 400 / 500 / 300 tokens; 3 bytes per token estimate + 40 framing | `ContextBudget` |
 | Mock latency | 700 ms | `--settlement-mock-latency` |
 | Writer queue | 8,192 messages | `install` in the demo |
-| Checkpoints | every 360 steps (one sim hour) | `Settlement::checkpoint_every` |
+| Replay checkpoints | transcript hash every 360 steps (one sim hour); full state at session start/end and saves | `Settlement::checkpoint_every` |
+| Fire perception | 8 people noted at the scene per observer; 64 observers per step | `fire::SCENE_NOTICE`, `PERCEIVE_CHUNK` |
+| Follow-up belief work | 48 per input (the rest carries over) | `SimConfig::followups_per_input` |
 
-Versions: record schema 1 (`events::SCHEMA_VERSION`), save schema 1
+Versions: record schema 2 (`events::SCHEMA_VERSION`), save schema 1
 (`persistence::SAVE_SCHEMA`), session schema 1
 (`persistence::SESSION_SCHEMA`). A save or recording with another version
 is refused with a message saying which.
@@ -173,4 +186,9 @@ is refused with a message saying which.
 - **Recording size**: every step is an input, so a recording grows about
   linearly with play time (see the benchmark report).
 - **Live provider**: built but never run against a real model (A13).
-- **Rendered-scene timing** (see the benchmark report for status).
+- **Rendered-scene timing**: not measured; the GPU was in use by another
+  application throughout (see the benchmark report for the commands).
+- **Large populations**: at 2,400 people the worst step is ~60 ms when a
+  crowd reacts to danger at once, and contacts back up at shift changes
+  (reported as lag, never skipped). These are measurements of the reduced
+  simulation, not a claim of 2,400 individually deliberating people.

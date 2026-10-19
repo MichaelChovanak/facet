@@ -1,0 +1,86 @@
+{
+  "changes_per_real_second": 4.483234405517578,
+  "contacts": 82,
+  "contacts_deferred": 0,
+  "due_lag_ms_sim": {
+    "max": 0.0,
+    "p95": 0.0
+  },
+  "events_per_real_second": 0.43887922167778015,
+  "exposures": 196,
+  "fidelity": "reduced simulation: identical rules per person, coarse (reducer-stepped) movement, no bodies or rendering, one global reasoning allowance of 12 calls a minute shared by everyone; language is generated only for the people the scheduler dispatched (see fraction_of_population)",
+  "fire_happened": true,
+  "frame_work_ms": {
+    "max": 3.4471001625061035,
+    "p50": 0.00860000029206276,
+    "p95": 0.03680000081658363,
+    "p99": 0.09380000084638596
+  },
+  "max_due_backlog": 0,
+  "memory": {
+    "journal": 119,
+    "revisions_kept": 291,
+    "state_json_mb_end": 0.4645223617553711,
+    "state_json_mb_start": 0.05961799621582031,
+    "working_set_mb_end": 16.0390625,
+    "working_set_mb_start": 13.33203125
+  },
+  "mode": "paced",
+  "persistence": {
+    "acknowledged_seq": 869,
+    "db_mb": 4.440887451171875,
+    "errors": 0,
+    "max_writer_pending": 3
+  },
+  "policies": 0,
+  "population": 28,
+  "provider": "Reasoning: mock (mock-1) | 2 queued, 0 thinking | last 60 s: 6/12 calls, 5035 in / 190 out tokens",
+  "real_seconds": 180.00396728515625,
+  "reasoning": {
+    "actual_in": 13077,
+    "actual_out": 559,
+    "calls_per_minute": 5.999867916107178,
+    "completed": 12,
+    "dispatched": [
+      18,
+      0,
+      0
+    ],
+    "dropped": 0,
+    "expired_in_queue": 2,
+    "failed": 0,
+    "fraction_of_population": 0.6428571343421936,
+    "latency_ms_p50": 6000,
+    "latency_ms_p95": 6014,
+    "max_queue": 2,
+    "max_queue_age_ms": 15000,
+    "people_reasoned": 18,
+    "rejected": 3,
+    "rejection_reasons": [
+      "too far away"
+    ],
+    "reserved_in": 17939,
+    "superseded": 0,
+    "timeouts": 6
+  },
+  "residents": 24,
+  "revisions": 291,
+  "scenario": "ashgrove-accident",
+  "sim_time_end": "day 1 10:35",
+  "simulated_hours": 3.597222328186035,
+  "slice_overruns": 2,
+  "step_ms": {
+    "max": 3.2393999099731445,
+    "p50": 0.021399999037384987,
+    "p95": 0.07719999551773071,
+    "p99": 0.15950000286102295
+  },
+  "steps": 1295,
+  "steps_owed_at_end": 0,
+  "trade": {
+    "attempted": 0,
+    "completed": 0,
+    "delayed": 0,
+    "refused": 0
+  }
+}

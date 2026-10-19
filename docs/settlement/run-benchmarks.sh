@@ -44,6 +44,8 @@ echo "== recording" | tee -a "$OUT/log.txt"
 "$BIN" --settlement-headless --seed 7 --settlement-case false-accusation --settlement-day-seconds 240 --settlement-fire-at 10 --settlement-chatter 10 \
   --settlement-bench-seconds 150 --settlement-data target/settlement/recording --settlement-bench-out "$OUT/recording-run.json" > "$OUT/recording-run.txt" 2>&1
 SESSION=$(ls -t target/settlement/recording/bench/*.sqlite | head -1)
+# (The runner folds SQLite's write-ahead log into the file when it ends,
+# so the .sqlite file alone is the whole recording.)
 cp "$SESSION" "$REC/false-accusation-day1.sqlite"
 "$BIN" --settlement-headless --settlement-replay "$REC/false-accusation-day1.sqlite" > "$OUT/recording-replay.txt" 2>&1
 echo "   replay exit $?" | tee -a "$OUT/log.txt"
