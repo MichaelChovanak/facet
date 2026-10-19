@@ -16,7 +16,7 @@ Date: 2026-10-19. Raw JSON and console output for every run are in
   numbers, but rendered-scene timing was not usable (below).
 - Provider: the deterministic mock, 700 ms latency unless stated; the
   real-time budget (12 calls a minute shared by everyone) is unchanged at
-  every population size. No live provider was available.
+  every population size. A local model was measured separately (below).
 
 ## What the numbers mean (fidelity)
 
@@ -118,6 +118,39 @@ are unaffected by the fixes (they only remove work); the 240 and 2,400
 numbers above are pre-fix. To refresh everything:
 `bash docs/settlement/run-benchmarks.sh` (about 28 minutes, no window).
 
+## A local model (Qwen 2.5 7B on Ollama)
+
+Run after the round-2 set, with the GPU otherwise idle: the false
+accusation, a simulated day in 240 s, fire 10 s in, the scripted
+conversation load (one question every 8 s), 180 s paced, the whole
+village headless. Raw output in [`bench/local/`](bench/local/).
+
+| | |
+|---|---|
+| Model | `qwen2.5:7b` (4-bit, 4.7 GB) on Ollama 0.40.5; ~5.5 GB GPU memory; ~78 output tokens/s |
+| Calls | 26 dispatched (18 dialogue, 4 decision, 4 reflection); 26 completed; 0 failed; 0 timeouts; 3 expired in the queue (the dialogue cap at work) |
+| Latency | p50 1.92 s, p95 2.36 s (the dialogue deadline is 15 s) |
+| Tokens | input reserved 35,718, counted 26,303; output 2,759; tightest single call 76% of its reservation; no budget fault |
+| Validation | 9 of 26 refused: 4 for distance (the other person had moved away by the reply), 5 model errors (an option list copied as a handle, memories citing nothing the person holds, a reflection that tried to speak, a question quoted as a handle) |
+| Settlement work per frame | p50 0.018 ms, p95 0.138 ms, p99 0.266 ms, max 3.8 ms |
+| Replay | 6,550 inputs, 26 recorded model results, 19/19 checkpoints matched, 0 provider calls |
+
+Two changes came out of it. The first runs left the tightest call at 91%
+of its input reservation (Qwen's tokenizer packs this JSON-heavy context
+tighter than the 3-bytes-per-token estimate assumes), so live providers
+now estimate at 2.5 (configurable). And the instructions now explain the
+option notation in `actions` (`a|b` means pick one, `1-6` a number), which
+removed the schema errors the first runs had (a quantity sent as `"1-6"`,
+`"false"` as a string).
+
+In the game window, with the model on the same GPU, the scene ran at
+227-286 fps. Asked "was that your lantern in the ashes?", Hilde (who in
+this case did knock it over, and holds that observation) answered "I saw
+smoke, just like Berta said, but it was me knocking over my own lantern.
+I didn't mean to start a fire." ([screenshot](bench/local/in-game-hilde.png)).
+In one of three in-game runs that reply was refused by validation
+instead, and the panel said so.
+
 ## Rendered scene (28 NPCs): not measured
 
 The target (p95 < 2 ms, p99 < 5 ms of added main-thread settlement work
@@ -139,7 +172,7 @@ cargo run --release -p demo -- --settlement --settlement-bench 300 --settlement-
 
 ## Not measured
 
-- Live provider latency, token use and rejection rate (no provider).
+- A hosted provider (only the local model above was measured).
 - Rendered frame times (above).
 - Long-run memory beyond these windows. Growth is roughly linear in
   activity: the state, journal and recording keep every record (2,400

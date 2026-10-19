@@ -6,8 +6,12 @@
 //! - `--settlement-case accident|arson|false-accusation` (accident)
 //! - `--seed N` (7)
 //! - `--settlement-day-seconds S`: real seconds per simulated day (1200)
-//! - `--settlement-provider mock|off`: reasoning provider (mock: the
-//!   deterministic mock, answering after `--settlement-mock-latency MS`)
+//! - `--settlement-provider mock|off|local|live|replay`: reasoning provider
+//!   (mock: the deterministic mock, answering after
+//!   `--settlement-mock-latency MS`; local: a model on a local Ollama
+//!   server; live: the dialect `FACET_LLM_API` names, see `reasoning::live`)
+//! - `--settlement-model NAME`: the model for local/live (else
+//!   `FACET_LLM_MODEL`)
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,7 +21,7 @@ use facet::FirstPerson;
 use facet::settlement::persistence::{FailAfter, read_budget, read_recording, read_save, replay, SqliteStore};
 use facet::settlement::plugin::ReplayFeed;
 use facet::settlement::reasoning::budget::{Ledger, SavedLedger};
-use facet::settlement::reasoning::live::{LiveConfig, LiveProvider};
+use facet::settlement::reasoning::live::{Dialect, LiveConfig, LiveProvider};
 use facet::settlement::clock::{RealClock, SystemClock};
 use facet::settlement::plugin::{Settlement, SettlementPlugin};
 use facet::settlement::reasoning::mock::MockProvider;
@@ -63,6 +67,8 @@ pub struct Options {
     pub provider: String,
     /// Real milliseconds the mock takes to answer.
     pub mock_latency_ms: u64,
+    /// The model for a local or live provider.
+    pub model: Option<String>,
     /// Where sessions, saves and the spending ledger live.
     pub data: PathBuf,
     pub load: Option<PathBuf>,
@@ -81,6 +87,7 @@ impl Options {
             day_seconds: arg("--settlement-day-seconds").unwrap_or(1200.0),
             provider: arg("--settlement-provider").unwrap_or_else(|| "mock".into()),
             mock_latency_ms: arg("--settlement-mock-latency").unwrap_or(700),
+            model: arg("--settlement-model"),
             data: arg::<String>("--settlement-data").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/settlement"))),
             load: arg::<String>("--settlement-load").map(PathBuf::from),
             replay: arg::<String>("--settlement-replay").map(PathBuf::from),
@@ -114,19 +121,26 @@ fn last_session(data: &Path) -> Option<PathBuf> {
 pub fn reasoning(o: &Options, ledger: Option<SavedLedger>) -> Reasoning {
     let clock: Arc<dyn RealClock> = Arc::new(SystemClock::default());
     let mut unavailable = None;
+    let mut bytes_per_token = None;
     let (provider, mode): (Box<dyn Provider>, Mode) = match o.provider.as_str() {
         "mock" => (Box::new(MockProvider::new(clock.clone(), o.mock_latency_ms)), Mode::Dispatch),
         "off" => (Box::new(MockProvider::new(clock.clone(), 0)), Mode::Off),
         "replay" => (Box::new(MockProvider::new(clock.clone(), 0)), Mode::Replay),
-        "live" => match LiveConfig::from_env() {
-            Ok(c) => (Box::new(LiveProvider::new(c)), Mode::Dispatch),
+        "live" | "local" => match LiveConfig::from_env((o.provider == "local").then_some(Dialect::Ollama), o.model.clone()) {
+            Ok(c) => {
+                eprintln!("settlement: reasoning by {} via {} at {} (input estimated at {} bytes per token)", c.model, c.dialect.name(), c.endpoint, c.bytes_per_token);
+                bytes_per_token = Some(c.bytes_per_token);
+                let p = LiveProvider::new(c);
+                p.preload();
+                (Box::new(p), Mode::Dispatch)
+            }
             Err(why) => {
                 eprintln!("settlement: live provider unavailable: {why}");
                 unavailable = Some(why);
                 (Box::new(MockProvider::new(clock.clone(), 0)), Mode::Dispatch)
             }
         },
-        other => panic!("--settlement-provider: mock, off, live or replay, not {other}"),
+        other => panic!("--settlement-provider: mock, off, local, live or replay, not {other}"),
     };
     let mut scheduler = Scheduler::new(BudgetConfig::default(), o.seed);
     if let Some(saved) = ledger {
@@ -134,6 +148,9 @@ pub fn reasoning(o: &Options, ledger: Option<SavedLedger>) -> Reasoning {
     }
     let mut r = Reasoning::new(scheduler, provider, clock, mode);
     r.unavailable = unavailable;
+    if let Some(b) = bytes_per_token {
+        r.budget.bytes_per_token = b;
+    }
     r
 }
 

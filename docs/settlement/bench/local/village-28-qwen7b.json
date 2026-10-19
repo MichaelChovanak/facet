@@ -1,0 +1,95 @@
+{
+  "changes_per_real_second": 19.43283462524414,
+  "contacts": 325,
+  "contacts_deferred": 0,
+  "due_lag_ms_sim": {
+    "max": 0.0,
+    "p95": 0.0
+  },
+  "events_per_real_second": 1.7166225910186768,
+  "exposures": 444,
+  "fidelity": "reduced simulation: identical rules per person, coarse (reducer-stepped) movement, no bodies or rendering, one global reasoning allowance of 12 calls a minute shared by everyone; language is generated only for the people the scheduler dispatched (see fraction_of_population)",
+  "fire_happened": true,
+  "frame_work_ms": {
+    "max": 3.825000047683716,
+    "p50": 0.018000001087784767,
+    "p95": 0.13840000331401825,
+    "p99": 0.2660999894142151
+  },
+  "max_due_backlog": 0,
+  "memory": {
+    "journal": 389,
+    "revisions_kept": 719,
+    "state_json_mb_end": 1.1754560470581055,
+    "state_json_mb_start": 0.06013965606689453,
+    "working_set_mb_end": 17.56640625,
+    "working_set_mb_start": 14.1953125
+  },
+  "mode": "paced",
+  "persistence": {
+    "acknowledged_seq": 2508,
+    "db_mb": 1.4609375,
+    "errors": 0,
+    "max_writer_pending": 4
+  },
+  "policies": 1,
+  "population": 28,
+  "provider": "Reasoning: ollama (qwen2.5:7b) | 5 queued, 0 thinking | last 60 s: 8/12 calls, 8367 in / 856 out tokens",
+  "real_seconds": 180.00462341308594,
+  "reasoning": {
+    "actual_in": 26303,
+    "actual_out": 2759,
+    "budget_fault": null,
+    "calls_per_minute": 8.666443824768066,
+    "completed": 26,
+    "dispatched": [
+      18,
+      4,
+      4
+    ],
+    "dropped": 0,
+    "expired_in_queue": 3,
+    "failed": 0,
+    "fraction_of_population": 0.75,
+    "latency_ms_p50": 1920,
+    "latency_ms_p95": 2359,
+    "max_queue": 9,
+    "max_queue_age_ms": 59985,
+    "peak_input_share": 0.7620027661323547,
+    "people_reasoned": 21,
+    "rejected": 9,
+    "rejection_reasons": {
+      "I3|I1 is not an item offered to you": 1,
+      "a memory must cite something the person holds": 2,
+      "a reflection cannot act or speak": 1,
+      "reference What did you see at the granary? was not offered": 1,
+      "too far away": 2,
+      "too far away to trade": 2
+    },
+    "reserved_in": 35718,
+    "superseded": 0,
+    "timeouts": 0
+  },
+  "residents": 24,
+  "revisions": 719,
+  "scenario": "ashgrove-false-accusation",
+  "sim_time_end": "day 2 00:59",
+  "simulated_hours": 17.997222900390625,
+  "slice_overruns": 2,
+  "slow_units": [],
+  "slowest_step": "day 1 19:32 0.7 ms: walk 0.0ms, grid 0.7ms, ",
+  "step_ms": {
+    "max": 3.816999912261963,
+    "p50": 0.02850000001490116,
+    "p95": 0.1468999981880188,
+    "p99": 0.2757999897003174
+  },
+  "steps": 6479,
+  "steps_owed_at_end": 0,
+  "trade": {
+    "attempted": 6,
+    "completed": 4,
+    "delayed": 0,
+    "refused": 0
+  }
+}

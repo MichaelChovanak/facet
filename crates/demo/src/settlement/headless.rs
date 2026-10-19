@@ -10,7 +10,8 @@
 //! - `--settlement-bench-fast`: run steps as fast as possible instead of at
 //!   the configured rate (reasoning budgets still run on real time, so the
 //!   share of people who get model reasoning falls)
-//! - `--settlement-provider mock|off|live`, `--settlement-mock-latency MS`
+//! - `--settlement-provider mock|off|local|live`, `--settlement-mock-latency MS`,
+//!   `--settlement-model NAME`
 //! - `--settlement-bench-out FILE`: also write the report as JSON
 //! - `--settlement-fire-at S`: start the fire S real seconds in
 //! - `--settlement-chatter S`: every S real seconds the player walks up to
@@ -251,8 +252,8 @@ pub fn run(o: &Options) {
         "persistence": {"db_mb": db_mb, "max_writer_pending": max_store_pending, "acknowledged_seq": s.store.acknowledged().0, "errors": s.store_errors.len()},
         "memory": {"working_set_mb_start": mem0, "working_set_mb_end": mem1, "state_json_mb_start": state0 as f64 / 1048576.0, "state_json_mb_end": state1 as f64 / 1048576.0, "journal": s.sim.journal.len(), "revisions_kept": s.sim.revisions.len()},
         "reasoning": {
-            "dispatched": t.dispatched, "completed": t.completed, "rejected": t.rejected, "rejection_reasons": r.scheduler.statuses.values().filter_map(|x| if let facet::settlement::reasoning::budget::JobStatus::Rejected(why) = x { Some(why.clone()) } else { None }).collect::<std::collections::BTreeSet<_>>(), "failed": t.failed, "timeouts": t.timeouts, "dropped": t.dropped, "superseded": t.superseded, "expired_in_queue": t.expired_queued,
-            "max_queue": t.max_queue, "max_queue_age_ms": max_queue_age, "reserved_in": t.reserved_in, "actual_in": t.actual_in, "actual_out": t.actual_out,
+            "dispatched": t.dispatched, "completed": t.completed, "rejected": t.rejected, "rejection_reasons": r.scheduler.statuses.values().filter_map(|x| if let facet::settlement::reasoning::budget::JobStatus::Rejected(why) = x { Some(why.clone()) } else { None }).fold(std::collections::BTreeMap::<String, u32>::new(), |mut m, why| { *m.entry(why).or_default() += 1; m }), "failed": t.failed, "timeouts": t.timeouts, "dropped": t.dropped, "superseded": t.superseded, "expired_in_queue": t.expired_queued,
+            "max_queue": t.max_queue, "max_queue_age_ms": max_queue_age, "reserved_in": t.reserved_in, "actual_in": t.actual_in, "actual_out": t.actual_out, "peak_input_share": t.peak_input_share, "budget_fault": r.scheduler.ledger.fault.clone(),
             "latency_ms_p50": r.scheduler.latency(0.5), "latency_ms_p95": r.scheduler.latency(0.95),
             "people_reasoned": reasoned.len(), "fraction_of_population": reasoned.len() as f32 / population.max(1) as f32,
             "calls_per_minute": (t.dispatched.iter().sum::<u64>() as f32) / (real / 60.0),

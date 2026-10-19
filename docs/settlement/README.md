@@ -64,23 +64,40 @@ cargo run --release -p demo -- --settlement-headless --settlement-replay <the .s
 A recording replays faithfully only under the reducer that made it, so
 one from another record-schema version is refused with a message.
 
-### Live inference (not yet exercised: no credentials on the build machine)
+### Live inference with a local model (free; the tested path)
+
+The live adapter speaks to a local [Ollama](https://ollama.com) server, so
+characters can be voiced by a real model at no per-token cost. Tested with
+Ollama 0.40.5 and `qwen2.5:7b` (4.7 GB; ~5.5 GB of GPU memory on an 8 GB
+RTX 3070 Ti, ~2 s per reply).
 
 ```powershell
-$env:FACET_LLM_MODEL = "claude-opus-5-5"        # required; nothing is hard-coded
-$env:ANTHROPIC_API_KEY = "<your key>"            # or FACET_LLM_API_KEY
-# optional: $env:FACET_LLM_EFFORT = "low" (default) | "none" | ...
-# optional: $env:FACET_LLM_ENDPOINT = "https://api.anthropic.com/v1/messages"
-cargo run --release -p demo -- --settlement --settlement-provider live --settlement-case false-accusation --seed 7
+winget install Ollama.Ollama          # starts a server on 127.0.0.1:11434
+ollama pull qwen2.5:7b                # or a smaller model, e.g. qwen2.5:3b
+cargo run --release -p demo -- --settlement --settlement-provider local --settlement-model qwen2.5:7b --settlement-case false-accusation
 ```
 
-This path is built and tested offline (request format, usage
-reconciliation, error classification, credential redaction) against a
-local HTTP server, but no real provider has answered it yet: acceptance
-criterion A13 is outstanding. If the variables are missing the game
-still runs, with reasoning marked unavailable and the reason on screen.
-The model sees at most 2,000 input and returns at most 200 output tokens
-per call, twelve calls a minute in all.
+The model is loaded when the game starts and kept for 30 minutes. If the
+server isn't running, the game still runs: each request fails, is
+recorded, and the person says nothing useful. The same budget applies as
+for a paid API (12 calls a minute, 2,000 input and 200 output tokens per
+call): it keeps a local GPU from being saturated as much as it caps cost.
+
+Other servers and the hosted API use the same settings:
+
+| Variable | Meaning |
+|---|---|
+| `FACET_LLM_API` | `ollama` (default without an Anthropic key), `openai` (any OpenAI-compatible server: LM Studio, llama.cpp, vLLM; set the endpoint), `anthropic` |
+| `FACET_LLM_MODEL` | the model (or `--settlement-model`) |
+| `FACET_LLM_ENDPOINT` | the server URL (defaults for `ollama` and `anthropic`) |
+| `FACET_LLM_API_KEY` / `ANTHROPIC_API_KEY` | a credential, if the server needs one; never logged or saved |
+| `FACET_LLM_BYTES_PER_TOKEN` | the input estimate (2.5); lower it if a budget fault reports an undercount |
+| `FACET_LLM_CONTEXT` | Ollama context window (4096) |
+| `FACET_LLM_EFFORT` | Anthropic effort (`low`) |
+
+`--settlement-provider live` uses `FACET_LLM_API`; `local` forces Ollama.
+The Anthropic dialect is tested against a local fake server only (no paid
+calls were made).
 
 ## Playing
 
@@ -154,6 +171,7 @@ tests (`tests*.rs`).
 | Retries | 1, background transient failures only | `BudgetConfig::max_retries` |
 | Context sections | 500 / 300 / 400 / 500 / 300 tokens; 3 bytes per token estimate + 40 framing | `ContextBudget` |
 | Mock latency | 700 ms | `--settlement-mock-latency` |
+| Input estimate | 3.0 bytes per token (mock), 2.5 (live) | `ContextBudget::bytes_per_token`, `FACET_LLM_BYTES_PER_TOKEN` |
 | Writer queue | 8,192 messages | `install` in the demo |
 | Replay checkpoints | transcript hash every 360 steps (one sim hour); full state at session start/end and saves | `Settlement::checkpoint_every` |
 | Fire perception | 8 people noted at the scene per observer; 64 observers per step | `fire::SCENE_NOTICE`, `PERCEIVE_CHUNK` |
@@ -185,7 +203,7 @@ is refused with a message saying which.
   (saves don't hold them).
 - **Recording size**: every step is an input, so a recording grows about
   linearly with play time (see the benchmark report).
-- **Live provider**: built but never run against a real model (A13).
+- **Live provider**: exercised with a local 7B model (Qwen 2.5 via Ollama); the hosted Anthropic dialect is tested offline only. A 7B model makes mistakes the validator catches (about one reply in five refused in the test runs: wrong handles, memories citing nothing the person holds).
 - **Rendered-scene timing**: not measured; the GPU was in use by another
   application throughout (see the benchmark report for the commands).
 - **Large populations**: at 2,400 people the worst step is ~60 ms when a

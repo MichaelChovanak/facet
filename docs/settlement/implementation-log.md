@@ -25,7 +25,7 @@ Bevy 0.19.0.
 | 4 | Collective decisions and cultural feedback | Complete | see git log "Settlement prototype, phase 4" |
 | 5 | Budgeted reasoning with mock and failure modes | Complete | see git log "Settlement prototype, phase 5" |
 | 6 | Durable saves, recorded replay, live inference | Complete except A13 (no credentials; adapter and offline tests done) | see git log "Settlement prototype, phase 6" |
-| 7 | Performance, scenario validation, handoff | Partly complete: headless benchmarks and handoff done; rendered-scene timing blocked (GPU in use by another application); A13 outstanding | see git log "Settlement prototype, phase 7" |
+| 7 | Performance, scenario validation, handoff | Partly complete: headless benchmarks, handoff and A13 (local model) done; rendered-scene timing not yet measured | see git log "Settlement prototype, phase 7" |
 
 The reducer for phases 1–4 was written alongside phase 0 (it is one
 coherent state machine); each phase is marked complete only once its exit
@@ -401,6 +401,18 @@ Not done in this phase, with reasons:
   recording that this build correctly refuses, so it was removed rather
   than shipped stale. One command makes a fresh one (README).
 
+### Local model (after the handoff)
+
+At the user's direction, live inference was tested on a local model
+instead of a paid API. The live adapter gained Ollama and
+OpenAI-compatible dialects beside Anthropic (`--settlement-provider
+local`, `--settlement-model`), a model preload, a configurable input
+estimate (2.5 bytes per token for live providers, after Qwen's tokenizer
+left a call at 91% of its reservation at 3.0), per-call peak and fault
+telemetry, rejection counts by reason, an explanation of the option
+notation in the instructions, and third-person wording for a retold
+confession.
+
 ## Acceptance matrix
 
 | ID | Result | Evidence |
@@ -416,8 +428,8 @@ Not done in this phase, with reasons:
 | A09 | Met | `a_hung_provider_never_stalls_routines_or_flight`; `immediate_danger_overrides_a_pending_conversation`; `stale_or_unauthorized_proposals_are_refused` (newer turn, dead speaker, duplicate completion); `a_late_trade_answer_cannot_trade_twice` |
 | A10 | Met | `saves_restore_the_world_at_pre_fire_post_fire_post_policy_and_mid_job_points`; `a_session_is_durable_and_replays_to_the_same_checkpoints_without_a_provider` (also: a copied file alone replays; a changed input is caught); `the_spending_ledger_survives_a_restart_conservatively`; rendered save → load → replay (`4/4 checkpoints matched, provider calls 0`) |
 | A11 | Met | `the_inspector_explains_a_belief_through_its_evidence`; F2/F3/F4/F6 views; the truth view is separate and never used to build contexts (A03 tests) |
-| A12 | Partly met | Headless CPU, persistence, memory and inference metrics at 28 / 240 / 2,400 with fidelity stated ([benchmark-report.md](benchmark-report.md)); rendered-scene frame-time comparison not measured (GPU in use); live provider metrics not available |
-| A13 | **Outstanding** | No credentials or local model server on the build machine. The Anthropic adapter is built and tested offline (request format, usage reconciliation, transient/permanent errors, credential redaction); the command to close it is in the README |
+| A12 | Partly met | Headless CPU, persistence, memory and inference metrics at 28 / 240 / 2,400 with fidelity stated, and a local model's latency, tokens and refusals ([benchmark-report.md](benchmark-report.md)); rendered-scene frame-time comparison not measured |
+| A13 | Met (local model) | `qwen2.5:7b` on a local Ollama server through the same scheduler, context builder and validator: 26 calls across all three job classes, no timeouts, no budget fault, 9 refusals by validation; recorded and replayed with 0 provider calls, 19/19 checkpoints ([benchmark-report.md](benchmark-report.md)); in-game conversation screenshot. The hosted Anthropic dialect is tested offline only (no paid calls, at the user's request) |
 
 ## Final handoff checklist
 
@@ -427,7 +439,7 @@ Not done in this phase, with reasons:
 - [x] Autonomous routines, trades, commitments and bounded claim sharing.
 - [x] Private beliefs, public positions, council policies, observable consequences.
 - [x] Inspector for evidence, relationships, groups, actions and budgets.
-- [x] Mock and recorded-replay paths; [ ] live path exercised against a real provider (A13).
+- [x] Mock and recorded-replay paths; live path exercised against a real (local) model (A13).
 - [x] Save/load checkpoints and failure recovery.
 - [x] Acceptance-test results and commands actually executed.
 - [x] Larger-population benchmark report with fidelity stated; [ ] rendered baseline comparison.

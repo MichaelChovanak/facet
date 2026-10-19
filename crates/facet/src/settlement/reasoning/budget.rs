@@ -252,6 +252,10 @@ pub struct BudgetTelemetry {
     pub reserved_out: u64,
     pub actual_in: u64,
     pub actual_out: u64,
+    /// The tightest single call: the highest provider-counted input as a
+    /// share of what was reserved for it (above 1.0 is a budget fault).
+    #[serde(default)]
+    pub peak_input_share: f32,
     pub latencies_ms: Vec<u64>,
     pub per_actor: BTreeMap<AgentId, u32>,
     pub decisions: VecDeque<Decision>,
@@ -462,6 +466,9 @@ impl Scheduler {
             if let Some(u) = r.usage {
                 self.telemetry.actual_in += u.input as u64;
                 self.telemetry.actual_out += (u.output + u.reasoning) as u64;
+                if reserved.0 > 0 {
+                    self.telemetry.peak_input_share = self.telemetry.peak_input_share.max(u.input as f32 / reserved.0 as f32);
+                }
                 if u.input > reserved.0 {
                     self.ledger.fault = Some(format!("input underestimated: reserved {} tokens, the provider counted {} ({})", reserved.0, u.input, f.job.id));
                 } else if u.output + u.reasoning > reserved.1 {

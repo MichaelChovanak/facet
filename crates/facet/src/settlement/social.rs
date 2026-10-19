@@ -109,6 +109,9 @@ impl Sim {
                 let by = self.called(viewer, cl.issuer);
                 let speaker = if cl.institution.is_some() { format!("{by} (for the town)") } else { by };
                 match cl.content {
+                    // A confession, retold by someone else (or read back).
+                    Observation::OwnAct { deliberate: true, .. } if cl.issuer != viewer => format!("{speaker} says they set the fire themselves"),
+                    Observation::OwnAct { deliberate: false, .. } if cl.issuer != viewer => format!("{speaker} says they knocked the lantern over: the fire was their accident"),
                     Observation::Found { .. } => format!("{speaker} says they found {}", self.describe(viewer, &cl.content)),
                     Observation::Asserts { .. } => format!("{speaker} says {}", self.describe(viewer, &cl.content)),
                     _ => format!("{speaker} says they saw {}", self.describe(viewer, &cl.content)),
@@ -147,6 +150,9 @@ impl Sim {
                         Observation::Asserts { .. } => format!("I tell you, {content}."),
                         _ => format!("I saw {content}."),
                     }
+                } else if let Observation::OwnAct { deliberate, .. } = cl.content {
+                    let who = self.called(speaker, cl.issuer);
+                    if deliberate { format!("{who} says they set the fire themselves.") } else { format!("{who} says they knocked the lantern over, and the fire was their accident.") }
                 } else {
                     format!("{} says they saw {content}.", self.called(speaker, cl.issuer))
                 }
