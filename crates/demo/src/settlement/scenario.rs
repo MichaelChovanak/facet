@@ -378,6 +378,13 @@ pub fn synthetic(residents: usize, seed: u64) -> ScenarioSpec {
         let _ = i;
         agents.push(v);
     }
+    // The player (for scripted conversation load).
+    if let Some(p) = spec.agents.iter().find(|a| a.kind == AgentKind::Player) {
+        let mut p = p.clone();
+        p.home = PLAZA;
+        p.work = PLAZA;
+        agents.push(p);
+    }
     let mut relationships = Vec::new();
     for h in 0..households {
         for a in h * 4..(h * 4 + 4).min(n) {

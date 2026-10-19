@@ -17,6 +17,9 @@ use super::scenario::Fixture;
 use super::sim::*;
 use super::world::*;
 
+/// How many people at the scene one observer notes (a crowd is not a list).
+pub const SCENE_NOTICE: usize = 8;
+
 impl Sim {
     pub(crate) fn start_fire(&mut self) {
         if !self.receipts.insert("fire".into()) {
@@ -53,7 +56,9 @@ impl Sim {
         // Perception, from where people actually stand.
         let c = self.config.clone();
         let everyone: Vec<Agent> = self.agents.values().filter(|a| a.active()).cloned().collect();
-        let at_scene: Vec<AgentId> = everyone.iter().filter(|a| dist(a.pos, center) <= c.scene_radius).map(|a| a.id).collect();
+        let mut at_scene: Vec<(f32, AgentId)> = everyone.iter().filter(|a| dist(a.pos, center) <= c.scene_radius).map(|a| (dist(a.pos, center), a.id)).collect();
+        at_scene.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let at_scene: Vec<AgentId> = at_scene.into_iter().map(|x| x.1).collect();
         let actor = truth.cause.and_then(|x| everyone.iter().find(|a| a.id == x)).filter(|a| dist(a.pos, center) <= c.scene_radius).cloned();
         let mut alarm_by: Option<(f32, AgentId, EvidenceId)> = None;
         for o in self.nearby(center, c.smoke_radius) {
@@ -73,14 +78,15 @@ impl Sim {
             }
             // Who was standing at the scene.
             if d <= c.scene_radius * 1.6 {
-                for &w in at_scene.iter().filter(|w| **w != o) {
+                // In a crowd one notes a few people, the nearest to the fire.
+                for &w in at_scene.iter().filter(|w| **w != o).take(SCENE_NOTICE) {
                     let ev = self.new_evidence(EvidenceKind::Observation, Observation::PersonSeen { who: w, place, event: fire, minutes: 0, at_scene: true }, fire, place, Visibility::Witness(o));
                     xs.extend(self.expose(o, Item::Evidence(ev), Channel::Perception, None, None));
                 }
                 // Who had been there in the last half hour and left.
                 let earlier: Vec<(AgentId, SimTime)> = self.visits.get(&place).into_iter().flatten().filter(|(w, _, left)| *w != o && left.is_some_and(|l| self.now.since(l) <= 30 * MINUTE)).map(|(w, _, l)| (*w, l.unwrap())).collect();
                 let here_since = self.visits.get(&place).into_iter().flatten().filter(|(w, _, left)| *w == o && left.is_none()).map(|(_, a, _)| *a).min();
-                for (w, left) in earlier {
+                for (w, left) in earlier.into_iter().take(SCENE_NOTICE / 2) {
                     if here_since.is_some_and(|s| s <= left) {
                         let minutes = -(self.now.since(left) / MINUTE) as i32;
                         let ev = self.new_evidence(EvidenceKind::Observation, Observation::PersonSeen { who: w, place, event: fire, minutes, at_scene: true }, fire, place, Visibility::Witness(o));
@@ -97,7 +103,7 @@ impl Sim {
                 xs.extend(self.expose(o, Item::Evidence(ev), Channel::Perception, None, None));
             }
             let s = format!("Saw {} at the {}.", if sight == Sight::Flames { "the granary burn" } else { "smoke" }, self.graph.name(place));
-            self.episode(o, Topic::Fire, at_scene.clone(), vec![fire], xs, s, if sight == Sight::Flames { 0.9 } else { 0.6 });
+            self.episode(o, Topic::Fire, at_scene.iter().copied().take(SCENE_NOTICE).collect(), vec![fire], xs, s, if sight == Sight::Flames { 0.9 } else { 0.6 });
         }
         // People together elsewhere see each other there (alibis).
         for me in everyone.iter().filter(|a| dist(a.pos, center) > c.scene_radius) {

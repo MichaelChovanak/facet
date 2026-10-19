@@ -199,6 +199,7 @@ pub fn show_aftermath(
     mut embers: Query<(Entity, &Embers, &mut Transform)>,
     time: Res<Time>,
 ) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let burned = s.sim.fire.event.is_some();
     for mut v in &mut intact {
         *v = if burned { Visibility::Hidden } else { Visibility::Inherited };

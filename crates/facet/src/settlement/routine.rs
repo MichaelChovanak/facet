@@ -482,6 +482,10 @@ impl Sim {
         }
         traders.sort_by(|a, b| self.willingness(id, *b).total_cmp(&self.willingness(id, *a)).then(a.cmp(b)));
         let trader = traders[0];
+        // Can the household pay at all? (Not an attempt if not.)
+        if !sell && self.ledger.balance(purse, Good::Coins) < qty * PRICE {
+            return;
+        }
         self.trade.attempted += 1;
         if self.willingness(id, trader) < 0.35 {
             // Declined on suspicion: counted as a refusal, felt by the trader.

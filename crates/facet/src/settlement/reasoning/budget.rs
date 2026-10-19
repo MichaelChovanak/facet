@@ -287,6 +287,11 @@ impl Scheduler {
         Self { config, ledger: Ledger::default(), queue: Vec::new(), flights: BTreeMap::new(), last_served: BTreeMap::new(), telemetry: BudgetTelemetry::default(), statuses: BTreeMap::new(), seed }
     }
 
+    /// How long the oldest queued job has waited (ms).
+    pub fn oldest_queued_ms(&self, now: u64) -> u64 {
+        self.queue.iter().map(|p| now.saturating_sub(p.enqueued_ms)).max().unwrap_or(0)
+    }
+
     pub fn queue_len(&self) -> usize {
         self.queue.len()
     }

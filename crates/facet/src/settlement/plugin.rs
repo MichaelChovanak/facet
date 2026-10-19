@@ -38,6 +38,28 @@ use crate::lowpoly::Rng;
 use crate::player::{FirstPerson, PlayerSet};
 use crate::stats::{DamageSet, Died};
 
+/// Settlement main-thread work this frame (microseconds), summed by every
+/// settlement system's own [`cpu_scope`]; the benchmark reads and clears it.
+pub static FRAME_WORK_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Counts the time until it's dropped as settlement work.
+pub struct CpuScope(Instant);
+
+impl Drop for CpuScope {
+    fn drop(&mut self) {
+        FRAME_WORK_US.fetch_add(self.0.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn cpu_scope() -> CpuScope {
+    CpuScope(Instant::now())
+}
+
+/// Take this frame's settlement work (ms) and start the next.
+pub fn take_frame_work_ms() -> f32 {
+    FRAME_WORK_US.swap(0, std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0
+}
+
 /// A body bound to a settlement person.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct SettlementBody {
@@ -75,11 +97,14 @@ pub struct Telemetry {
     pub overruns: u64,
     pub steps: u64,
     pub inputs: u64,
+    /// Settlement work this frame outside `drive` (steering, body sync,
+    /// reasoning, UI), ms; the benchmark reads and clears it.
+    pub frame_extra_ms: f32,
 }
 
 impl Default for Telemetry {
     fn default() -> Self {
-        Self { frame_ms: VecDeque::with_capacity(4096), owed_steps: 0, overruns: 0, steps: 0, inputs: 0 }
+        Self { frame_ms: VecDeque::with_capacity(4096), owed_steps: 0, overruns: 0, steps: 0, inputs: 0, frame_extra_ms: 0.0 }
     }
 }
 
@@ -323,6 +348,7 @@ pub fn look_for(sim: &Sim, a: AgentId) -> HumanLook {
 /// Bodies for everyone present; none for anyone gone. A person coming back
 /// gets a new body bound to the same identity.
 fn sync_bodies(mut commands: Commands, mut s: ResMut<Settlement>, mut meshes: ResMut<Assets<Mesh>>, assets: Option<Res<HumanAssets>>, existing: Query<(), With<SettlementBody>>) {
+    let _cpu = cpu_scope();
     let Some(assets) = assets else { return };
     let ids: Vec<AgentId> = s.sim.agents.keys().copied().collect();
     for a in ids {
@@ -362,6 +388,7 @@ fn sync_bodies(mut commands: Commands, mut s: ResMut<Settlement>, mut meshes: Re
 /// Run the social clock: queued inputs first, then as many steps as real
 /// time owes, inside the work slice.
 fn drive(time: Res<Time>, mut s: ResMut<Settlement>, bodies: Query<(&SettlementBody, &GlobalTransform)>, mut out: MessageWriter<SettlementChange>) {
+    let _cpu = cpu_scope();
     let start = Instant::now();
     let s = &mut *s;
     if !s.social {
@@ -464,6 +491,7 @@ fn steer(
     mut bodies: Query<(Entity, &SettlementBody, &mut Creature, &Transform, &mut Walker, Has<Flee>, Option<&mut crate::armed::Armed>)>,
     players: Query<&Transform, (With<FirstPerson>, Without<SettlementBody>)>,
 ) {
+    let _cpu = cpu_scope();
     let dt = time.delta_secs();
     let player_at = players.iter().next().map(|t| t.translation);
     let mut queued = Vec::new();
@@ -544,6 +572,7 @@ fn steer(
 
 /// Blows and deaths, resolved to persistent IDs before bodies vanish.
 pub(crate) fn capture_combat(mut s: ResMut<Settlement>, mut hits: MessageReader<CombatHit>, mut died: MessageReader<Died>) {
+    let _cpu = cpu_scope();
     if s.replay.is_some() {
         hits.clear();
         died.clear();

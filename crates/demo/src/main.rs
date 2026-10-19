@@ -23,6 +23,9 @@
 //! --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
 //! world has loaded, then quit).
 
+
+// (The settlement benchmark reports are large `json!` literals.)
+#![recursion_limit = "256"]
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PresentMode};
@@ -49,6 +52,11 @@ fn main() {
     // --settlement: the settlement prototype instead of the Dungeon Core
     // game (see `settlement`); without it nothing below changes.
     let settlement = settlement::Options::from_args();
+    // --settlement-headless: no window at all (benchmarks, recordings).
+    if std::env::args().any(|a| a == "--settlement-headless") {
+        settlement::headless::run(&settlement);
+        return;
+    }
     let mut app = App::new();
     // --bench SECS: fly straight ahead (streaming new terrain the whole
     // way), then print frame-time stats and quit.
@@ -82,7 +90,7 @@ fn main() {
                 title: "facet".into(),
                 // (No vsync for unattended runs: benches, and screenshots,
                 // which otherwise stall while the display sleeps.)
-                present_mode: if arg::<f32>("--bench").is_some() || arg::<f32>("--bench-slash").is_some() || arg::<String>("--shot").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
+                present_mode: if arg::<f32>("--bench").is_some() || arg::<f32>("--bench-slash").is_some() || arg::<String>("--shot").is_some() || arg::<f32>("--settlement-bench").is_some() { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync },
                 ..default()
             }),
             ..default()

@@ -641,6 +641,13 @@ impl Sim {
         let mut rejected = None;
         match input {
             Input::Tick { positions } => self.step(positions),
+            Input::Positions(ps) => {
+                for (a, p) in ps {
+                    if let Some(agent) = self.agents.get_mut(&a) {
+                        agent.pos = [p[0] as f32 / 10.0, p[1] as f32 / 10.0];
+                    }
+                }
+            }
             Input::Arrived { agent, node } => self.arrived(agent, node),
             Input::Blocked { agent, from, to } => self.blocked(agent, from, to),
             Input::Attack { attacker, target, damage } => self.attacked(attacker, target, damage),

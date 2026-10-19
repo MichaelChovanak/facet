@@ -57,7 +57,7 @@ pub fn run(time: Res<Time>, mut script: ResMut<Script>, mut s: ResMut<Settlement
         tf.translation = Vec3::new(p[0] + 3.0, tf.translation.y, p[1] + 3.0);
         fp.yaw = std::f32::consts::FRAC_PI_4;
         if let Some(me) = s.sim.player {
-            s.sim.agents.get_mut(&me).unwrap().pos = [p[0] + 1.0, p[1] + 1.0];
+            s.inbox.push_back(Input::Positions(vec![(me, [((p[0] + 1.0) * 10.0) as i32, ((p[1] + 1.0) * 10.0) as i32])]));
             s.inbox.push_back(Input::Act { actor: me, action: Action::Investigate, source: Source::Player, key: Some("script-search".into()) });
         }
     }
@@ -74,7 +74,7 @@ pub fn run(time: Res<Time>, mut script: ResMut<Script>, mut s: ResMut<Settlement
             fp.yaw = 0.0;
             fp.pitch = -0.1;
             if let Some(me) = s.sim.player {
-                s.sim.agents.get_mut(&me).unwrap().pos = [pos[0], pos[1] + 1.6];
+                s.inbox.push_back(Input::Positions(vec![(me, [(pos[0] * 10.0) as i32, ((pos[1] + 1.6) * 10.0) as i32])]));
             }
             ui.open_request = Some(who);
         }

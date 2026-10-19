@@ -1,0 +1,83 @@
+{
+  "changes_per_real_second": 2.858269691467285,
+  "contacts": 55,
+  "contacts_deferred": 0,
+  "due_lag_ms_sim": {
+    "max": 0.0,
+    "p95": 0.0
+  },
+  "events_per_real_second": 0.44165682792663574,
+  "exposures": 0,
+  "fidelity": "reduced simulation: identical rules per person, coarse (reducer-stepped) movement, no bodies or rendering, one global reasoning allowance of 12 calls a minute shared by everyone; language is generated only for the people the scheduler dispatched (see fraction_of_population)",
+  "fire_happened": false,
+  "frame_work_ms": {
+    "max": 0.8437000513076782,
+    "p50": 0.004500000271946192,
+    "p95": 0.03139999881386757,
+    "p99": 0.0982000008225441
+  },
+  "max_due_backlog": 0,
+  "memory": {
+    "journal": 82,
+    "revisions_kept": 0,
+    "state_json_mb_end": 0.10511970520019531,
+    "state_json_mb_start": 0.05961799621582031,
+    "working_set_mb_end": 14.21484375,
+    "working_set_mb_start": 13.3359375
+  },
+  "mode": "paced",
+  "persistence": {
+    "acknowledged_seq": 208,
+    "db_mb": 4.136199951171875,
+    "errors": 0,
+    "max_writer_pending": 2
+  },
+  "policies": 0,
+  "population": 28,
+  "provider": "Reasoning: mock (mock-1) | 0 queued, 0 thinking | last 60 s: 0/12 calls, 0 in / 0 out tokens",
+  "real_seconds": 120.00267028808594,
+  "reasoning": {
+    "actual_in": 0,
+    "actual_out": 0,
+    "calls_per_minute": 0.0,
+    "completed": 0,
+    "dispatched": [
+      0,
+      0,
+      0
+    ],
+    "dropped": 0,
+    "expired_in_queue": 0,
+    "failed": 0,
+    "fraction_of_population": 0.0,
+    "latency_ms_p50": null,
+    "latency_ms_p95": null,
+    "max_queue": 0,
+    "max_queue_age_ms": 0,
+    "people_reasoned": 0,
+    "rejected": 0,
+    "reserved_in": 0,
+    "superseded": 0,
+    "timeouts": 0
+  },
+  "residents": 24,
+  "revisions": 0,
+  "scenario": "ashgrove-accident",
+  "sim_time_end": "day 1 09:23",
+  "simulated_hours": 2.3972222805023193,
+  "slice_overruns": 0,
+  "step_ms": {
+    "max": 0.8331999778747559,
+    "p50": 0.017799999564886093,
+    "p95": 0.10559999942779541,
+    "p99": 0.19039998948574066
+  },
+  "steps": 863,
+  "steps_owed_at_end": 0,
+  "trade": {
+    "attempted": 0,
+    "completed": 0,
+    "delayed": 0,
+    "refused": 0
+  }
+}

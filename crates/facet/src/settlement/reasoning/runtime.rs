@@ -94,7 +94,12 @@ impl Plugin for ReasoningPlugin {
 }
 
 fn reason(mut r: ResMut<Reasoning>, mut s: ResMut<Settlement>, mut changes: MessageReader<SettlementChange>) {
-    let r = &mut *r;
+    let _cpu = crate::settlement::plugin::cpu_scope();
+    reason_inner(&mut r, &mut s, &mut changes);
+}
+
+fn reason_inner(r: &mut ResMut<Reasoning>, s: &mut ResMut<Settlement>, changes: &mut MessageReader<SettlementChange>) {
+    let r = &mut **r;
     let now = r.clock.now_ms();
     for SettlementChange(c) in changes.read() {
         match c {

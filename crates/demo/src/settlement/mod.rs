@@ -25,7 +25,9 @@ use facet::settlement::reasoning::runtime::{Mode, Reasoning, ReasoningPlugin};
 use facet::settlement::reasoning::{BudgetConfig, Provider, Scheduler};
 use facet::settlement::sim::{Sim, SimConfig};
 
+pub mod bench;
 pub mod check;
+pub mod headless;
 pub mod scenario;
 pub mod scene;
 pub mod script;
@@ -188,6 +190,11 @@ pub fn install(app: &mut App, o: &Options) {
             settlement.persistence_status = format!("NOT RECORDING: {e}");
         }
     }
+    // --settlement-social off: the same bodies and scene, no social
+    // processing (the benchmark's baseline).
+    if arg::<String>("--settlement-social").as_deref() == Some("off") {
+        settlement.social = false;
+    }
     let r = reasoning(o, ledger);
     app.insert_resource(settlement)
         .insert_resource(r)
@@ -196,6 +203,7 @@ pub fn install(app: &mut App, o: &Options) {
         .add_systems(PostStartup, scene::spawn_scene)
         .add_systems(Update, (scene::show_aftermath, save_key, place_player_once));
     script::install(app);
+    bench::install(app);
     if let Some(secs) = arg::<f32>("--settlement-selfcheck") {
         app.insert_resource(check::SelfCheck { secs, stage: 0 }).add_systems(Last, check::self_check);
     }

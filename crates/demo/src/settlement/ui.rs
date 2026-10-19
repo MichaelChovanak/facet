@@ -149,6 +149,7 @@ fn spawn_ui(mut commands: Commands) {
 
 /// Words said near the player and public notices, for the panel and HUD.
 fn collect(mut changes: MessageReader<SettlementChange>, s: Res<Settlement>, mut ui: ResMut<SettlementUi>) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let Some(me) = s.sim.player else { return };
     for SettlementChange(c) in changes.read() {
         match c {
@@ -192,6 +193,7 @@ fn collect(mut changes: MessageReader<SettlementChange>, s: Res<Settlement>, mut
 
 /// The settlement person under the crosshair (within 14 m).
 fn aim(mut ui: ResMut<SettlementUi>, s: Res<Settlement>, cams: Query<&GlobalTransform, With<FirstPersonCamera>>, bodies: Query<(&SettlementBody, &GlobalTransform, &facet::combat::Hittable)>) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let Ok(cam) = cams.single() else { return };
     let (eye, dir) = (cam.translation(), *cam.forward());
     let mut best: Option<(f32, AgentId)> = None;
@@ -240,6 +242,7 @@ fn hotkeys(
     mut cursors: Query<&mut CursorOptions>,
     players: Query<&Transform, With<FirstPerson>>,
 ) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     if ui.talking.is_some() {
         return;
     }
@@ -319,6 +322,7 @@ fn type_text(
     mut entry: ResMut<TextEntry>,
     mut cursors: Query<&mut CursorOptions>,
 ) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let Some(npc) = ui.talking else {
         keyboard.clear();
         return;
@@ -362,6 +366,7 @@ fn type_text(
 }
 
 fn click(mut ui: ResMut<SettlementUi>, mut s: ResMut<Settlement>, buttons: Query<(&Interaction, &Choice), Changed<Interaction>>, mut free: ResMut<CursorFree>, mut entry: ResMut<TextEntry>, mut cursors: Query<&mut CursorOptions>) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let Some(npc) = ui.talking else { return };
     let Some(me) = s.sim.player else { return };
     for (i, choice) in &buttons {
@@ -401,6 +406,7 @@ fn button(p: &mut ChildSpawnerCommands, label: String, choice: Choice) {
 
 #[allow(clippy::too_many_arguments)]
 fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Settlement>, reasoning: Option<Res<Reasoning>>, mut root: Query<&mut Visibility, With<PanelRoot>>, body: Query<Entity, With<PanelBody>>, mut last: Local<u64>, mut evidence: Query<(&mut Text, &mut Visibility), (With<EvidenceText>, Without<PanelRoot>)>) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let Ok(mut vis) = root.single_mut() else { return };
     let Some(me) = s.sim.player else { return };
     // The evidence list (J).
@@ -498,6 +504,7 @@ fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Set
 
 #[allow(clippy::too_many_arguments)]
 fn render_hud(ui: Res<SettlementUi>, s: Res<Settlement>, mut lines: ResMut<StatusLines>, reasoning: Option<Res<Reasoning>>, mut hud: Query<&mut Text, (With<HudText>, Without<AimText>)>, mut aim: Query<&mut Text, (With<AimText>, Without<HudText>)>) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let Some(me) = s.sim.player else { return };
     if let Some(r) = reasoning.as_deref() {
         lines.reasoning = r.status_line();
@@ -537,6 +544,7 @@ fn render_hud(ui: Res<SettlementUi>, s: Res<Settlement>, mut lines: ResMut<Statu
 }
 
 fn render_inspector(ui: Res<SettlementUi>, s: Res<Settlement>, lines: Res<StatusLines>, mut q: Query<(&mut Text, &mut Visibility), With<InspectText>>, mut frame: Local<u32>) {
+    let _cpu = facet::settlement::plugin::cpu_scope();
     let Ok((mut text, mut vis)) = q.single_mut() else { return };
     let Some(view) = ui.view else {
         *vis = Visibility::Hidden;

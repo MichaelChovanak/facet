@@ -270,6 +270,8 @@ pub enum Input {
     /// Advance one social step. Rendered mode sends sampled positions
     /// (decimeters) of people whose body moved.
     Tick { positions: Vec<(AgentId, [i32; 2])> },
+    /// Sampled positions (decimeters) without advancing time.
+    Positions(Vec<(AgentId, [i32; 2])>),
     Arrived { agent: AgentId, node: LocationId },
     Blocked { agent: AgentId, from: LocationId, to: LocationId },
     Attack { attacker: Option<AgentId>, target: AgentId, damage: f32 },
