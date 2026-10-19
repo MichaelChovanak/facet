@@ -107,6 +107,8 @@ pub enum Due {
     Accusation { fire: EventId },
     Rations,
     Council,
+    /// The meeting's fallback: if no reasoning proposed anything, the rule decides.
+    CouncilFallback { since: SimTime },
     CloseBallot(BallotId),
     Deadline(CommitmentId),
     OfferCheck(OfferId),
@@ -259,6 +261,8 @@ pub struct Sim {
     pub errands: BTreeMap<AgentId, Vec<(LocationId, SimTime, SimTime, String)>>,
     pub followups: VecDeque<Followup>,
     pub council_hour: i64,
+    /// When each person last got a reflection job.
+    pub last_reflection: BTreeMap<AgentId, SimTime>,
     /// People who moved (simulated movement steps them).
     pub moving: BTreeSet<AgentId>,
     /// Persistent IDs of the spec's places and people, by spec index.
@@ -274,6 +278,10 @@ pub struct Sim {
     pub buckets: Buckets,
     #[serde(skip)]
     changes: Vec<Change>,
+    /// The next share speaks no template words (a reasoned reply's own
+    /// speech says it).
+    #[serde(skip)]
+    pub(crate) quiet_share: bool,
 }
 
 /// A person's trust, read from their own relationship records.
@@ -363,6 +371,7 @@ impl Sim {
             errands: BTreeMap::new(),
             followups: VecDeque::new(),
             council_hour: spec.council_hour,
+            last_reflection: BTreeMap::new(),
             moving: BTreeSet::new(),
             visits: BTreeMap::new(),
             places: Vec::new(),
@@ -371,6 +380,7 @@ impl Sim {
             metrics: Metrics::default(),
             buckets: Buckets::default(),
             changes: Vec::new(),
+            quiet_share: false,
         };
         let locs: Vec<LocationId> = spec
             .locations
@@ -701,6 +711,14 @@ impl Sim {
             self.walk(dt);
         }
         self.hazards.retain(|h| h.until > self.now);
+        // Reasoning nobody answered for four simulated hours is dropped.
+        if self.tick % 360 == 0 {
+            let old: Vec<JobId> = self.jobs.values().filter(|j| self.now.since(j.created) > 4 * HOUR).map(|j| j.id).collect();
+            for j in old {
+                self.jobs.remove(&j);
+                self.jobs_done.insert(j);
+            }
+        }
         self.buckets = Buckets::build(16.0, self.agents.values());
         let mut done = 0;
         let mut contacts = 0;
@@ -747,6 +765,7 @@ impl Sim {
             Due::Accusation { fire } => self.accusation(fire),
             Due::Rations => self.rations(),
             Due::Council => self.council_meeting(),
+            Due::CouncilFallback { since } => self.council_fallback(since),
             Due::CloseBallot(b) => self.close_ballot(b),
             Due::Deadline(c) => self.deadline(c),
             Due::OfferCheck(o) => self.offer_check(o),
@@ -1055,6 +1074,18 @@ impl Sim {
                     changed_cause.extend(self.agents.values().filter(|a| a.kind == AgentKind::Visitor).map(|a| a.id));
                 }
                 _ => {}
+            }
+            // Unresolved conflict about the fire: worth a moment's reflection
+            // (once in six hours at most; never polled for everyone).
+            if matches!(prop, Prop::Caused { .. } | Prop::Deliberate { .. } | Prop::TestimonyFalse { .. }) {
+                let b = &self.beliefs[&agent][&prop];
+                let pro: f32 = b.contributions.iter().filter(|c| c.value > 0.0).map(|c| c.value).sum();
+                let con: f32 = -b.contributions.iter().filter(|c| c.value < 0.0).map(|c| c.value).sum::<f32>();
+                let due = self.last_reflection.get(&agent).is_none_or(|t| self.now.since(*t) >= 6 * HOUR);
+                if pro >= 1.0 && con >= 1.0 && due && self.agents[&agent].kind != AgentKind::Player {
+                    self.last_reflection.insert(agent, self.now);
+                    self.request(agent, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.7);
+                }
             }
             // Generalizations follow beliefs about members.
             if matches!(prop, Prop::Caused { .. } | Prop::Deliberate { .. }) {

@@ -1,0 +1,405 @@
+//! Phase 5: budgets, queue, failure paths, and proposal validation.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use super::budget::*;
+use super::mock::*;
+use super::*;
+use crate::settlement::clock::{ManualClock, RealClock};
+use crate::settlement::context::{self, BuiltContext, ContextBudget, Decline};
+use crate::settlement::economy::Good;
+use crate::settlement::events::*;
+use crate::settlement::ids::*;
+use crate::settlement::knowledge::Topic;
+use crate::settlement::sim::*;
+use crate::settlement::tests::{PLAYER, TRADER, beside, tiny, until};
+
+fn job(id: u32, actor: u32, kind: JobKind) -> JobRequest {
+    let topic = match kind {
+        JobKind::Dialogue => JobTopic::Conversation { with: AgentId(999) },
+        JobKind::Decision => JobTopic::Policy,
+        JobKind::Reflection => JobTopic::Reflect { topic: Topic::Fire },
+    };
+    JobRequest { id: JobId(id), actor: AgentId(actor), kind, topic, created: SimTime(0), seq: Seq(0), consequence: 0.5, urgency: 0.5, novelty: 0.5 }
+}
+
+fn ctx(estimate: u32) -> BuiltContext {
+    BuiltContext { system: "s".into(), user: "{}".into(), allowed: vec![], versions: vec![], estimate, sections: vec![], dropped: 0, hash: 1 }
+}
+
+fn fixed(estimate: u32) -> impl FnMut(&JobRequest) -> Result<BuiltContext, Decline> {
+    move |_| Ok(ctx(estimate))
+}
+
+fn long_deadlines() -> BudgetConfig {
+    BudgetConfig { dialogue_deadline_ms: 3_600_000, background_deadline_ms: 3_600_000, actor_cooldown_ms: 0, ..BudgetConfig::default() }
+}
+
+/// Every window ending at `t` respects the caps.
+fn check_window(s: &Scheduler, t: u64) {
+    let (by, n, tin, tout) = s.window(t);
+    let c = &s.config;
+    assert!(n <= c.total, "{n} calls in the window ending {t}");
+    for k in 0..3 {
+        assert!(by[k] <= c.class_limits[k], "class {k}: {} at {t}", by[k]);
+    }
+    assert!(tin <= c.window_input && tout <= c.window_output, "tokens {tin}/{tout} at {t}");
+    assert!(s.in_flight() <= c.max_in_flight as usize);
+}
+
+#[test]
+fn rolling_limits_hold_exactly_at_the_minute_boundary() {
+    let clock = ManualClock::new(0);
+    let mut p = MockProvider::new(Arc::new(clock.clone()), 0);
+    let mut s = Scheduler::new(long_deadlines(), 1);
+    let mut n = 0;
+    for kind in [JobKind::Dialogue, JobKind::Decision, JobKind::Reflection] {
+        for _ in 0..20 {
+            n += 1;
+            s.enqueue(job(n, n, kind), 0);
+        }
+    }
+    let mut t = 0;
+    let mut times = Vec::new();
+    while t <= 130_000 {
+        clock.set(t);
+        let before = s.ledger.next_dispatch;
+        s.dispatch(t, &mut p, false, &mut fixed(900));
+        times.extend(std::iter::repeat_n(t, (s.ledger.next_dispatch - before) as usize));
+        s.poll(t, &mut p);
+        check_window(&s, t);
+        if t == 59_999 {
+            assert_eq!(s.window(t).0, [6, 4, 2], "the first minute: exactly the class allowances");
+        }
+        t += 1 + (t % 7);
+    }
+    // At 60.000 s the t=0 dispatches leave the window and more go out.
+    let at = |lo: u64, hi: u64| times.iter().filter(|x| **x >= lo && **x < hi).count();
+    assert_eq!(at(0, 60_000), 12);
+    assert!(at(60_000, 60_100) > 0, "capacity returns at the boundary, not before");
+    assert_eq!(s.telemetry.dispatched.iter().sum::<u64>() as usize, times.len());
+}
+
+#[test]
+fn every_retry_is_a_counted_dispatch() {
+    let clock = ManualClock::new(0);
+    let mut p = ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Transient(10), Behaviour::Transient(10)]);
+    let mut s = Scheduler::new(long_deadlines(), 1);
+    for i in 1..=3 {
+        s.enqueue(job(i, i, JobKind::Decision), 0);
+    }
+    for t in (0..200_000).step_by(50) {
+        clock.set(t);
+        s.dispatch(t, &mut p, false, &mut fixed(500));
+        s.poll(t, &mut p);
+        check_window(&s, t);
+    }
+    // Three jobs, each tried twice (one retry), each attempt a dispatch.
+    assert_eq!(p.started.len(), 6);
+    assert_eq!(s.ledger.next_dispatch, 6);
+    assert_eq!(s.telemetry.dispatched[1], 6);
+    assert_eq!(s.telemetry.retries, 3);
+    assert_eq!(s.telemetry.failed, 3, "no third attempt");
+    assert!(p.started.iter().all(|r| r.attempt <= 1));
+    // Dialogue failures are not retried.
+    let mut s2 = Scheduler::new(long_deadlines(), 1);
+    let mut p2 = ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Transient(10)]);
+    clock.set(0);
+    s2.enqueue(job(1, 1, JobKind::Dialogue), 0);
+    for t in (0..10_000).step_by(50) {
+        clock.set(t);
+        s2.dispatch(t, &mut p2, false, &mut fixed(500));
+        s2.poll(t, &mut p2);
+    }
+    assert_eq!(p2.started.len(), 1);
+}
+
+#[test]
+fn a_burst_of_a_thousand_requests_stays_inside_every_cap() {
+    let clock = ManualClock::new(0);
+    let mut p = MockProvider::new(Arc::new(clock.clone()), 1_500);
+    let mut s = Scheduler::new(BudgetConfig { actor_cooldown_ms: 0, ..BudgetConfig::default() }, 1);
+    for i in 0..1000u32 {
+        let kind = [JobKind::Dialogue, JobKind::Decision, JobKind::Reflection][(i % 3) as usize];
+        s.enqueue(job(i + 1, i % 40, kind), 0);
+        assert!(s.queue_len() <= 128);
+    }
+    assert!(s.telemetry.dropped + s.telemetry.superseded >= 872);
+    let mut max_bg = 0;
+    for t in (0..600_000).step_by(250) {
+        clock.set(t);
+        s.dispatch(t, &mut p, false, &mut fixed(1_900));
+        s.poll(t, &mut p);
+        check_window(&s, t);
+        max_bg = max_bg.max(s.ledger.entries.iter().filter(|e| e.holds_slot() && e.kind.background()).count());
+    }
+    assert!(max_bg <= 1, "background never takes the dialogue slot");
+    let dispatched: u64 = s.telemetry.dispatched.iter().sum();
+    assert!(dispatched <= 12 * 10 + 12, "at most twelve a minute: {dispatched}");
+    // 1,900-token inputs: the 24,000-token window allows twelve.
+    assert!(s.ledger.entries.iter().all(|e| e.reserved_out == 200 && e.reserved_in <= 2_000));
+}
+
+#[test]
+fn an_input_underestimate_is_a_fault_that_blocks_dispatch_until_resolved() {
+    let clock = ManualClock::new(0);
+    let mut p = ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Overcount(5), Behaviour::Answer(5)]);
+    let mut s = Scheduler::new(long_deadlines(), 1);
+    s.enqueue(job(1, 1, JobKind::Dialogue), 0);
+    s.enqueue(job(2, 2, JobKind::Dialogue), 0);
+    clock.set(0);
+    s.dispatch(0, &mut p, false, &mut fixed(300));
+    assert_eq!(p.started.len(), 2);
+    s.enqueue(job(3, 3, JobKind::Dialogue), 0);
+    clock.set(10);
+    s.poll(10, &mut p);
+    assert!(s.ledger.fault.is_some(), "the provider counted more than was reserved");
+    s.dispatch(10, &mut p, false, &mut fixed(300));
+    assert_eq!(p.started.len(), 2, "blocked while the fault stands");
+    s.resolve_fault();
+    s.dispatch(20, &mut p, false, &mut fixed(300));
+    assert_eq!(p.started.len(), 3);
+}
+
+#[test]
+fn a_timeout_frees_the_turn_but_keeps_the_slot_and_reservation_until_settled() {
+    let clock = ManualClock::new(0);
+    let mut p = ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Hang, Behaviour::Answer(70_000)]);
+    let mut s = Scheduler::new(BudgetConfig::default(), 1);
+    s.enqueue(job(1, 1, JobKind::Decision), 0);
+    s.dispatch(0, &mut p, false, &mut fixed(800));
+    s.enqueue(job(2, 2, JobKind::Dialogue), 0);
+    s.dispatch(0, &mut p, false, &mut fixed(800));
+    assert_eq!(s.in_flight(), 2);
+    // The dialogue's 15 s deadline passes first.
+    clock.set(15_001);
+    let f = s.poll(15_001, &mut p);
+    assert!(f.is_empty());
+    assert_eq!(s.statuses[&JobId(2)], JobStatus::Expired);
+    assert_eq!(p.cancelled.len(), 1);
+    assert_eq!(s.in_flight(), 2, "cancelled, but billing unknown: the slot is still held");
+    assert_eq!(s.window(15_001).2, 1_600, "both reservations still charged");
+    // Its late answer is discarded (no retry of an expired turn), usage reconciled.
+    clock.set(70_000);
+    let f = s.poll(70_000, &mut p);
+    assert!(matches!(f.as_slice(), [Finished::Late { job: JobId(2), .. }]));
+    assert_eq!(s.in_flight(), 1);
+    // The hung decision times out at 60 s and is settled in full at 120 s.
+    clock.set(60_001);
+    s.poll(60_001, &mut p);
+    assert_eq!(s.statuses[&JobId(1)], JobStatus::Expired);
+    clock.set(120_001);
+    s.poll(120_001, &mut p);
+    assert_eq!(s.in_flight(), 0);
+    let e = s.ledger.entries.iter().find(|e| e.job == JobId(1)).unwrap();
+    assert_eq!(e.state, EntryState::Settled);
+    assert_eq!(e.charged(), (800, 200), "charged the full reservation");
+}
+
+#[test]
+fn a_dialogue_slot_stays_free_while_background_work_waits() {
+    let clock = ManualClock::new(0);
+    let mut p = ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Hang]);
+    let mut s = Scheduler::new(BudgetConfig::default(), 1);
+    for i in 1..=10 {
+        s.enqueue(job(i, i, JobKind::Reflection), 0);
+    }
+    s.dispatch(0, &mut p, false, &mut fixed(500));
+    assert_eq!(s.in_flight(), 1, "one background request at a time");
+    s.enqueue(job(50, 50, JobKind::Dialogue), 10);
+    s.dispatch(10, &mut p, false, &mut fixed(500));
+    assert_eq!(p.started.last().unwrap().job, JobId(50), "the player's conversation goes straight out");
+}
+
+#[test]
+fn equally_ranked_people_share_dispatches_fairly() {
+    let clock = ManualClock::new(0);
+    let mut p = MockProvider::new(Arc::new(clock.clone()), 200);
+    let mut s = Scheduler::new(BudgetConfig::default(), 1);
+    let mut next = 0;
+    let mut open: BTreeMap<u32, JobId> = BTreeMap::new();
+    for t in (0..900_000).step_by(100) {
+        clock.set(t);
+        // Ten people, each always wanting to talk.
+        for a in 1..=10u32 {
+            let busy = open.get(&a).is_some_and(|j| matches!(s.statuses.get(j), Some(JobStatus::Queued | JobStatus::Thinking)));
+            if !busy {
+                next += 1;
+                s.enqueue(job(next, a, JobKind::Dialogue), t);
+                open.insert(a, JobId(next));
+            }
+        }
+        s.dispatch(t, &mut p, false, &mut fixed(400));
+        s.poll(t, &mut p);
+    }
+    let counts: Vec<u32> = (1..=10).map(|a| *s.telemetry.per_actor.get(&AgentId(a)).unwrap_or(&0)).collect();
+    let (lo, hi) = (counts.iter().min().unwrap(), counts.iter().max().unwrap());
+    println!("per person: {counts:?}");
+    assert!(hi - lo <= 2, "fair rotation: {counts:?}");
+    assert!(*lo > 0);
+}
+
+#[test]
+fn newer_requests_supersede_and_pause_stops_dispatch() {
+    let clock = ManualClock::new(0);
+    let mut p = MockProvider::new(Arc::new(clock.clone()), 0);
+    let mut s = Scheduler::new(BudgetConfig::default(), 1);
+    s.enqueue(job(1, 7, JobKind::Dialogue), 0);
+    s.enqueue(job(2, 7, JobKind::Dialogue), 1);
+    assert_eq!(s.statuses[&JobId(1)], JobStatus::Superseded);
+    assert_eq!(s.queue_len(), 1);
+    s.dispatch(2, &mut p, true, &mut fixed(400));
+    assert_eq!(s.in_flight(), 0, "paused: nothing goes out");
+    s.dispatch(3, &mut p, false, &mut fixed(400));
+    assert_eq!(s.in_flight(), 1);
+}
+
+#[test]
+fn the_spending_ledger_survives_a_restart_conservatively() {
+    let clock = ManualClock::new(0);
+    let mut p = MockProvider::new(Arc::new(clock.clone()), 0);
+    let mut s = Scheduler::new(BudgetConfig { actor_cooldown_ms: 0, ..BudgetConfig::default() }, 1);
+    for i in 1..=12 {
+        s.enqueue(job(i, i, JobKind::Dialogue), 0);
+    }
+    for t in 0..40 {
+        clock.set(t * 10);
+        s.dispatch(t * 10, &mut p, false, &mut fixed(400));
+        s.poll(t * 10, &mut p);
+    }
+    assert_eq!(s.window(400).1, 6, "dialogue allowance used");
+    let saved = s.ledger.save(400, Some(1_000_000));
+    // Restarted 10 s later by the wall clock (the process clock restarts at 0).
+    let restored = Ledger::restore(&saved, 0, Some(1_010_000), 60_000);
+    let mut s2 = Scheduler::new(BudgetConfig::default(), 1);
+    s2.ledger = restored;
+    assert_eq!(s2.window(0).1, 6, "still spent after restart");
+    // Wall clock unknown or gone backwards: counted as spent just now.
+    let s3 = Ledger::restore(&saved, 0, None, 60_000);
+    assert!(s3.entries.iter().all(|e| e.at_ms == 0));
+    let s4 = Ledger::restore(&saved, 0, Some(900_000), 60_000);
+    assert!(s4.entries.iter().all(|e| e.at_ms == 0));
+    // A full minute later by the wall clock, it's free again.
+    let s5 = Ledger::restore(&saved, 0, Some(1_061_000), 60_000);
+    let mut s6 = Scheduler::new(BudgetConfig::default(), 1);
+    s6.ledger = s5;
+    assert_eq!(s6.window(0).1, 0);
+}
+
+// ── Validation in the reducer ────────────────────────────────────────────
+
+fn proposal_for(sim: &Sim, j: &JobRequest, response: Response) -> Box<ProposalIn> {
+    let c = context::build(sim, j, &ContextBudget::default()).expect("context");
+    Box::new(ProposalIn { job: j.id, actor: j.actor, kind: j.kind, topic: j.topic, versions: c.versions, allowed: c.allowed, response, provider: "test".into(), model: "t".into(), input_hash: c.hash })
+}
+
+fn last_job(sim: &Sim) -> JobRequest {
+    sim.jobs.values().last().unwrap().clone()
+}
+
+#[test]
+fn stale_or_unauthorized_proposals_are_refused() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 9, 30));
+    let (me, trader) = (sim.roster[PLAYER], sim.roster[TRADER]);
+    beside(&mut sim, me, trader);
+    let say = |sim: &mut Sim, w: &str| sim.apply(Input::Act { actor: me, action: Action::Speak { to: trader, words: w.into() }, source: Source::Player, key: None });
+    say(&mut sim, "Hello there.");
+    let j1 = last_job(&sim);
+    let p1 = proposal_for(&sim, &j1, Response { speech: Some("Hello.".into()), ..Default::default() });
+    // The player speaks again before the reply lands: the old reply is stale.
+    say(&mut sim, "Did you see the fire?");
+    let r = sim.apply(Input::Proposal(p1));
+    assert!(r.rejected.as_deref().is_some_and(|x| x.contains("stale")), "{:?}", r.rejected);
+    // A fresh one goes through, once.
+    let j2 = last_job(&sim);
+    let p2 = proposal_for(&sim, &j2, Response { speech: Some("No, I was at my cart.".into()), ..Default::default() });
+    assert!(sim.apply(Input::Proposal(p2.clone())).rejected.is_none());
+    assert!(sim.apply(Input::Proposal(p2)).rejected.as_deref() == Some("job already completed"));
+    // A handle the context never offered.
+    say(&mut sim, "Tell me.");
+    let j3 = last_job(&sim);
+    let p3 = proposal_for(&sim, &j3, Response { speech: Some("Look.".into()), cites: vec!["I99".into()], ..Default::default() });
+    assert!(sim.apply(Input::Proposal(p3)).rejected.unwrap().contains("not offered"));
+    // An action on behalf of someone else's item.
+    say(&mut sim, "Show me.");
+    let j4 = last_job(&sim);
+    let p4 = proposal_for(&sim, &j4, Response { action: Some(ProposedAction::ShareClaim { item: "I1".into(), to: "P1".into() }), ..Default::default() });
+    assert!(sim.apply(Input::Proposal(p4)).rejected.is_some());
+    // A reply for someone who has since died.
+    say(&mut sim, "Wait!");
+    let j5 = last_job(&sim);
+    let p5 = proposal_for(&sim, &j5, Response { speech: Some("...".into()), ..Default::default() });
+    sim.apply(Input::Death { agent: trader, pos: [0, 0], by: None });
+    assert!(sim.apply(Input::Proposal(p5)).rejected.is_some());
+}
+
+#[test]
+fn a_late_trade_answer_cannot_trade_twice() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 9, 30));
+    let (me, trader) = (sim.roster[PLAYER], sim.roster[TRADER]);
+    beside(&mut sim, me, trader);
+    // The player offers; the trader's reasoning is asked to answer.
+    let o = sim.new_offer(me, trader, (Good::Coins, 4), (Good::Grain, 2));
+    let j = sim.request(trader, JobKind::Decision, JobTopic::Trade { offer: o }, 0.6, 0.6, 0.5);
+    let job = sim.jobs[&j].clone();
+    let p = proposal_for(&sim, &job, Response { action: Some(ProposedAction::AcceptTrade { offer: "O1".into() }), ..Default::default() });
+    // Meanwhile the offer is settled by rule.
+    sim.settle_offer(o, Source::Routine);
+    let grain = sim.ledger.balance(crate::settlement::economy::Owner::Agent(me), Good::Grain);
+    let r = sim.apply(Input::Proposal(p));
+    assert!(r.rejected.is_some(), "the stale acceptance is refused");
+    assert_eq!(sim.ledger.balance(crate::settlement::economy::Owner::Agent(me), Good::Grain), grain, "no second transfer");
+}
+
+#[test]
+fn reflections_cannot_act_and_memories_must_rest_on_what_is_held() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 10, 30));
+    let keeper = sim.roster[crate::settlement::tests::KEEPER];
+    let j = sim.request(keeper, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.5);
+    let job = sim.jobs[&j].clone();
+    let acting = proposal_for(&sim, &job, Response { action: Some(ProposedAction::Investigate), ..Default::default() });
+    assert!(sim.apply(Input::Proposal(acting)).rejected.unwrap().contains("reflection"));
+    let j = sim.request(keeper, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.5);
+    let job = sim.jobs[&j].clone();
+    let invented = proposal_for(&sim, &job, Response { memory: vec![MemoryProposal { kind: "summary".into(), text: "I saw a dragon do it.".into(), cites: vec![] }], ..Default::default() });
+    assert!(sim.apply(Input::Proposal(invented)).rejected.is_some());
+    // A grounded one is stored with its sources and model.
+    let j = sim.request(keeper, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.5);
+    let job = sim.jobs[&j].clone();
+    let c = context::build(&sim, &job, &ContextBudget::default()).unwrap();
+    let item = c.allowed.iter().find(|(h, _)| h.starts_with('I')).unwrap().0.clone();
+    let grounded = Box::new(ProposalIn { job: job.id, actor: keeper, kind: job.kind, topic: job.topic, versions: c.versions, allowed: c.allowed, response: Response { memory: vec![MemoryProposal { kind: "summary".into(), text: "The granary burned.".into(), cites: vec![item] }], ..Default::default() }, provider: "mock".into(), model: "mock-1".into(), input_hash: c.hash });
+    assert!(sim.apply(Input::Proposal(grounded)).rejected.is_none());
+    let ep = sim.episodes[&keeper].last().unwrap();
+    assert!(ep.reflected.as_ref().is_some_and(|r| r.model == "mock-1" && !r.sources.is_empty()));
+}
+
+#[test]
+fn the_mock_decides_from_the_request_alone() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 10, 30));
+    let keeper = sim.roster[crate::settlement::tests::KEEPER];
+    let j = sim.request(keeper, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.5);
+    let job = sim.jobs[&j].clone();
+    let c = context::build(&sim, &job, &ContextBudget::default()).unwrap();
+    let req = ProviderRequest { dispatch: DispatchId(1), job: j, attempt: 0, system: c.system.clone(), user: c.user.clone(), max_output: 200, reserved_input: c.estimate, seed: 42 };
+    let a = respond(&req);
+    assert_eq!(a, respond(&req), "deterministic for the same request");
+    assert!(mock_tokens(&a) <= 200, "inside the output ceiling");
+    assert!(budget::parse_response(&a).is_ok());
+    // A real dispatch through the scheduler, validated by the reducer.
+    let clock = ManualClock::new(0);
+    let mut p = MockProvider::new(Arc::new(clock.clone()), 0);
+    let mut s = Scheduler::new(BudgetConfig::default(), 1);
+    s.enqueue(job.clone(), 0);
+    s.dispatch(0, &mut p, false, &mut |jr| context::build(&sim, jr, &ContextBudget::default()));
+    let out = s.poll(0, &mut p);
+    let Some(Finished::Proposal(prop)) = out.into_iter().next() else { panic!("a proposal") };
+    let r = sim.apply(Input::Proposal(prop));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    let _: Arc<dyn RealClock> = Arc::new(clock);
+}

@@ -10,6 +10,8 @@
 //!   (on the person being talked to, if any).
 //! - `--settlement-search-at S`: at S seconds, stand at the granary and
 //!   search it (I).
+//! - `--settlement-say TEXT`: a second after opening the panel, type TEXT
+//!   and press Enter (a reasoning-backed reply).
 
 use bevy::prelude::*;
 use facet::FirstPerson;
@@ -29,6 +31,7 @@ pub struct Script {
     asked: bool,
     searched: bool,
     viewed: bool,
+    said: bool,
 }
 
 pub fn install(app: &mut App) {
@@ -81,6 +84,13 @@ pub fn run(time: Res<Time>, mut script: ResMut<Script>, mut s: ResMut<Settlement
                 ui.dirty = true;
             }
             script.asked = true;
+        }
+        if script.asked && !script.said && t >= at + 1.5 {
+            script.said = true;
+            if let (Some(me), Some(who), Some(words)) = (s.sim.player, ui.talking, arg::<String>("--settlement-say")) {
+                s.inbox.push_back(Input::Act { actor: me, action: Action::Speak { to: who, words }, source: Source::Player, key: Some("script-say".into()) });
+                ui.dirty = true;
+            }
         }
     }
     if !script.viewed && let Some(v) = arg::<String>("--settlement-view") {

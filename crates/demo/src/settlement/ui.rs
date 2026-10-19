@@ -26,6 +26,8 @@ use facet::settlement::ids::*;
 use facet::settlement::inspect;
 use facet::settlement::knowledge::Item;
 use facet::settlement::plugin::{Settlement, SettlementBody, SettlementChange};
+use facet::settlement::reasoning::budget::JobStatus;
+use facet::settlement::reasoning::runtime::Reasoning;
 use facet::settlement::world::{AgentKind, Activity};
 use facet::{FirstPerson, FirstPersonCamera};
 
@@ -65,6 +67,8 @@ pub struct SettlementUi {
     pub open_request: Option<AgentId>,
     /// Close the panel.
     pub close_request: bool,
+    /// The latest reply asked of the conversation partner.
+    pub reply_job: Option<JobId>,
 }
 
 #[derive(Component)]
@@ -148,6 +152,10 @@ fn collect(mut changes: MessageReader<SettlementChange>, s: Res<Settlement>, mut
     let Some(me) = s.sim.player else { return };
     for SettlementChange(c) in changes.read() {
         match c {
+            Change::Job(j) if Some(j.actor) == ui.talking && j.topic == JobTopic::Conversation { with: me } => {
+                ui.reply_job = Some(j.id);
+                ui.dirty = true;
+            }
             Change::Speech { speaker, to, text, .. } => {
                 let near = *speaker == me || to.contains(&me) || s.sim.near(*speaker, me);
                 if near {
@@ -391,7 +399,8 @@ fn button(p: &mut ChildSpawnerCommands, label: String, choice: Choice) {
         .with_child((Text::new(plain(label)), font(13.0)));
 }
 
-fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Settlement>, mut root: Query<&mut Visibility, With<PanelRoot>>, body: Query<Entity, With<PanelBody>>, mut last: Local<u64>, mut evidence: Query<(&mut Text, &mut Visibility), (With<EvidenceText>, Without<PanelRoot>)>) {
+#[allow(clippy::too_many_arguments)]
+fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Settlement>, reasoning: Option<Res<Reasoning>>, mut root: Query<&mut Visibility, With<PanelRoot>>, body: Query<Entity, With<PanelBody>>, mut last: Local<u64>, mut evidence: Query<(&mut Text, &mut Visibility), (With<EvidenceText>, Without<PanelRoot>)>) {
     let Ok(mut vis) = root.single_mut() else { return };
     let Some(me) = s.sim.player else { return };
     // The evidence list (J).
@@ -425,7 +434,20 @@ fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Set
     let Ok(body) = body.single() else { return };
     let name = s.sim.called(me, npc);
     let a = s.sim.agent(npc);
-    let pending = s.sim.jobs.values().any(|j| j.actor == npc && j.topic == JobTopic::Conversation { with: me });
+    // Where their reply stands (reasoning is budgeted and may not come).
+    let pending = match (ui.reply_job, reasoning.as_deref()) {
+        (Some(j), Some(r)) => match r.status_of(j) {
+            Some(JobStatus::Queued) => Some("is gathering their thoughts... (queued for reasoning)".to_string()),
+            Some(JobStatus::Thinking) => Some("is thinking...".to_string()),
+            Some(JobStatus::Expired) => Some("lets the moment pass (no reply in time)".to_string()),
+            Some(JobStatus::Failed(_)) => Some("says nothing (reasoning unavailable; try the questions below)".to_string()),
+            Some(JobStatus::Rejected(_)) => Some("says nothing useful (their reply was refused by validation)".to_string()),
+            Some(JobStatus::Dropped | JobStatus::Superseded | JobStatus::Declined(_)) => Some("doesn't answer that".to_string()),
+            Some(JobStatus::Done) | None if s.sim.jobs.contains_key(&j) && r.mode != facet::settlement::reasoning::runtime::Mode::Dispatch => Some("can't reason right now (provider off); try the questions below".to_string()),
+            _ => None,
+        },
+        _ => None,
+    };
     let held: Vec<(Item, String)> = s.sim.held.get(&me).into_iter().flatten().rev().take(8).map(|h| (h.item, s.sim.item_text(me, h.item))).collect();
     let promises: Vec<(CommitmentId, String)> = s
         .sim
@@ -443,8 +465,8 @@ fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Set
     commands.entity(body).despawn_children().with_children(|p| {
         p.spawn((Text::new(plain(format!("Talking with {name} — {} ({})", if a.kind == AgentKind::Visitor { "a visiting trader".to_string() } else { a.role_label() }, a.intent.activity.name()))), font(16.0), TextColor(Color::srgb(1.0, 0.85, 0.3))));
         p.spawn((Text::new(if log.is_empty() { "(say something, or pick below)".to_string() } else { log.join("\n") }), font(13.0)));
-        if pending {
-            p.spawn((Text::new(format!("{name} is thinking... (queued for reasoning)")), font(12.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
+        if let Some(state) = pending {
+            p.spawn((Text::new(format!("{name} {state}")), font(12.0), TextColor(Color::srgba(1.0, 1.0, 1.0, 0.6))));
         }
         p.spawn((Text::new(format!("Say: {typed}_   (Enter to speak, Esc to leave)")), font(14.0), TextColor(Color::srgb(0.7, 0.9, 1.0))));
         p.spawn(Node { flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|row| {
@@ -474,8 +496,13 @@ fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Set
     });
 }
 
-fn render_hud(ui: Res<SettlementUi>, s: Res<Settlement>, lines: Res<StatusLines>, mut hud: Query<&mut Text, (With<HudText>, Without<AimText>)>, mut aim: Query<&mut Text, (With<AimText>, Without<HudText>)>) {
+#[allow(clippy::too_many_arguments)]
+fn render_hud(ui: Res<SettlementUi>, s: Res<Settlement>, mut lines: ResMut<StatusLines>, reasoning: Option<Res<Reasoning>>, mut hud: Query<&mut Text, (With<HudText>, Without<AimText>)>, mut aim: Query<&mut Text, (With<AimText>, Without<HudText>)>) {
     let Some(me) = s.sim.player else { return };
+    if let Some(r) = reasoning.as_deref() {
+        lines.reasoning = r.status_line();
+        lines.budget = r.scheduler.report(r.now());
+    }
     if let Ok(mut t) = hud.single_mut() {
         let speed = format!("x{:.0}", s.sim.config.rate() * s.speed);
         let state = if s.paused { "  PAUSED" } else if s.backpressure { "  SAVING (paused)" } else { "" };

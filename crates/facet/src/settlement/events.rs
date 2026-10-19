@@ -51,7 +51,8 @@ pub enum EventKind {
     BallotFailed { ballot: BallotId },
     RouteBlocked { from: LocationId, to: LocationId },
     Unreachable { goal: LocationId },
-    Reflection,
+    /// A reasoning response passed validation and was applied.
+    Reasoned { job: JobId },
     Accusation { claim: ClaimId },
 }
 

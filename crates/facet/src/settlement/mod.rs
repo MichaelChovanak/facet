@@ -47,6 +47,7 @@ pub mod knowledge;
 pub mod persistence;
 pub mod plugin;
 pub mod proposals;
+pub mod reasoning;
 pub mod relationships;
 pub mod routine;
 pub mod scenario;

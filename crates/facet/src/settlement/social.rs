@@ -171,7 +171,7 @@ impl Sim {
             Item::Evidence(e) => Item::Claim(self.testimony_for(speaker, e)),
             Item::Claim(c) => Item::Claim(c),
         };
-        let text = self.speech_for(speaker, listener, deliver);
+        let mut text = self.speech_for(speaker, listener, deliver);
         // Hearing someone named, the listener learns the name.
         let named = match deliver {
             Item::Evidence(e) => self.evidence[&e].content.people(),
@@ -188,8 +188,11 @@ impl Sim {
         }
         let place = self.agents[&speaker].node;
         let e = self.event(EventKind::Conversation, vec![speaker, listener], Some(place), "shared what they know", None, None);
-        self.say(speaker, vec![listener], text.clone(), None);
-        self.converse(speaker, listener, text);
+        // Reasoned replies bring their own words; the template stays silent.
+        if !std::mem::take(&mut self.quiet_share) {
+            self.say(speaker, vec![listener], text.clone(), None);
+            self.converse(speaker, listener, std::mem::take(&mut text));
+        }
         let x = self.expose(listener, deliver, channel, Some(speaker), None);
         if let Some((prop, support)) = self.main_prop(speaker, item).or_else(|| self.main_prop(listener, deliver)) {
             self.public(speaker, prop, support, Audience::Person(listener), vec![listener], e);

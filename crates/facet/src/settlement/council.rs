@@ -15,6 +15,8 @@ use super::ids::*;
 use super::knowledge::*;
 use super::sim::*;
 use super::world::*;
+use super::events::JobKind;
+use super::events::JobTopic;
 
 impl Sim {
     /// How much a councillor wants the escort rule (0..1): suspicion of
@@ -44,6 +46,24 @@ impl Sim {
         let Some(council) = self.council else { return };
         let members: Vec<AgentId> = self.groups[&council].officials.iter().copied().filter(|a| self.agents[a].active()).collect();
         if members.is_empty() || self.ballots.values().any(|b| b.status == BallotStatus::Open) {
+            return;
+        }
+        // Each councillor may weigh it with reasoning; if none proposes in
+        // twenty minutes, the rule below decides.
+        for o in &members {
+            self.request(*o, JobKind::Decision, JobTopic::Policy, 0.8, 0.6, 0.5);
+        }
+        self.schedule(self.now.plus(20 * MINUTE), Due::CouncilFallback { since: self.now });
+    }
+
+    /// No reasoned proposal came: the most concerned councillor decides by rule.
+    pub(crate) fn council_fallback(&mut self, since: SimTime) {
+        let Some(council) = self.council else { return };
+        if self.ballots.values().any(|b| b.status == BallotStatus::Open || b.opened >= since) {
+            return;
+        }
+        let members: Vec<AgentId> = self.groups[&council].officials.iter().copied().filter(|a| self.agents[a].active()).collect();
+        if members.is_empty() {
             return;
         }
         let in_force = self.escort_in_force().map(|p| p.id);

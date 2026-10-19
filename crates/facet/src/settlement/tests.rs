@@ -370,3 +370,55 @@ fn a_body_that_cannot_progress_reports_its_segment_blocked_and_never_arrives() {
     assert_ne!(s.sim.agent(elder).node, camp, "never recorded as arrived");
     assert!(!s.sim.journal.iter().any(|e| e.kind == EventKind::Arrived && e.actors == vec![elder]));
 }
+
+#[test]
+fn a_hung_provider_never_stalls_routines_or_flight() {
+    use super::clock::ManualClock;
+    use super::reasoning::mock::{Behaviour, ScriptedProvider};
+    use super::reasoning::runtime::{Mode, Reasoning, ReasoningPlugin};
+    use std::sync::Arc;
+    let mut app = stepped_app();
+    let clock = ManualClock::new(0);
+    app.insert_resource(Reasoning {
+        scheduler: super::reasoning::Scheduler::new(super::reasoning::BudgetConfig::default(), 1),
+        provider: Box::new(ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Hang])),
+        clock: Arc::new(clock.clone()),
+        budget: super::context::ContextBudget::default(),
+        mode: Mode::Dispatch,
+        outcomes: vec![],
+    })
+    .add_plugins(ReasoningPlugin)
+    .add_systems(Update, crate::human::flee.before(SettlementSet::Steer));
+    app.update();
+    // The player asks the trader something: a dialogue job that will hang.
+    let (me, trader, keeper) = {
+        let s = app.world().resource::<Settlement>();
+        (s.sim.roster[PLAYER], s.sim.roster[TRADER], s.sim.roster[KEEPER])
+    };
+    {
+        let mut s = app.world_mut().resource_mut::<Settlement>();
+        beside(&mut s.sim, me, trader);
+        s.inbox.push_back(Input::Act { actor: me, action: Action::Speak { to: trader, words: "Did you see the fire?".into() }, source: Source::Player, key: None });
+    }
+    let start = app.world().resource::<Settlement>().sim.tick;
+    let intents_before: Vec<Activity> = app.world().resource::<Settlement>().sim.agents.values().map(|a| a.intent.activity).collect();
+    for i in 0..300 {
+        clock.advance(100);
+        app.update();
+        if i == 150 {
+            let body = bodies_of(&mut app, keeper)[0];
+            let here = app.world().get::<Transform>(body).unwrap().translation;
+            app.world_mut().entity_mut(body).insert(crate::human::Flee { from: here + Vec3::X, left: 3.0 });
+        }
+    }
+    let s = app.world().resource::<Settlement>();
+    let r = app.world().resource::<Reasoning>();
+    assert!(r.scheduler.telemetry.dispatched[0] >= 1, "the dialogue went out");
+    assert!(r.scheduler.telemetry.timeouts >= 1, "and timed out (no reply ever came)");
+    assert!(s.sim.tick > start + 100, "the settlement kept stepping: {} -> {}", start, s.sim.tick);
+    let intents_after: Vec<Activity> = s.sim.agents.values().map(|a| a.intent.activity).collect();
+    assert_ne!(intents_before, intents_after, "routines moved on");
+    let body = s.bodies[&keeper];
+    let chase = app.world().get::<crate::creature::Creature>(body).unwrap().chase;
+    assert!(chase.is_some(), "fleeing still steers the body");
+}

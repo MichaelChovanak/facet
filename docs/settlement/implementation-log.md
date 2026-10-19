@@ -23,7 +23,7 @@ Bevy 0.19.0.
 | 2 | Knowledge, beliefs, relationships, inspector | Complete | see git log "Settlement prototype, phase 2" |
 | 3 | Routine economy and the fire investigation | Complete | see git log "Settlement prototype, phase 3" |
 | 4 | Collective decisions and cultural feedback | Complete | see git log "Settlement prototype, phase 4" |
-| 5 | Budgeted reasoning with mock and failure modes | Planned | |
+| 5 | Budgeted reasoning with mock and failure modes | Complete | see git log "Settlement prototype, phase 5" |
 | 6 | Durable saves, recorded replay, live inference | Planned | |
 | 7 | Performance, scenario validation, handoff | Planned | |
 
@@ -240,6 +240,64 @@ buyers came back; the council then repealed the rule on its own),
 saw the act, barely moves), `group_summaries_never_feed_back_into_members_beliefs`,
 `a_personal_friendship_overrides_the_group_rule_at_the_stall`.
 
+## Phase 5: bounded asynchronous reasoning
+
+- `reasoning::Provider`: non-blocking `start` / `poll` / `cancel`, with an
+  `Accounting` description; a configuration whose output isn't bounded by
+  the API, or that may bill unbounded hidden reasoning, refuses to dispatch
+  (`unusable`). Providers: `MockProvider` (decides only from the request
+  strings, seeded per job and attempt; answers inside the 200-token
+  ceiling) and `ScriptedProvider` (latency, transient/permanent failures,
+  hangs, over-reported usage, raw text) for tests.
+- `reasoning::Scheduler` (real time only, injected clock): rolling ledger
+  of every dispatch including retries (6 / 4 / 2 / 12 per 60 s), input
+  reserved from the context's conservative estimate (≤ 2,000) and output at
+  200 before dispatch, 24,000 / 2,400 token windows, 2 in flight with at
+  most 1 background, a 128-job queue coalescing by (person, kind, topic),
+  priority = consequence + urgency + novelty + waiting time with a 20 s
+  per-person cooldown and least-recently-served rotation among similar
+  ranks, 15 s / 60 s deadlines, one retry for transient background
+  failures, abandoned (timed-out) requests keeping their slot and full
+  reservation until the provider reports or 120 s settlement, an
+  underestimate fault that blocks dispatch until resolved, and the
+  dispatch-decision log with its priority inputs.
+- Reducer validation (`proposals`): idempotent completion, job identity,
+  actor present, speech length, ≤ 2 memories, reflections can't act or
+  speak, only offered handles, plan-specific dependency versions
+  (conversation turn, ballot, stock, alive), then the ordinary `act` path;
+  memories must cite something the person holds and are stored with
+  provider, model, job and sources; speech is attributed words only;
+  shares keep their original root.
+- Requests: player free text (dialogue), a councillor's vote and whether
+  to propose (decision; the rule decides at the close or after 20 minutes),
+  reflection when a fire belief has strong evidence both ways (at most once
+  in six simulated hours per person), unanswered jobs dropped after four
+  simulated hours.
+- Game: `--settlement-provider mock|off` (mock default, 700 ms latency),
+  HUD status line, per-conversation state in the panel (queued, thinking,
+  expired, failed, refused), F6 budget telemetry.
+
+Exit evidence (`cargo test -p facet reasoning` and settlement tests):
+`rolling_limits_hold_exactly_at_the_minute_boundary` (exactly 6/4/2 in the
+first minute; capacity returns at 60.000 s, not before),
+`every_retry_is_a_counted_dispatch` (3 jobs × 2 attempts = 6 dispatches;
+dialogue not retried), `a_burst_of_a_thousand_requests_stays_inside_every_cap`
+(queue ≤ 128, every window within caps over 10 minutes, ≤ 1 background in
+flight), `an_input_underestimate_is_a_fault_that_blocks_dispatch_until_resolved`,
+`a_timeout_frees_the_turn_but_keeps_the_slot_and_reservation_until_settled`,
+`a_dialogue_slot_stays_free_while_background_work_waits`,
+`equally_ranked_people_share_dispatches_fairly` (10 people: 9 each),
+`newer_requests_supersede_and_pause_stops_dispatch`,
+`the_spending_ledger_survives_a_restart_conservatively`,
+`stale_or_unauthorized_proposals_are_refused` (newer turn, duplicate
+completion, unoffered handle, someone else's item, dead speaker),
+`a_late_trade_answer_cannot_trade_twice`,
+`reflections_cannot_act_and_memories_must_rest_on_what_is_held`,
+`the_mock_decides_from_the_request_alone`,
+`a_hung_provider_never_stalls_routines_or_flight` (Bevy app).
+Rendered: `--settlement-say "Who do you think started the fire?"` shows a
+mock-reasoned reply; `--settlement-view budget` the telemetry.
+
 ## Decisions and deviations
 
 - Scenario construction lives in `crates/demo/src/settlement/scenario.rs` as
@@ -248,6 +306,11 @@ saw the act, barely moves), `group_summaries_never_feed_back_into_members_belief
 - Buildings are non-colliding meshes from the existing low-poly primitives,
   so routes stay unobstructed (as the plan allows before blockage handling
   is exercised by walls).
+- Cancellation semantics: a timed-out request releases the turn (the
+  person stops waiting, the UI says so, nothing is retried) but not its
+  concurrency slot or token reservation, which stay until the provider
+  reports or 120 s pass. This is the conservative reading of "cancellation
+  does not assume a request stopped billing".
 - Serialization: `serde` + `serde_json`, already in the dependency tree
   through Bevy; no new crates downloaded for phases 0–4. Maps keyed by
   tuples or enums are written as `[key, value]` pair lists

@@ -29,9 +29,13 @@ impl Default for SystemClock {
     }
 }
 
+/// The system clock starts here, so ages restored from a save never
+/// saturate at zero.
+pub const ORIGIN_MS: u64 = 1_000_000_000;
+
 impl RealClock for SystemClock {
     fn now_ms(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
+        ORIGIN_MS + self.start.elapsed().as_millis() as u64
     }
     fn wall_ms(&self) -> Option<u64> {
         SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
