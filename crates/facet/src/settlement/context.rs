@@ -83,7 +83,7 @@ pub enum Decline {
     TooLarge { needed: u32, ceiling: u32 },
 }
 
-pub const INSTRUCTIONS: &str = "You voice one person in a small settlement simulation. CONTEXT is everything this person knows: speak and decide only from it. Never invent events, people, places or evidence; if they don't know something, they say so. Their beliefs come with confidence and the items for and against; they may stay unsure.\nReply with ONE JSON object and nothing else:\n{\"speech\": string or null (at most two sentences, in character, plain words),\n \"action\": null, or one object copied from CONTEXT.actions with its fields filled from the options listed there,\n \"cites\": [handles of the items your words rely on],\n \"memory\": [at most 2 of {\"kind\": \"summary\" or \"interpretation\", \"text\": string, \"cites\": [handles]}]}\nIn CONTEXT.actions, \"a|b|c\" means put exactly one of a, b or c; \"1-6\" means one whole number from 1 to 6; \"true|false\" means the JSON value true or false. Use only handles that appear in CONTEXT, and only in \"action\", \"cites\" and memory \"cites\": in speech and memory text, call people by name. Keep the whole reply under 120 words.";
+pub const INSTRUCTIONS: &str = "You voice one person in a small settlement simulation. CONTEXT is everything this person knows: speak and decide only from it. Never invent events, people, places or evidence; if they don't know something, they say so. Their beliefs come with confidence and the items for and against; they may stay unsure.\nReply with ONE JSON object and nothing else:\n{\"speech\": string or null (at most two sentences, in character, plain words),\n \"action\": null, or one object copied from CONTEXT.actions with its fields filled from the options listed there,\n \"cites\": [handles of the items your words rely on],\n \"memory\": [at most 2 of {\"kind\": \"summary\" or \"interpretation\", \"text\": string, \"cites\": [handles]}]}\nIn a conversation, always answer in speech. In CONTEXT.actions, \"a|b|c\" means put exactly one of a, b or c; \"1-6\" means one whole number from 1 to 6; \"true|false\" means the JSON value true or false. Use only handles that appear in CONTEXT, and only in \"action\", \"cites\" and memory \"cites\": in speech and memory text, call people by name. Keep the whole reply under 120 words.";
 
 pub const REFLECTION_NOTE: &str = "\nThis is a quiet moment of reflection: \"action\" must be null and \"speech\" null; write memory only.";
 
@@ -154,7 +154,11 @@ fn task(sim: &Sim, job: &JobRequest, h: &mut Handles, versions: &mut Vec<(String
                 actions.push(json!({"kind": "ShareClaim", "item": items.join("|"), "to": p}));
             }
             actions.push(json!({"kind": "OfferTrade", "to": p, "give": "grain|firewood|coins", "give_qty": "1-6", "get": "grain|firewood|coins", "get_qty": "1-6"}));
-            actions.push(json!({"kind": "AskTestimony", "of": p}));
+            // (Asked of the player, it would only be a question: the model
+            // asks in its own words instead.)
+            if Some(with) != sim.player {
+                actions.push(json!({"kind": "AskTestimony", "of": p}));
+            }
             actions.push(json!({"kind": "None"}));
             let _ = other;
             format!("Reply to {} ({p}), who is talking with you.", sim.called(me, with))

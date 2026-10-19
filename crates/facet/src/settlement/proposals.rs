@@ -164,6 +164,11 @@ impl Sim {
             dropped.push("an action (not available in conversation)".into());
             action = None;
         }
+        // Not offered when talking with the player (they answer for themselves).
+        if job.kind == JobKind::Dialogue && matches!(action, Some(Action::AskTestimony { of }) if Some(of) == self.player) {
+            dropped.push("an action (asking the player for testimony is not offered: ask in words)".into());
+            action = None;
+        }
 
         // Memories must rest on what the person actually holds.
         let mut memories = Vec::new();

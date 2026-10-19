@@ -338,6 +338,10 @@ impl Sim {
     /// `witness` answers `asker`'s question about the fire from what they
     /// hold, as far as their candor and trust in the asker allow.
     pub(crate) fn testify(&mut self, witness: AgentId, asker: AgentId) {
+        // The player's words and knowledge are theirs to give.
+        if Some(witness) == self.player {
+            return;
+        }
         let me = self.agents[&witness].clone();
         let trust = self.edge(witness, asker);
         let open = me.disposition.candor * (0.6 + 0.4 * trust.honesty) + 0.2 * trust.affection;

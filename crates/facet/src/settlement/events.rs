@@ -18,8 +18,9 @@ use super::world::Intent;
 /// Record schema (state layout and reducer rules). Saves and recordings
 /// from another version are refused: replay is only faithful under the
 /// reducer that recorded it. 2: indexes, chunked fire perception, transcript
-/// checkpoints. 3: replies are validated part by part.
-pub const SCHEMA_VERSION: u32 = 3;
+/// checkpoints. 3: replies are validated part by part. 4: asking the player
+/// for testimony is only a question.
+pub const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EventKind {

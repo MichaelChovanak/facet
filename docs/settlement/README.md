@@ -183,7 +183,7 @@ tests (`tests*.rs`).
 | Fire perception | 8 people noted at the scene per observer; 64 observers per step | `fire::SCENE_NOTICE`, `PERCEIVE_CHUNK` |
 | Follow-up belief work | 48 per input (the rest carries over) | `SimConfig::followups_per_input` |
 
-Versions: record schema 3 (`events::SCHEMA_VERSION`), save schema 1
+Versions: record schema 4 (`events::SCHEMA_VERSION`), save schema 1
 (`persistence::SAVE_SCHEMA`), session schema 1
 (`persistence::SESSION_SCHEMA`). A save or recording with another version
 is refused with a message saying which.

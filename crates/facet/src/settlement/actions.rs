@@ -154,7 +154,15 @@ impl Sim {
                 if !self.near(actor, of) {
                     return Err("too far away".into());
                 }
-                self.testify(of, actor);
+                if Some(of) == self.player {
+                    // Nobody answers for the player: the question is put to
+                    // them, and they reply (or show something) themselves.
+                    let q = "What did you see of the fire?".to_string();
+                    self.say(actor, vec![of], q.clone(), None);
+                    self.converse(actor, of, q);
+                } else {
+                    self.testify(of, actor);
+                }
             }
             Action::ProposePolicy { proposal } => {
                 self.propose(actor, proposal)?;

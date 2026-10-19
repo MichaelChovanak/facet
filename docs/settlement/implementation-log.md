@@ -426,6 +426,17 @@ context handles in speech replaced by the names the speaker uses, a
 copied option list sharing its first item, and a 60 fps cap with a local
 model so the game leaves it GPU time.
 
+Fixed after play-testing: a model reply could put words in the player's
+mouth. Asked "How are you?", the model often answered with no speech and
+the action "ask them what they saw" aimed at the player, and the rules
+then ran the witness procedure on the player: the panel showed "You: I
+didn't see anything that would help" (and, had the player held evidence,
+would have shared it for them). Now nothing answers or shares for the
+player: asking the player is only a spoken question, it is no longer
+offered to the model in a conversation with the player (and refused if
+proposed), and the instructions require speech in a conversation. Record
+schema 4.
+
 ## Acceptance matrix
 
 | ID | Result | Evidence |

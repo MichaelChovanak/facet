@@ -394,6 +394,32 @@ fn a_reply_keeps_its_valid_parts_and_records_the_refused_ones() {
 }
 
 #[test]
+fn nobody_answers_for_the_player() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 10, 30));
+    let (me, keeper) = (sim.roster[PLAYER], sim.roster[crate::settlement::tests::KEEPER]);
+    beside(&mut sim, me, keeper);
+    sim.apply(Input::Act { actor: me, action: Action::Speak { to: keeper, words: "How are you?".into() }, source: Source::Player, key: None });
+    // The player knows something they could share.
+    let keeper_items: Vec<_> = sim.shareable(keeper).into_iter().map(|(_, i)| i).collect();
+    sim.apply(Input::Act { actor: keeper, action: Action::ShareClaim { to: me, item: keeper_items[0] }, source: Source::Dev, key: None });
+    let j = last_job(&sim);
+    let c = context::build(&sim, &j, &ContextBudget::default()).unwrap();
+    assert!(!c.user.contains("AskTestimony"), "not offered when talking with the player");
+    // Even if a reply asks anyway: the keeper asks aloud, the player says
+    // nothing and shares nothing.
+    let ph = c.allowed.iter().find(|(_, r)| *r == Ref::Agent(me)).unwrap().0.clone();
+    let reply = proposal_for(&sim, &j, Response { action: Some(ProposedAction::AskTestimony { of: ph }), ..Default::default() });
+    let r = sim.apply(Input::Proposal(reply));
+    assert!(r.rejected.is_some(), "not offered, so refused: {:?}", r.changes.len());
+    sim.apply(Input::Act { actor: keeper, action: Action::AskTestimony { of: me }, source: Source::Dev, key: None });
+    let turns = &sim.conversation(me, keeper).unwrap().turns;
+    assert!(turns.iter().all(|t| t.speaker != me || t.text == "How are you?"), "only the player's own words: {turns:?}");
+    assert_eq!(turns.last().unwrap().speaker, keeper);
+    assert!(sim.exposures.values().all(|e| e.speaker != Some(me)), "the player shared nothing");
+}
+
+#[test]
 fn a_copied_option_list_shares_the_first_item_only() {
     let mut sim = Sim::new(&tiny(), SimConfig::default());
     until(&mut sim, SimTime::at(1, 10, 30));
