@@ -10,6 +10,11 @@ noise = "0.9"
 # response JSON (both already in the tree through Bevy).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Settlement persistence: the journal, saves, recordings and the budget
+# ledger, through one writer thread (bundled: no system SQLite needed).
+rusqlite = { version = "0.37", features = ["bundled"] }
+# The live reasoning adapter's HTTPS calls, on worker threads.
+ureq = { version = "3", features = ["json"] }
 
 [dev-dependencies]
 # Checks assets/models against the model contract (already in the tree

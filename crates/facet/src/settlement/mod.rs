@@ -57,5 +57,7 @@ pub mod world;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod persistence_tests;
 
 pub use sim::{Sim, SimConfig};

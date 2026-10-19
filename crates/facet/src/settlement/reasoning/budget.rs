@@ -435,7 +435,7 @@ impl Scheduler {
             self.last_served.insert(p.job.actor, now);
             self.statuses.insert(p.job.id, JobStatus::Thinking);
             let seed = fnv64(format!("{}:{}:{}", self.seed, p.job.id.0, p.attempt).as_bytes());
-            provider.start(ProviderRequest { dispatch, job: p.job.id, attempt: p.attempt, system: ctx.system.clone(), user: ctx.user.clone(), max_output: self.config.max_output, reserved_input: ctx.estimate, seed });
+            provider.start(ProviderRequest { dispatch, job: p.job.id, attempt: p.attempt, system: ctx.system.clone(), user: ctx.user.clone(), max_output: self.config.max_output, reserved_input: ctx.estimate, seed, timeout_ms: p.deadline_ms.saturating_sub(now) });
             self.flights.insert(dispatch, Flight { job: p.job, context: ctx, attempt: p.attempt, started_ms: now, deadline_ms: p.deadline_ms, abandoned: false, enqueued_ms: p.enqueued_ms });
         }
         // Drop very old ledger entries (outside any window and settled).

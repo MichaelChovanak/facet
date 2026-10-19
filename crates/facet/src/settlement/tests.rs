@@ -322,7 +322,6 @@ fn a_death_is_captured_with_its_persistent_ids_before_the_body_despawns() {
     let attack = s.sim.journal.iter().find(|e| matches!(e.kind, EventKind::Attack { .. })).unwrap();
     assert_eq!(attack.actors, vec![player, keeper]);
     // No new body for the dead.
-    drop(s);
     app.update();
     assert!(bodies_of(&mut app, keeper).is_empty());
 }
@@ -379,14 +378,12 @@ fn a_hung_provider_never_stalls_routines_or_flight() {
     use std::sync::Arc;
     let mut app = stepped_app();
     let clock = ManualClock::new(0);
-    app.insert_resource(Reasoning {
-        scheduler: super::reasoning::Scheduler::new(super::reasoning::BudgetConfig::default(), 1),
-        provider: Box::new(ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Hang])),
-        clock: Arc::new(clock.clone()),
-        budget: super::context::ContextBudget::default(),
-        mode: Mode::Dispatch,
-        outcomes: vec![],
-    })
+    app.insert_resource(Reasoning::new(
+        super::reasoning::Scheduler::new(super::reasoning::BudgetConfig::default(), 1),
+        Box::new(ScriptedProvider::new(Arc::new(clock.clone()), vec![Behaviour::Hang])),
+        Arc::new(clock.clone()),
+        Mode::Dispatch,
+    ))
     .add_plugins(ReasoningPlugin)
     .add_systems(Update, crate::human::flee.before(SettlementSet::Steer));
     app.update();

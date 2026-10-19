@@ -24,7 +24,7 @@ Bevy 0.19.0.
 | 3 | Routine economy and the fire investigation | Complete | see git log "Settlement prototype, phase 3" |
 | 4 | Collective decisions and cultural feedback | Complete | see git log "Settlement prototype, phase 4" |
 | 5 | Budgeted reasoning with mock and failure modes | Complete | see git log "Settlement prototype, phase 5" |
-| 6 | Durable saves, recorded replay, live inference | Planned | |
+| 6 | Durable saves, recorded replay, live inference | Complete except A13 (no credentials; adapter and offline tests done) | see git log "Settlement prototype, phase 6" |
 | 7 | Performance, scenario validation, handoff | Planned | |
 
 The reducer for phases 1–4 was written alongside phase 0 (it is one
@@ -297,6 +297,66 @@ completion, unoffered handle, someone else's item, dead speaker),
 `a_hung_provider_never_stalls_routines_or_flight` (Bevy app).
 Rendered: `--settlement-say "Who do you think started the fire?"` shows a
 mock-reasoned reply; `--settlement-view budget` the telemetry.
+
+## Phase 6: persistence, replay and the live adapter
+
+- `persistence::SqliteStore` (rusqlite, bundled SQLite): one writer thread
+  owning the connection, fed through a bounded queue (8,192 in the game).
+  Each batch of committed transactions and their projection rows (events,
+  exposures, revisions, other changes) is one SQL transaction; the writer
+  acknowledges the highest sequence it wrote. A full queue hands the
+  transaction back (`Refused`) and the plugin stops production at the
+  frame boundary (bodies stand, UI live) until it drains.
+- Sessions are recordings: the initial state, every committed input with
+  the step it followed, state-hash checkpoints every simulated hour,
+  reasoning outcomes (accepted, rejected with reason, failed, late) and the
+  spending ledger. `persistence::replay` runs one back through the reducer
+  with no provider and compares every checkpoint.
+- Saves (F5, or `--settlement-save-at S`): the social boundary freezes, the
+  writer writes everything before it, then the save file (state, ledger,
+  versions) to `<name>.tmp`, renamed into place; success is reported only
+  on the writer's acknowledgement. New names each time; an existing file is
+  refused unless overwrite is confirmed. Loads check save and record
+  versions (clear errors for unsupported or corrupt files), expire
+  reasoning that was in flight (never re-run), restore the spending ledger
+  conservatively, rebuild bodies from persistent IDs and the burnt granary
+  from state. The ledger also survives runs without saves (read back from
+  the last session recording).
+- `reasoning::live::LiveProvider`: Anthropic Messages over HTTPS (raw HTTP,
+  no Rust SDK), one worker thread per request, `FACET_LLM_MODEL` required,
+  credential from `FACET_LLM_API_KEY` / `ANTHROPIC_API_KEY` (redacted in
+  Debug, never in bodies, saves or logs), `max_tokens` 200, low effort,
+  text blocks only, refusal and max-tokens stops treated as no reply,
+  429/5xx/408/409/network as transient (one retry, counted), other errors
+  permanent. Server-side refusal fallbacks are not enabled: a fallback is a
+  second generation the 200-token reservation can't bound. If the
+  environment isn't configured the game runs with reasoning marked
+  unavailable and says why.
+
+Exit evidence:
+- `cargo test -p facet persistence`:
+  `a_session_is_durable_and_replays_to_the_same_checkpoints_without_a_provider`
+  (SQLite session, 16+ checkpoints all matching, the recorded reply
+  re-applied not re-requested, trades, ledger and relationship log equal),
+  `saves_restore_the_world_at_pre_fire_post_fire_post_policy_and_mid_job_points`,
+  `a_failing_writer_keeps_the_last_good_save_and_says_so`,
+  `backpressure_stops_production_without_losing_or_reordering_anything`,
+  `unsupported_or_corrupt_saves_are_refused_clearly`;
+  `the_spending_ledger_survives_a_restart_conservatively` (phase 5).
+- `cargo test -p facet live` (a local HTTP server, no network): request
+  contract and usage reconciliation, failure classification, credential
+  never shown.
+- Rendered: a mock session with the fire and a reasoned reply, saved at
+  16 s; `--settlement-load <save>` shows the burnt granary, the player's
+  knowledge and the restored ledger (1/12 calls still counted);
+  `--settlement-provider replay --settlement-replay <session>` printed
+  `1290 inputs, 1 recorded reasoning results, 4/4 checkpoints matched, 0
+  mismatches, provider calls 0`.
+- **A13 outstanding**: no `ANTHROPIC_API_KEY`/`FACET_LLM_*` credentials and
+  no local model server exist on this machine, so no real provider has
+  completed a conversation, decision or reflection. Everything up to the
+  network call is built and tested; see the launch instructions for the
+  command that would close it.
 
 ## Decisions and deviations
 

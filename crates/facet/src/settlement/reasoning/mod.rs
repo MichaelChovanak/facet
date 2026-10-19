@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::ids::JobId;
 
 pub mod budget;
+pub mod live;
 pub mod mock;
 pub mod runtime;
 
@@ -45,6 +46,8 @@ pub struct ProviderRequest {
     /// What the scheduler reserved for the input.
     pub reserved_input: u32,
     pub seed: u64,
+    /// Time left before the job's deadline (an HTTP call's own timeout).
+    pub timeout_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

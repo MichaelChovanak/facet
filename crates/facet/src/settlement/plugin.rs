@@ -26,7 +26,8 @@ use std::time::Instant;
 use bevy::prelude::*;
 
 use super::events::{Change, Input};
-use super::persistence::{Committed, MemoryStore, Store, StoreError};
+use super::persistence::{Committed, Control, MemoryStore, SaveFile, Store, StoreError, StoreEvent};
+use super::reasoning::budget::SavedLedger;
 use super::ids::*;
 use super::sim::{Movement, Sim};
 use super::world::{Activity, AgentKind, Role};
@@ -111,7 +112,27 @@ pub struct Settlement {
     pub store: Box<dyn Store>,
     /// A transaction the store refused (backpressure), held until it drains.
     stalled: Option<Committed>,
-    pub store_errors: Vec<StoreError>,
+    pub store_errors: Vec<String>,
+    /// Transactions committed this session.
+    pub committed: u64,
+    /// Record a state-hash checkpoint every this many steps.
+    pub checkpoint_every: u64,
+    /// A save in progress: the social boundary is frozen until the writer
+    /// acknowledges it.
+    pub saving: Option<u64>,
+    next_save: u64,
+    /// For the HUD: the last save or persistence problem.
+    pub persistence_status: String,
+    /// Replaying a recording instead of producing new inputs.
+    pub replay: Option<ReplayFeed>,
+}
+
+/// A recording being played back through the reducer in the game.
+pub struct ReplayFeed {
+    pub txs: VecDeque<(u64, u64, Input)>,
+    pub checkpoints: BTreeMap<u64, String>,
+    pub matched: u64,
+    pub mismatches: Vec<(u64, String, String)>,
 }
 
 impl Settlement {
@@ -133,7 +154,19 @@ impl Settlement {
             store: Box::new(MemoryStore::default()),
             stalled: None,
             store_errors: Vec::new(),
+            committed: 0,
+            checkpoint_every: 360,
+            saving: None,
+            next_save: 0,
+            persistence_status: String::new(),
+            replay: None,
         }
+    }
+
+    /// Start a recording: the state everything after it applies to.
+    pub fn begin_session(&mut self) -> Result<(), String> {
+        let state = serde_json::to_string(&self.sim).map_err(|e| e.to_string())?;
+        self.store.control(Control::Initial { state }).map_err(|e| format!("{e:?}"))
     }
 
     /// Apply one input now and hand the committed transaction to the
@@ -141,19 +174,30 @@ impl Settlement {
     pub fn apply(&mut self, input: Input) -> super::sim::Applied {
         self.telemetry.inputs += 1;
         let tick = self.sim.tick;
+        let is_tick = matches!(input, Input::Tick { .. });
         let applied = self.sim.apply(input.clone());
-        let tx = Committed { seq: applied.seq, tick, input, changes: applied.changes.clone() };
+        self.committed += 1;
+        let tx = Committed { n: self.committed, seq: applied.seq, tick, input, changes: applied.changes.clone() };
         self.offer(tx);
+        if is_tick && self.sim.tick % self.checkpoint_every == 0 {
+            self.checkpoint();
+        }
         applied
+    }
+
+    /// Record the state hash after the latest transaction.
+    pub fn checkpoint(&mut self) {
+        let c = Control::Checkpoint { n: self.committed, tick: self.sim.tick, hash: self.sim.state_hash() };
+        if let Err(e) = self.store.control(c) {
+            self.store_errors.push(format!("checkpoint: {e:?}"));
+        }
     }
 
     /// Hand a transaction to the store; on backpressure hold it and stop
     /// producing until the writer catches up (never an unbounded queue).
     fn offer(&mut self, tx: Committed) {
         if self.stalled.is_some() {
-            // Already held up: keep order (this can only be an input that
-            // was accepted before production stopped).
-            self.store_errors.push(StoreError::Failed("a transaction arrived while the store was stalled".into()));
+            self.store_errors.push("a transaction arrived while the store was stalled".into());
             return;
         }
         if let Err(r) = self.store.append(tx) {
@@ -162,26 +206,79 @@ impl Settlement {
                     self.stalled = Some(r.tx);
                     self.backpressure = true;
                 }
-                e => self.store_errors.push(e),
+                StoreError::Failed(e) => {
+                    self.persistence_status = format!("STORAGE FAILED: {e} (the last good save is kept)");
+                    self.store_errors.push(e);
+                }
             }
         }
     }
 
-    /// Is there room to produce more? Retries a held transaction first.
+    /// Is there room to produce more? Collects acknowledgements, finishes
+    /// saves, retries a held transaction.
     pub fn flowing(&mut self) -> bool {
         for e in self.store.poll() {
-            self.store_errors.push(e);
+            match e {
+                StoreEvent::Acknowledged(_) => {}
+                StoreEvent::Saved { id, result } => {
+                    if self.saving == Some(id) {
+                        self.saving = None;
+                    }
+                    self.persistence_status = match result {
+                        Ok(p) => format!("Saved {} (through transaction {}, acknowledged seq {})", p.display(), self.committed, self.store.acknowledged().0),
+                        Err(e) => format!("SAVE FAILED: {e} (the last good save is kept)"),
+                    };
+                }
+                StoreEvent::Failed(f) => {
+                    self.saving = None;
+                    self.persistence_status = format!("STORAGE FAILED: {f} (the last good save is kept)");
+                    self.store_errors.push(f);
+                }
+            }
         }
         if let Some(tx) = self.stalled.take()
             && let Err(r) = self.store.append(tx)
         {
             match r.error {
                 StoreError::Backpressure => self.stalled = Some(r.tx),
-                e => self.store_errors.push(e),
+                StoreError::Failed(e) => self.store_errors.push(e),
             }
         }
         self.backpressure = self.stalled.is_some();
-        !self.backpressure
+        !self.backpressure && self.saving.is_none()
+    }
+
+    /// Save at this boundary: everything committed so far, the reducer's
+    /// state and the reasoning ledger. Production stops until the writer
+    /// confirms (or reports failure). Refuses to replace an existing file
+    /// unless `overwrite`.
+    pub fn request_save(&mut self, path: std::path::PathBuf, ledger: SavedLedger, wall_ms: Option<u64>, overwrite: bool) -> Result<u64, String> {
+        if self.saving.is_some() {
+            return Err("a save is already in progress".into());
+        }
+        if path.exists() && !overwrite {
+            return Err(format!("{} exists; confirm overwrite to replace it", path.display()));
+        }
+        let save = SaveFile {
+            save_schema: super::persistence::SAVE_SCHEMA,
+            record_schema: super::events::SCHEMA_VERSION,
+            config_version: 1,
+            saved_wall_ms: wall_ms,
+            scenario: self.sim.scenario.clone(),
+            seed: self.sim.seed,
+            sim: self.sim.clone(),
+            ledger,
+            through: self.committed,
+        };
+        let payload = serde_json::to_string(&save).map_err(|e| e.to_string())?;
+        self.next_save += 1;
+        let id = self.next_save;
+        let meta = vec![("scenario".to_string(), save.scenario.clone()), ("sim_time".to_string(), self.sim.now.label()), ("through".to_string(), self.committed.to_string())];
+        self.checkpoint();
+        self.store.control(Control::Save { id, path, payload, meta }).map_err(|e| format!("{e:?}"))?;
+        self.saving = Some(id);
+        self.persistence_status = "Saving...".into();
+        Ok(id)
     }
 
     pub fn agent_of(&self, e: Entity) -> Option<AgentId> {
@@ -276,6 +373,39 @@ fn drive(time: Res<Time>, mut s: ResMut<Settlement>, bodies: Query<(&SettlementB
     if !s.flowing() {
         return;
     }
+    // Replay: recorded inputs instead of new ones, at the recorded pace.
+    if s.replay.is_some() {
+        s.inbox.clear();
+        if !s.paused {
+            s.carry += time.delta_secs_f64() * s.sim.config.rate() as f64 * s.speed as f64 * 1000.0;
+        }
+        let step = s.sim.config.step as f64;
+        while s.carry >= step {
+            s.carry -= step;
+            // Everything up to and including the next step.
+            while let Some((n, _, input)) = s.replay.as_mut().unwrap().txs.pop_front() {
+                let is_tick = matches!(input, Input::Tick { .. });
+                let applied = s.sim.apply(input);
+                out.write_batch(applied.changes.into_iter().map(SettlementChange));
+                let expected = s.replay.as_ref().unwrap().checkpoints.get(&n).cloned();
+                if let Some(expected) = expected {
+                    let got = format!("{:016x}", s.sim.state_hash());
+                    let feed = s.replay.as_mut().unwrap();
+                    if expected == got {
+                        feed.matched += 1;
+                    } else {
+                        feed.mismatches.push((n, expected, got));
+                    }
+                }
+                if is_tick {
+                    break;
+                }
+            }
+        }
+        let feed = s.replay.as_ref().unwrap();
+        s.persistence_status = format!("REPLAY (no provider calls): {} inputs left, {} checkpoints matched, {} mismatched", feed.txs.len(), feed.matched, feed.mismatches.len());
+        return;
+    }
     // Inputs at the boundary, in order.
     while let Some(input) = s.inbox.pop_front() {
         if s.backpressure {
@@ -285,7 +415,7 @@ fn drive(time: Res<Time>, mut s: ResMut<Settlement>, bodies: Query<(&SettlementB
         let applied = s.apply(input);
         out.write_batch(applied.changes.into_iter().map(SettlementChange));
     }
-    if s.backpressure {
+    if s.backpressure || s.saving.is_some() {
         return;
     }
     if !s.paused {
@@ -363,7 +493,7 @@ fn steer(
                 }
             }
             Some(pos)
-        } else if s.paused || s.backpressure {
+        } else if s.paused || s.backpressure || s.saving.is_some() {
             Some(pos)
         } else if let Some(t) = &agent.travel {
             let node = t.route[t.next];
@@ -414,6 +544,11 @@ fn steer(
 
 /// Blows and deaths, resolved to persistent IDs before bodies vanish.
 pub(crate) fn capture_combat(mut s: ResMut<Settlement>, mut hits: MessageReader<CombatHit>, mut died: MessageReader<Died>) {
+    if s.replay.is_some() {
+        hits.clear();
+        died.clear();
+        return;
+    }
     for h in hits.read() {
         let Some(target) = s.agent_of(h.target) else { continue };
         let attacker = h.by.and_then(|e| s.agent_of(e));

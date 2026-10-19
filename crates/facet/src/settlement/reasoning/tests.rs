@@ -386,7 +386,7 @@ fn the_mock_decides_from_the_request_alone() {
     let j = sim.request(keeper, JobKind::Reflection, JobTopic::Reflect { topic: Topic::Fire }, 0.3, 0.1, 0.5);
     let job = sim.jobs[&j].clone();
     let c = context::build(&sim, &job, &ContextBudget::default()).unwrap();
-    let req = ProviderRequest { dispatch: DispatchId(1), job: j, attempt: 0, system: c.system.clone(), user: c.user.clone(), max_output: 200, reserved_input: c.estimate, seed: 42 };
+    let req = ProviderRequest { dispatch: DispatchId(1), job: j, attempt: 0, system: c.system.clone(), user: c.user.clone(), max_output: 200, reserved_input: c.estimate, seed: 42, timeout_ms: 15_000 };
     let a = respond(&req);
     assert_eq!(a, respond(&req), "deterministic for the same request");
     assert!(mock_tokens(&a) <= 200, "inside the output ceiling");

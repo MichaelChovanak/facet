@@ -1137,6 +1137,18 @@ impl Sim {
         self.changes.push(Change::Episode(e));
     }
 
+    /// After loading a save: reasoning that was queued or in flight can't
+    /// be answered by this process. It is expired (never re-run), so an
+    /// action it might have proposed can't happen twice or late.
+    pub fn resume_after_load(&mut self) -> usize {
+        let pending: Vec<JobId> = self.jobs.keys().copied().collect();
+        for j in &pending {
+            self.jobs.remove(j);
+            self.jobs_done.insert(*j);
+        }
+        pending.len()
+    }
+
     // ── Hashing ─────────────────────────────────────────────────────────
 
     /// Hash of the whole social state (checkpoints, replay comparison).
