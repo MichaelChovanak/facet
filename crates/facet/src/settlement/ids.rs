@@ -202,6 +202,38 @@ impl Streams {
     }
 }
 
+/// Serde adapter: a map with structured keys (tuples, enums) as a list of
+/// `[key, value]` pairs, so JSON can hold it.
+pub mod pairs {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(m: &BTreeMap<K, V>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(m.iter())
+    }
+
+    pub fn deserialize<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<K, V>, D::Error> {
+        Ok(Vec::<(K, V)>::deserialize(d)?.into_iter().collect())
+    }
+}
+
+/// Serde adapter: a map of maps whose inner keys are structured.
+pub mod nested_pairs {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<K: Serialize, K2: Serialize, V: Serialize, S: Serializer>(m: &BTreeMap<K, BTreeMap<K2, V>>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(m.iter().map(|(k, inner)| (k, inner.iter().collect::<Vec<_>>())))
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn deserialize<'de, K: Deserialize<'de> + Ord, K2: Deserialize<'de> + Ord, V: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<K, BTreeMap<K2, V>>, D::Error> {
+        Ok(Vec::<(K, Vec<(K2, V)>)>::deserialize(d)?.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect())
+    }
+}
+
 /// 64-bit FNV-1a: social-state checkpoint hashes and provider input hashes.
 pub fn fnv64(bytes: &[u8]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;

@@ -50,6 +50,7 @@ pub struct Edge {
 pub struct Graph {
     pub locations: BTreeMap<LocationId, Location>,
     /// Undirected: stored once per pair as (lo, hi).
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub edges: BTreeMap<(LocationId, LocationId), Edge>,
     /// Neighbours of each place (both directions).
     pub adj: BTreeMap<LocationId, Vec<LocationId>>,

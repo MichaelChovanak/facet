@@ -125,6 +125,7 @@ pub struct EffectRecord {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Relationships {
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub edges: BTreeMap<(AgentId, Target), Relationship>,
     /// One-shot effects already applied.
     pub applied: BTreeSet<EffectKey>,

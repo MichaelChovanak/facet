@@ -15,6 +15,7 @@
 //! ```
 //!
 //! - `ids`           typed persistent IDs, sim time, seeded streams
+//! - `clock`         the real-time clock (budgets), injectable for tests
 //! - `world`         places, the waypoint graph, people
 //! - `knowledge`     propositions, evidence, claims, exposures, episodes
 //! - `beliefs`       the deterministic revision rule
@@ -33,6 +34,7 @@
 
 pub mod actions;
 pub mod beliefs;
+pub mod clock;
 pub mod council;
 pub mod economy;
 pub mod events;
@@ -41,6 +43,7 @@ pub mod groups;
 pub mod inspect;
 pub mod ids;
 pub mod knowledge;
+pub mod persistence;
 pub mod plugin;
 pub mod proposals;
 pub mod relationships;
@@ -49,5 +52,8 @@ pub mod scenario;
 pub mod sim;
 pub mod social;
 pub mod world;
+
+#[cfg(test)]
+mod tests;
 
 pub use sim::{Sim, SimConfig};

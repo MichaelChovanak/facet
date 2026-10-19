@@ -223,7 +223,9 @@ pub struct Sim {
     pub delivered: BTreeSet<(AgentId, Item, Option<AgentId>)>,
     /// The testimony claim each person issued for each piece of their own
     /// evidence (so retelling one's own observation is one claim).
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub testimony: BTreeMap<(AgentId, EvidenceId), ClaimId>,
+    #[serde(with = "crate::settlement::ids::nested_pairs")]
     pub beliefs: BTreeMap<AgentId, BTreeMap<Prop, BeliefState>>,
     pub revisions: Vec<BeliefRevision>,
     pub rels: Relationships,
@@ -240,7 +242,9 @@ pub struct Sim {
     /// Reasoning requested and not yet resolved.
     pub jobs: BTreeMap<JobId, JobRequest>,
     pub jobs_done: BTreeSet<JobId>,
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub conversations: BTreeMap<(AgentId, AgentId), Conversation>,
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub due: BTreeMap<(SimTime, u64), Due>,
     pub due_n: u64,
     pub hazards: Vec<Hazard>,

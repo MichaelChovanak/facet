@@ -26,6 +26,7 @@ use std::time::Instant;
 use bevy::prelude::*;
 
 use super::events::{Change, Input};
+use super::persistence::{Committed, MemoryStore, Store, StoreError};
 use super::ids::*;
 use super::sim::{Movement, Sim};
 use super::world::{Activity, AgentKind, Role};
@@ -105,9 +106,12 @@ pub struct Settlement {
     pub telemetry: Telemetry,
     /// Positions last sent to the reducer (decimeters).
     sent: BTreeMap<AgentId, [i32; 2]>,
-    /// Inputs applied, with the step they were applied after (recording).
-    pub applied: Vec<(u64, Input)>,
-    pub record_inputs: bool,
+    /// Where committed transactions go (memory until a durable store is
+    /// configured).
+    pub store: Box<dyn Store>,
+    /// A transaction the store refused (backpressure), held until it drains.
+    stalled: Option<Committed>,
+    pub store_errors: Vec<StoreError>,
 }
 
 impl Settlement {
@@ -126,18 +130,58 @@ impl Settlement {
             engaged: None,
             telemetry: Telemetry::default(),
             sent: BTreeMap::new(),
-            applied: Vec::new(),
-            record_inputs: true,
+            store: Box::new(MemoryStore::default()),
+            stalled: None,
+            store_errors: Vec::new(),
         }
     }
 
-    /// Apply one input now (recorded), returning what it changed.
+    /// Apply one input now and hand the committed transaction to the
+    /// store, returning what it changed.
     pub fn apply(&mut self, input: Input) -> super::sim::Applied {
-        if self.record_inputs {
-            self.applied.push((self.sim.tick, input.clone()));
-        }
         self.telemetry.inputs += 1;
-        self.sim.apply(input)
+        let tick = self.sim.tick;
+        let applied = self.sim.apply(input.clone());
+        let tx = Committed { seq: applied.seq, tick, input, changes: applied.changes.clone() };
+        self.offer(tx);
+        applied
+    }
+
+    /// Hand a transaction to the store; on backpressure hold it and stop
+    /// producing until the writer catches up (never an unbounded queue).
+    fn offer(&mut self, tx: Committed) {
+        if self.stalled.is_some() {
+            // Already held up: keep order (this can only be an input that
+            // was accepted before production stopped).
+            self.store_errors.push(StoreError::Failed("a transaction arrived while the store was stalled".into()));
+            return;
+        }
+        if let Err(r) = self.store.append(tx) {
+            match r.error {
+                StoreError::Backpressure => {
+                    self.stalled = Some(r.tx);
+                    self.backpressure = true;
+                }
+                e => self.store_errors.push(e),
+            }
+        }
+    }
+
+    /// Is there room to produce more? Retries a held transaction first.
+    pub fn flowing(&mut self) -> bool {
+        for e in self.store.poll() {
+            self.store_errors.push(e);
+        }
+        if let Some(tx) = self.stalled.take()
+            && let Err(r) = self.store.append(tx)
+        {
+            match r.error {
+                StoreError::Backpressure => self.stalled = Some(r.tx),
+                e => self.store_errors.push(e),
+            }
+        }
+        self.backpressure = self.stalled.is_some();
+        !self.backpressure
     }
 
     pub fn agent_of(&self, e: Entity) -> Option<AgentId> {
@@ -227,17 +271,29 @@ fn drive(time: Res<Time>, mut s: ResMut<Settlement>, bodies: Query<(&SettlementB
         return;
     }
     let slice = s.slice_ms as f64 / 1e3;
+    // Storage can't keep up: stop authoritative production at this frame
+    // boundary (bodies stand, the UI stays live) until it drains.
+    if !s.flowing() {
+        return;
+    }
     // Inputs at the boundary, in order.
     while let Some(input) = s.inbox.pop_front() {
+        if s.backpressure {
+            s.inbox.push_front(input);
+            break;
+        }
         let applied = s.apply(input);
         out.write_batch(applied.changes.into_iter().map(SettlementChange));
     }
-    if !s.paused && !s.backpressure {
+    if s.backpressure {
+        return;
+    }
+    if !s.paused {
         s.carry += time.delta_secs_f64() * s.sim.config.rate() as f64 * s.speed as f64 * 1000.0;
     }
     let step = s.sim.config.step as f64;
     let mut ran = 0u64;
-    while s.carry >= step {
+    while s.carry >= step && !s.backpressure {
         if start.elapsed().as_secs_f64() > slice && ran > 0 {
             break;
         }
@@ -357,7 +413,7 @@ fn steer(
 }
 
 /// Blows and deaths, resolved to persistent IDs before bodies vanish.
-fn capture_combat(mut s: ResMut<Settlement>, mut hits: MessageReader<CombatHit>, mut died: MessageReader<Died>) {
+pub(crate) fn capture_combat(mut s: ResMut<Settlement>, mut hits: MessageReader<CombatHit>, mut died: MessageReader<Died>) {
     for h in hits.read() {
         let Some(target) = s.agent_of(h.target) else { continue };
         let attacker = h.by.and_then(|e| s.agent_of(e));

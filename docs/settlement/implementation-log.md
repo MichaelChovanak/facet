@@ -19,7 +19,7 @@ Bevy 0.19.0.
 | Phase | Deliverable | Status | Revision |
 |---|---|---|---|
 | 0 | Isolated settlement mode and initial scene | Complete | see git log "Settlement prototype, phase 0" |
-| 1 | Persistent identity model and event reducer | In progress | |
+| 1 | Persistent identity model and event reducer | Complete | see git log "Settlement prototype, phase 1" |
 | 2 | Knowledge, beliefs, relationships, inspector | In progress | |
 | 3 | Routine economy and the fire investigation | In progress | |
 | 4 | Collective decisions and cultural feedback | In progress | |
@@ -65,6 +65,38 @@ Exit evidence:
   exit 0, no panics.
 - `cargo test --workspace`: facet 110 passed / 7 ignored, demo 2 passed.
 
+## Phase 1: identity and event ownership
+
+- Typed monotonic IDs (`ids::IdAlloc`, saved), a global sequence number on
+  every mutation, per-subsystem SplitMix64 streams (`ids::Streams`), the
+  reducer `Sim::apply(input) -> Applied { seq, changes, rejected }` with a
+  bounded follow-up queue (belief cascades) carrying explicit causes.
+- Two clocks: `SimTime` (schedules, needs, deadlines of promises) and
+  `clock::RealClock` (budgets, network deadlines; `ManualClock` for tests).
+  Needs integrate lazily over simulated time; due transitions run in
+  (time, sequence) order under `due_per_step`, with backlog and lag exposed.
+- Bevy binding (`plugin`): `SettlementBody` maps entities to persistent IDs;
+  a person who leaves loses their body and gets a new one on return.
+  Blows and deaths are resolved to IDs in `PostUpdate` after `DamageSet`
+  and before `human::fall_apart`. The player has a persistent ID.
+- Persistence boundary: `persistence::Store` (`MemoryStore` now); the plugin
+  hands every committed transaction (input, step, changes) to it, and a
+  refused transaction stops production (backpressure) instead of queueing.
+- Deviation: `Gathered` and `Broken` are not captured. In settlement mode
+  terrain is locked, so neither can occur; capturing (and aggregating) them
+  is deferred until terrain edits are enabled with persistence.
+
+Exit evidence (`cargo test -p facet settlement`, 17 passed):
+`the_same_inputs_give_the_same_state_and_journal`,
+`duplicate_receipts_have_no_duplicate_effects`,
+`a_person_who_leaves_and_returns_gets_a_new_body_and_keeps_their_identity`,
+`a_death_is_captured_with_its_persistent_ids_before_the_body_despawns`,
+`deaths_are_attributable_tombstones_and_end_dealings`,
+`accelerated_time_runs_each_due_transition_once_and_never_skips` (10 s
+and 5 min steps, and a 1-transition-per-step cap: one fire, three days of
+rations, one alarm each; the capped run reports a backlog),
+`snapshots_round_trip_ids_order_and_future`.
+
 ## Decisions and deviations
 
 - Scenario construction lives in `crates/demo/src/settlement/scenario.rs` as
@@ -74,4 +106,6 @@ Exit evidence:
   so routes stay unobstructed (as the plan allows before blockage handling
   is exercised by walls).
 - Serialization: `serde` + `serde_json`, already in the dependency tree
-  through Bevy; no new crates downloaded for phases 0–4.
+  through Bevy; no new crates downloaded for phases 0–4. Maps keyed by
+  tuples or enums are written as `[key, value]` pair lists
+  (`ids::pairs`) so snapshots stay readable JSON.

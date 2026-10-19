@@ -165,10 +165,13 @@ impl Summary {
 /// group they belong to (a group's population is its own members).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Summaries {
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub by: BTreeMap<(GroupId, Prop), Summary>,
     /// Current bucket per person and proposition (absent: unaware).
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub held: BTreeMap<(AgentId, Prop), u8>,
     /// Latest public stance per person and proposition.
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub public: BTreeMap<(AgentId, Prop), i8>,
 }
 

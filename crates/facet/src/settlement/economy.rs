@@ -85,6 +85,7 @@ pub enum TxError {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ledger {
+    #[serde(with = "crate::settlement::ids::pairs")]
     pub balances: BTreeMap<(Owner, Good), i64>,
     pub txs: Vec<Transaction>,
     pub keys: BTreeSet<String>,
