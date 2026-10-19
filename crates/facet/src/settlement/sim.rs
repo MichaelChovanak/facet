@@ -221,6 +221,8 @@ pub struct Sim {
     pub held: BTreeMap<AgentId, Vec<Held>>,
     /// Delivery dedup: (recipient, item, speaker).
     pub delivered: BTreeSet<(AgentId, Item, Option<AgentId>)>,
+    /// Names learned by hearing someone named: (listener, named).
+    pub names_heard: BTreeSet<(AgentId, AgentId)>,
     /// The testimony claim each person issued for each piece of their own
     /// evidence (so retelling one's own observation is one claim).
     #[serde(with = "crate::settlement::ids::pairs")]
@@ -334,6 +336,7 @@ impl Sim {
             exposures: BTreeMap::new(),
             held: BTreeMap::new(),
             delivered: BTreeSet::new(),
+            names_heard: BTreeSet::new(),
             testimony: BTreeMap::new(),
             beliefs: BTreeMap::new(),
             revisions: Vec::new(),
@@ -569,6 +572,7 @@ impl Sim {
         let (Some(v), Some(w)) = (self.agents.get(&viewer), self.agents.get(&who)) else { return false };
         (v.kind == AgentKind::Resident && w.kind == AgentKind::Resident)
             || (v.kind == AgentKind::Visitor && w.kind == AgentKind::Visitor)
+            || self.names_heard.contains(&(viewer, who))
             || self.rels.get(viewer, Target::Agent(who)).is_some_and(|r| r.familiarity >= 0.15)
     }
 

@@ -326,3 +326,47 @@ fn a_death_is_captured_with_its_persistent_ids_before_the_body_despawns() {
     app.update();
     assert!(bodies_of(&mut app, keeper).is_empty());
 }
+
+fn stepped_app() -> App {
+    let mut app = binding_app();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)));
+    app
+}
+
+#[test]
+fn immediate_danger_overrides_a_pending_conversation() {
+    let mut app = stepped_app();
+    app.add_systems(Update, crate::human::flee.before(SettlementSet::Steer));
+    app.update();
+    let keeper = app.world().resource::<Settlement>().sim.roster[KEEPER];
+    let body = bodies_of(&mut app, keeper)[0];
+    app.world_mut().resource_mut::<Settlement>().engaged = Some(keeper);
+    app.update();
+    let here = app.world().get::<Transform>(body).unwrap().translation;
+    assert_eq!(app.world().get::<crate::creature::Creature>(body).unwrap().chase, Some(here), "talking: stands still");
+    // Danger from the east: the engine's flee runs the body, conversation or not.
+    app.world_mut().entity_mut(body).insert(crate::human::Flee { from: here + Vec3::X, left: 3.0 });
+    app.update();
+    let chase = app.world().get::<crate::creature::Creature>(body).unwrap().chase.unwrap();
+    assert!(chase.x < here.x - 1.0, "running west, away from it: {chase} from {here}");
+}
+
+#[test]
+fn a_body_that_cannot_progress_reports_its_segment_blocked_and_never_arrives() {
+    let mut app = stepped_app();
+    app.update();
+    let (elder, camp) = {
+        let s = app.world().resource::<Settlement>();
+        (s.sim.roster[KEEPER], s.sim.places[5])
+    };
+    // Send the keeper to the camp; no creature movement runs, so the body
+    // stays put (a wall, in effect).
+    app.world_mut().resource_mut::<Settlement>().sim.go(elder, camp, Activity::Work);
+    for _ in 0..120 {
+        app.update();
+    }
+    let s = app.world().resource::<Settlement>();
+    assert!(s.sim.journal.iter().any(|e| matches!(e.kind, EventKind::RouteBlocked { .. }) && e.actors == vec![elder]), "the stuck segment was reported");
+    assert_ne!(s.sim.agent(elder).node, camp, "never recorded as arrived");
+    assert!(!s.sim.journal.iter().any(|e| e.kind == EventKind::Arrived && e.actors == vec![elder]));
+}

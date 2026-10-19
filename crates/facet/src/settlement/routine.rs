@@ -175,7 +175,7 @@ impl Sim {
     }
 
     /// Start walking to `place`, or report it unreachable.
-    pub(crate) fn go(&mut self, id: AgentId, place: LocationId, then: Activity) {
+    pub fn go(&mut self, id: AgentId, place: LocationId, then: Activity) {
         let from = self.agents[&id].node;
         match self.graph.route(from, place, self.now) {
             Some(route) => {

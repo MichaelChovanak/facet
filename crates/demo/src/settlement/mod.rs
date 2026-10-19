@@ -14,12 +14,15 @@ use facet::settlement::sim::{Sim, SimConfig};
 pub mod check;
 pub mod scenario;
 pub mod scene;
+pub mod script;
 pub mod ui;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_knowledge;
+#[cfg(test)]
+mod tests_play;
 
 pub use scenario::Case;
 
@@ -63,6 +66,7 @@ pub fn install(app: &mut App, o: &Options) {
         .add_plugins((SettlementPlugin, ui::SettlementUiPlugin))
         .add_systems(PostStartup, scene::spawn_scene)
         .add_systems(Update, scene::show_aftermath);
+    script::install(app);
     if let Some(secs) = arg::<f32>("--settlement-selfcheck") {
         app.insert_resource(check::SelfCheck { secs, stage: 0 }).add_systems(Last, check::self_check);
     }

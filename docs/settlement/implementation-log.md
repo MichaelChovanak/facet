@@ -21,7 +21,7 @@ Bevy 0.19.0.
 | 0 | Isolated settlement mode and initial scene | Complete | see git log "Settlement prototype, phase 0" |
 | 1 | Persistent identity model and event reducer | Complete | see git log "Settlement prototype, phase 1" |
 | 2 | Knowledge, beliefs, relationships, inspector | Complete | see git log "Settlement prototype, phase 2" |
-| 3 | Routine economy and the fire investigation | In progress | |
+| 3 | Routine economy and the fire investigation | Complete | see git log "Settlement prototype, phase 3" |
 | 4 | Collective decisions and cultural feedback | In progress | |
 | 5 | Budgeted reasoning with mock and failure modes | Planned | |
 | 6 | Durable saves, recorded replay, live inference | Planned | |
@@ -153,6 +153,54 @@ missed between hourly reconsiderations (now a one-off wake at their
 start); a relayed account's time was the retelling, not the sighting;
 contributions' exposure lists went stale when confidence didn't move;
 contacts are now an exchange of news (a returning resident hears it).
+
+## Phase 3: playable without inference
+
+- Routines: lazily integrated needs (hunger, fatigue, social), a utility
+  selector over rest, eat, work, trade, socialize, investigate, council,
+  escort and flee (scores and the chosen reason are kept on the intent),
+  scripted errands, trips away. Every choice works with no reasoning budget.
+- Arbitration (`plugin::steer`, ordered after `human::flee`, before
+  creatures move): a body with `Flee` is left to the engine; armed guards
+  get `Armed::goal` (combat chases foes first); a body in a conversation
+  stands and faces the player; otherwise it walks its route or stands at
+  its spot. Non-settlement creatures are untouched.
+- Waypoints: arrival is reported only within reach of the waypoint being
+  walked; no progress for 6 s reports the segment blocked; the reducer
+  invalidates it for an hour and reroutes or records `Unreachable`.
+- Economy: grain, firewood and coins in one ledger; work makes goods only
+  for time actually spent at the work place; the evening meal eats a day's
+  grain; morning rations scale with the granary's stock (the fire's 60%
+  loss cuts them); a daily wagon restocks the traders. Trades are one
+  idempotent transaction checking both people, proximity, stock and
+  balances; promises resolve by delivered goods or breach at the
+  deadline, and are suspended if a party dies or leaves.
+- The fire: three fixtures (accident by the keeper; arson by the lamp-oil
+  trader, who slips away 45 minutes later; accident plus a knowingly false
+  accusation of the grain trader by a resident who was at the workshop),
+  a 7 m hazard for two hours, the burnt granary and embers in the scene,
+  traces to find (the keeper's smashed lantern, or the trader's marked
+  flask), the alarm at the meeting stones and a messenger round the homes.
+- Player: T talk (ask what they saw, show evidence, buy, sell, give,
+  promise, keep a promise, free text), I search, J evidence. Speech names
+  people the way the speaker knows them; a listener learns a name by
+  hearing it.
+
+Exit evidence:
+- `a_player_spends_a_day_trades_keeps_a_promise_and_investigates_the_fire`
+  (demo): buy from a trader, promise grain and keep it (trust rises),
+  trigger the fire early, find the lantern by searching, interview a
+  witness, show the lantern to a councillor (his belief that it was
+  deliberate falls below 0.25), presenting unheld evidence is refused,
+  every resident rests, eats and works through the day, goods conserved.
+- `the_fire_changes_stock_and_knowledge_exactly_once`,
+  `an_unreachable_destination_is_reported_never_arrived` (demo);
+  `immediate_danger_overrides_a_pending_conversation`,
+  `a_body_that_cannot_progress_reports_its_segment_blocked_and_never_arrives` (facet, Bevy app with
+  manual time).
+- Rendered: `--settlement --settlement-fire-at 3 --settlement-speed 4
+  --settlement-talk Nell --settlement-talk-at 14 --shot ...` shows the
+  panel with Nell's answers and the player's evidence list.
 
 ## Decisions and deviations
 

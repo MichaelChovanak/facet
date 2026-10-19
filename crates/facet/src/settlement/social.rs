@@ -117,9 +117,11 @@ impl Sim {
         }
     }
 
-    /// What `speaker` says aloud when sharing an item with `listener`.
+    /// What `speaker` says aloud when sharing an item with `listener`
+    /// (naming people the way the speaker knows them).
     fn speech_for(&self, speaker: AgentId, listener: AgentId, item: Item) -> String {
-        let d = |c: &Observation| self.describe(listener, c);
+        let d = |c: &Observation| self.describe(speaker, c).replace("you ", "me ");
+        let _ = listener;
         match item {
             Item::Evidence(e) => {
                 let ev = &self.evidence[&e];
@@ -134,6 +136,9 @@ impl Sim {
                     && cl.issuer == speaker
                 {
                     return w.clone();
+                }
+                if let (Observation::OwnAct { deliberate, .. }, true) = (cl.content, cl.issuer == speaker) {
+                    return if deliberate { "It was me. I set the fire.".into() } else { "It was me... I knocked the lantern over. The fire was my doing, an accident.".into() };
                 }
                 let content = d(&cl.content);
                 if cl.issuer == speaker {
@@ -167,6 +172,20 @@ impl Sim {
             Item::Claim(c) => Item::Claim(c),
         };
         let text = self.speech_for(speaker, listener, deliver);
+        // Hearing someone named, the listener learns the name.
+        let named = match deliver {
+            Item::Evidence(e) => self.evidence[&e].content.people(),
+            Item::Claim(c) => {
+                let mut v = self.claims[&c].content.people();
+                v.push(self.claims[&c].issuer);
+                v
+            }
+        };
+        for who in named {
+            if who != listener && self.knows(speaker, who) {
+                self.names_heard.insert((listener, who));
+            }
+        }
         let place = self.agents[&speaker].node;
         let e = self.event(EventKind::Conversation, vec![speaker, listener], Some(place), "shared what they know", None, None);
         self.say(speaker, vec![listener], text.clone(), None);
