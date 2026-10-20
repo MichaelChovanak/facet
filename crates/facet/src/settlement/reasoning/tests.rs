@@ -420,6 +420,65 @@ fn nobody_answers_for_the_player() {
 }
 
 #[test]
+fn small_talk_sees_the_player_by_their_look_and_the_persons_own_day() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 10, 30));
+    let (me, keeper) = (sim.roster[PLAYER], sim.roster[crate::settlement::tests::KEEPER]);
+    beside(&mut sim, me, keeper);
+    sim.apply(Input::Act { actor: me, action: Action::Speak { to: keeper, words: "How has your day been?".into() }, source: Source::Player, key: None });
+    let c = context::build(&sim, &last_job(&sim), &ContextBudget::default()).unwrap();
+    let ctx: serde_json::Value = serde_json::from_str(&c.user).unwrap();
+    // "You" is the interface's word for the player, never the world's.
+    assert!(!c.user.contains("\"name\":\"You\"") && !c.user.contains("You (P"), "{}", c.user);
+    assert!(ctx["task"].as_str().unwrap().contains("traveller (P1), who just said to you: \"How has your day been?\""), "{}", ctx["task"]);
+    assert_eq!(ctx["people"][0]["name"], sim.called(keeper, me));
+    assert!(sim.called(keeper, me).ends_with("traveller"));
+    // Their own day, household and work: something true for small talk.
+    let today = ctx["you"]["today"].as_array().unwrap();
+    assert!(!today.is_empty() && today.iter().all(|t| t.as_str().unwrap().contains(" at ")), "{today:?}");
+    assert_eq!(ctx["you"]["work"], "granary");
+    assert!(ctx["you"]["lives_with"].as_array().unwrap().iter().any(|n| n == "Eda Elder"));
+    // Nobody spoke of trade: no offer to make, and one made anyway is
+    // dropped while the words stand.
+    assert!(ctx["actions"].as_array().unwrap().iter().all(|a| a["kind"] != "OfferTrade"));
+    let ph = c.allowed.iter().find(|(_, r)| *r == Ref::Agent(me)).unwrap().0.clone();
+    let pushy = Response { speech: Some("Busy. Grain?".into()), action: Some(ProposedAction::OfferTrade { to: ph.clone(), give: "grain".into(), give_qty: 2, get: "coins".into(), get_qty: 4 }), ..Default::default() };
+    let r = sim.apply(Input::Proposal(proposal_for(&sim, &last_job(&sim), pushy)));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    assert!(sim.journal.last().unwrap().outcome.contains("nobody spoke of trade"));
+    assert!(sim.offers.values().all(|o| o.from != keeper));
+}
+
+#[test]
+fn trade_talk_offers_ready_made_fair_trades() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 10, 30));
+    let (me, keeper) = (sim.roster[PLAYER], sim.roster[crate::settlement::tests::KEEPER]);
+    beside(&mut sim, me, keeper);
+    sim.apply(Input::Act { actor: me, action: Action::Speak { to: keeper, words: "Could I buy some grain?".into() }, source: Source::Player, key: None });
+    let j = last_job(&sim);
+    let c = context::build(&sim, &j, &ContextBudget::default()).unwrap();
+    let ctx: serde_json::Value = serde_json::from_str(&c.user).unwrap();
+    let offers: Vec<&serde_json::Value> = ctx["actions"].as_array().unwrap().iter().filter(|a| a["kind"] == "OfferTrade").collect();
+    assert!(!offers.is_empty(), "{}", c.user);
+    for o in &offers {
+        // Filled in, and fair at the market price.
+        let value = |g: &serde_json::Value, q: &serde_json::Value| q.as_i64().unwrap() * if g == "coins" { 1 } else { crate::settlement::routine::PRICE };
+        assert_eq!(value(&o["give"], &o["give_qty"]), value(&o["get"], &o["get_qty"]), "{o}");
+    }
+    // The model copies the partner as written in the conversation: still P1.
+    let o = offers[0];
+    let reply = Response {
+        speech: Some("Here.".into()),
+        action: Some(ProposedAction::OfferTrade { to: format!("{} (P1)", sim.called(keeper, me)), give: o["give"].as_str().unwrap().into(), give_qty: o["give_qty"].as_i64().unwrap(), get: o["get"].as_str().unwrap().into(), get_qty: o["get_qty"].as_i64().unwrap() }),
+        ..Default::default()
+    };
+    let r = sim.apply(Input::Proposal(proposal_for(&sim, &j, reply)));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    assert!(sim.offers.values().any(|o| o.from == keeper && o.to == me), "{}", sim.journal.last().unwrap().outcome);
+}
+
+#[test]
 fn a_copied_option_list_shares_the_first_item_only() {
     let mut sim = Sim::new(&tiny(), SimConfig::default());
     until(&mut sim, SimTime::at(1, 10, 30));

@@ -437,6 +437,42 @@ offered to the model in a conversation with the player (and refused if
 proposed), and the instructions require speech in a conversation. Record
 schema 4.
 
+Second round of play-testing (the user's own session, then a repeatable
+dialogue check, `dialogue_eval`). Causes found in the prompt itself:
+
+- The player's in-world name was "You", so a context read "You hold 11
+  grain" (the speaker) beside "Reply to You (P1)" (the player); the model
+  confused the two ("Certainly, Berta", memories about the speaker
+  written as if about the player). The player has no name in the world
+  now: others know them by their look ("a traveller with a dusty pack",
+  "the traveller ..." once met). "You" stays the interface's word.
+- Small talk had nothing true to draw on (no knowledge, no memories), so
+  the model invented. The context now carries the person's home, work,
+  household and a log of today's activities and places (`Sim::day_log`,
+  today only, at most twelve entries).
+- The only action on offer in small talk was a trade template, so half
+  of all replies proposed a trade, most malformed. Trade is offered only
+  when the talk is of trade (an open offer between the two, or buying and
+  selling words in the partner's last three turns), as ready-made fair
+  offers from what the person holds; the validator asks the same question
+  and drops a trade proposed out of the blue.
+- The instructions now forbid helper phrasing and repetition and point
+  small talk at the person's own facts; the task quotes the line to
+  answer (a 7B model otherwise answered the previous one).
+- A handle written inside text ("the traveller (P1)") resolves to that
+  handle when it is the only one in the text.
+
+Found on the way: an announcer (and a messenger) heard their own
+announcement as news, so a person could hold a claim "told by you"; the
+people list could repeat a person; one's own act read "You saw knocking
+the lantern over yourself". All fixed. Record schema 5.
+
+On 24 replies (qwen2.5:7b, two seeds): helper phrases 2 to 0, the player
+called by the speaker's own name 1 to 0, unprompted trade offers in small
+talk 5 to 2 (both after "I bought some grain", which counts as trade
+talk), actions kept 11 of 16 to 8 of 8, memories kept 5 of 24 to 11 of
+27, one reply lost at the output ceiling to none.
+
 ## Acceptance matrix
 
 | ID | Result | Evidence |

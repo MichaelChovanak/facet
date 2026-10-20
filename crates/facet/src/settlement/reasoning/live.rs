@@ -258,7 +258,8 @@ impl LiveProvider {
     }
 }
 
-fn call(config: &LiveConfig, req: &ProviderRequest) -> (Result<String, ProviderError>, Option<Usage>) {
+/// One blocking request (the provider runs it on a worker thread).
+pub fn call(config: &LiveConfig, req: &ProviderRequest) -> (Result<String, ProviderError>, Option<Usage>) {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(req.timeout_ms.max(1_000)))).http_status_as_error(false).build().into();
     let body = request_body(config, req);
     let mut r = agent.post(&config.endpoint).header("content-type", "application/json");

@@ -202,7 +202,8 @@ impl Sim {
     /// send a messenger round the homes.
     pub(crate) fn announce(&mut self, claim: ClaimId, by: AgentId, institution: Option<GroupId>, event: EventId) {
         let place = self.graph.first_of(LocationKind::Council);
-        for a in self.at_place(place) {
+        // (Not to the speaker: nobody hears their own announcement as news.)
+        for a in self.at_place(place).into_iter().filter(|a| *a != by) {
             self.expose(a, Item::Claim(claim), Channel::Announcement, Some(by), institution);
         }
         let messenger = self.agents.values().find(|a| a.has(Role::Messenger) && a.active()).or_else(|| self.agents.values().find(|a| a.has(Role::Guard) && a.active())).map(|a| a.id).unwrap_or(by);
@@ -219,7 +220,7 @@ impl Sim {
             return;
         }
         let institution = self.claims[&claim].institution;
-        for a in self.at_place(Some(home)) {
+        for a in self.at_place(Some(home)).into_iter().filter(|a| *a != by) {
             self.expose(a, Item::Claim(claim), Channel::Messenger, Some(by), institution);
         }
     }

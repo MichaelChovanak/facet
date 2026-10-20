@@ -26,6 +26,7 @@ use super::groups::*;
 use super::ids::*;
 use super::knowledge::*;
 use super::relationships::Target;
+use super::routine::PRICE;
 use super::sim::Sim;
 use super::world::*;
 
@@ -83,7 +84,7 @@ pub enum Decline {
     TooLarge { needed: u32, ceiling: u32 },
 }
 
-pub const INSTRUCTIONS: &str = "You voice one person in a small settlement simulation. CONTEXT is everything this person knows: speak and decide only from it. Never invent events, people, places or evidence; if they don't know something, they say so. Their beliefs come with confidence and the items for and against; they may stay unsure.\nReply with ONE JSON object and nothing else:\n{\"speech\": string or null (at most two sentences, in character, plain words),\n \"action\": null, or one object copied from CONTEXT.actions with its fields filled from the options listed there,\n \"cites\": [handles of the items your words rely on],\n \"memory\": [at most 2 of {\"kind\": \"summary\" or \"interpretation\", \"text\": string, \"cites\": [handles]}]}\nIn a conversation, always answer in speech. In CONTEXT.actions, \"a|b|c\" means put exactly one of a, b or c; \"1-6\" means one whole number from 1 to 6; \"true|false\" means the JSON value true or false. Use only handles that appear in CONTEXT, and only in \"action\", \"cites\" and memory \"cites\": in speech and memory text, call people by name. Keep the whole reply under 120 words.";
+pub const INSTRUCTIONS: &str = "You voice one person in a small settlement simulation. CONTEXT is everything this person knows: speak and decide only from it. Never invent events, people, places or evidence; if they don't know something, they say so. Their beliefs come with confidence and the items for and against; they may stay unsure.\nReply with ONE JSON object and nothing else:\n{\"speech\": string or null (at most two sentences, in character, plain words),\n \"action\": null, or one object copied from CONTEXT.actions with its fields filled from the options listed there,\n \"cites\": [handles of the items your words rely on],\n \"memory\": [at most 2 of {\"kind\": \"summary\" or \"interpretation\", \"text\": string, \"cites\": [handles]}]}\nIn a conversation, always answer in speech, and answer what was just said first. Talk as this villager talks to someone in front of them, not as a helper or shopkeeper: never offer help or assistance, and don't steer the talk to trade unless they did. Don't repeat what you already said in CONTEXT.conversation. For small talk about yourself, use CONTEXT.you (your work, home, household and what you did today). In CONTEXT.actions, \"a|b|c\" means put exactly one of a, b or c; \"1-6\" means one whole number from 1 to 6; \"true|false\" means the JSON value true or false. Use only handles that appear in CONTEXT, and only in \"action\", \"cites\" and memory \"cites\": in speech and memory text, call people by name. Keep the whole reply under 120 words.";
 
 pub const REFLECTION_NOTE: &str = "\nThis is a quiet moment of reflection: \"action\" must be null and \"speech\" null; write memory only.";
 
@@ -132,6 +133,30 @@ impl Handles {
     }
 }
 
+/// Words that make a conversation about buying and selling.
+const TRADE_WORDS: [&str; 24] = ["buy", "buying", "bought", "sell", "selling", "sold", "sale", "trade", "trades", "trading", "deal", "deals", "price", "prices", "cost", "costs", "swap", "barter", "pay", "paying", "purchase", "wares", "afford", "offer"];
+
+/// Is this conversation about trade? Either an offer stands between the
+/// two, or `with` spoke of buying or selling in their last three turns.
+/// (Trading is offered to the model only then; the validator asks the same
+/// question, so a trade proposed out of the blue is dropped.)
+pub fn trade_talk(sim: &Sim, me: AgentId, with: AgentId) -> bool {
+    let open = sim.offers.values().any(|o| matches!(o.status, OfferStatus::Open | OfferStatus::Delayed) && ((o.from == me && o.to == with) || (o.from == with && o.to == me)));
+    open || sim.conversation(me, with).is_some_and(|c| {
+        c.turns.iter().rev().filter(|t| t.speaker == with).take(3).any(|t| {
+            t.text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| TRADE_WORDS.contains(&w))
+        })
+    })
+}
+
+/// The person's own day so far, in their words ("07:10 working at the fields").
+fn today(sim: &Sim, me: AgentId) -> Vec<String> {
+    sim.day_log.get(&me).into_iter().flatten().filter(|(t, _, _)| t.day() == sim.now.day()).map(|(t, place, act)| {
+        let m = t.0.rem_euclid(DAY) / MINUTE;
+        format!("{:02}:{:02} {} at {}", m / 60, m % 60, act.name(), sim.graph.name(*place))
+    }).collect()
+}
+
 /// What the person is asked to do, and the permitted actions.
 fn task(sim: &Sim, job: &JobRequest, h: &mut Handles, versions: &mut Vec<(String, u64)>) -> Result<(String, Vec<Value>, Vec<String>), Decline> {
     let me = job.actor;
@@ -153,7 +178,21 @@ fn task(sim: &Sim, job: &JobRequest, h: &mut Handles, versions: &mut Vec<(String
             if !items.is_empty() {
                 actions.push(json!({"kind": "ShareClaim", "item": items.join("|"), "to": p}));
             }
-            actions.push(json!({"kind": "OfferTrade", "to": p, "give": "grain|firewood|coins", "give_qty": "1-6", "get": "grain|firewood|coins", "get_qty": "1-6"}));
+            // Ready-made offers at the fair price, from what they hold (a
+            // small model fills a template badly; any fair offer is valid).
+            if trade_talk(sim, me, with) {
+                for g in [Good::Grain, Good::Firewood] {
+                    let n = stock(g).min(3);
+                    if n >= 1 {
+                        actions.push(json!({"kind": "OfferTrade", "to": p, "give": g.name(), "give_qty": n, "get": "coins", "get_qty": n * PRICE}));
+                    }
+                }
+                for g in [Good::Grain, Good::Firewood] {
+                    if stock(Good::Coins) >= 2 * PRICE {
+                        actions.push(json!({"kind": "OfferTrade", "to": p, "give": "coins", "give_qty": 2 * PRICE, "get": g.name(), "get_qty": 2}));
+                    }
+                }
+            }
             // (Asked of the player, it would only be a question: the model
             // asks in its own words instead.)
             if Some(with) != sim.player {
@@ -161,7 +200,12 @@ fn task(sim: &Sim, job: &JobRequest, h: &mut Handles, versions: &mut Vec<(String
             }
             actions.push(json!({"kind": "None"}));
             let _ = other;
-            format!("Reply to {} ({p}), who is talking with you.", sim.called(me, with))
+            // The line to answer, up front (a small model otherwise answers
+            // an earlier one).
+            match sim.conversation(me, with).and_then(|c| c.turns.last()).filter(|t| t.speaker == with) {
+                Some(t) => format!("Reply to {} ({p}), who just said to you: \"{}\"", sim.called(me, with), t.text),
+                None => format!("Reply to {} ({p}), who is talking with you.", sim.called(me, with)),
+            }
         }
         JobTopic::Vote { ballot } => {
             let b = sim.ballots.get(&ballot).filter(|b| b.status == BallotStatus::Open).ok_or(Decline::Stale("ballot closed".into()))?;
@@ -247,7 +291,15 @@ pub fn build(sim: &Sim, job: &JobRequest, budget: &ContextBudget) -> Result<Buil
     let house = agent.household.and_then(|g| sim.groups.get(&g)).map(|g| g.name.clone());
     let n = sim.needs_now(agent);
     let state = json!({
-        "you": {"name": agent.name, "role": if agent.kind == AgentKind::Visitor { "visiting trader".to_string() } else { agent.role_label() }, "household": house, "temperament": temperament(&agent.disposition)},
+        "you": {
+            "name": agent.name,
+            "role": if agent.kind == AgentKind::Visitor { "visiting trader".to_string() } else { agent.role_label() },
+            "home": sim.graph.name(agent.home), "work": sim.graph.name(agent.work),
+            "household": house,
+            "lives_with": agent.household.and_then(|g| sim.groups.get(&g)).map(|g| g.current(sim.now).filter(|a| *a != me && sim.agents.get(a).is_some_and(|a| a.alive())).map(|a| sim.called(me, a)).collect::<Vec<_>>()),
+            "today": today(sim, me),
+            "temperament": temperament(&agent.disposition),
+        },
         "now": {"time": sim.now.label(), "place": sim.graph.name(agent.node), "doing": agent.intent.activity.name(), "hunger": words(n.hunger), "tiredness": words(n.fatigue)},
     });
     // Critical: the task, constraints and actions must all fit.
@@ -386,7 +438,8 @@ pub fn build(sim: &Sim, job: &JobRequest, budget: &ContextBudget) -> Result<Buil
     let mut used = 0;
     let mut mentioned: Vec<AgentId> = h.by_ref.iter().filter_map(|(_, r)| if let Ref::Agent(a) = r { Some(*a) } else { None }).collect();
     mentioned.extend(involved.iter().copied().filter(|a| *a != me));
-    mentioned.dedup();
+    let mut seen = BTreeSet::new();
+    mentioned.retain(|a| seen.insert(*a));
     for who in mentioned.iter().copied().filter(|a| *a != me) {
         let r = sim.edge(me, who);
         let heard: Vec<String> = sim.publics.iter().filter(|q| q.speaker == who && q.heard_by.contains(&me)).rev().take(2).map(|q| format!("{} {}", if q.support > 0 { "says" } else { "denies" }, sim.prop_text(me, &q.prop))).collect();

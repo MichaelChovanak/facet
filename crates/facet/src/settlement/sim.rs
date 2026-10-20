@@ -302,6 +302,10 @@ pub struct Sim {
     /// The visitors (a short list: market lookups don't scan everyone).
     #[serde(default)]
     pub visitors: Vec<AgentId>,
+    /// Each person's day so far: (started, place, activity), today only
+    /// (what they can say of their own day).
+    #[serde(default)]
+    pub day_log: BTreeMap<AgentId, Vec<(SimTime, LocationId, Activity)>>,
     /// Recent arrivals at each place: (who, arrived, left).
     pub visits: BTreeMap<LocationId, Vec<(AgentId, SimTime, Option<SimTime>)>>,
     truth: Truth,
@@ -412,6 +416,7 @@ impl Sim {
             roster: Vec::new(),
             visitors: Vec::new(),
             member_of: BTreeMap::new(),
+            day_log: BTreeMap::new(),
             truth: Truth { fixture: String::new(), cause: None, deliberate: false, liar: None, accused: None, false_claim: None, note: String::new() },
             metrics: Metrics::default(),
             buckets: Buckets::default(),
@@ -624,10 +629,17 @@ impl Sim {
             || self.rels.get(viewer, Target::Agent(who)).is_some_and(|r| r.familiarity >= 0.15)
     }
 
-    /// How `viewer` would name `who`.
+    /// How `viewer` would name `who`. The player has no name in the world
+    /// ("You" is the interface's word): others know them by their look,
+    /// "the traveller ..." once met.
     pub fn called(&self, viewer: AgentId, who: AgentId) -> String {
         if viewer == who {
             "you".into()
+        } else if let Some(p) = self.agents.get(&who).filter(|a| a.kind == AgentKind::Player) {
+            match p.descriptor.strip_prefix("a ") {
+                Some(rest) if self.knows(viewer, who) => format!("the {rest}"),
+                _ => p.descriptor.clone(),
+            }
         } else if self.knows(viewer, who) {
             self.name(who).to_string()
         } else {

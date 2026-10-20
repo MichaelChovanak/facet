@@ -102,6 +102,21 @@ Other servers and the hosted API use the same settings:
 | `FACET_LLM_EFFORT` | Anthropic effort (`low`) |
 
 `--settlement-provider live` uses `FACET_LLM_API`; `local` forces Ollama.
+
+A dialogue check puts fixed questions (small talk, trade, the fire) to
+Ashgrove residents through the real context builder, parser and
+validator, and scores each reply (speech, helper phrases, repeats, trade
+offers nobody asked for, actions and memories kept, latency). It needs
+the model server, so it is ignored by default:
+
+```powershell
+$env:FACET_LLM_MODEL = "qwen2.5:7b"
+cargo test --release -p demo dialogue_eval -- --ignored --nocapture
+```
+
+It writes `target/settlement/eval/dialogue-<model>.json`;
+`FACET_EVAL_SEEDS=1,2,3` sets the repeats and `FACET_EVAL_SHOW_CONTEXT=1`
+prints each context as sent.
 The Anthropic dialect is tested against a local fake server only (no paid
 calls were made).
 
@@ -183,7 +198,7 @@ tests (`tests*.rs`).
 | Fire perception | 8 people noted at the scene per observer; 64 observers per step | `fire::SCENE_NOTICE`, `PERCEIVE_CHUNK` |
 | Follow-up belief work | 48 per input (the rest carries over) | `SimConfig::followups_per_input` |
 
-Versions: record schema 4 (`events::SCHEMA_VERSION`), save schema 1
+Versions: record schema 5 (`events::SCHEMA_VERSION`), save schema 1
 (`persistence::SAVE_SCHEMA`), session schema 1
 (`persistence::SESSION_SCHEMA`). A save or recording with another version
 is refused with a message saying which.
@@ -195,8 +210,10 @@ is refused with a message saying which.
   no other buildings burn.
 - **Navigation**: a hand-laid waypoint graph; buildings don't collide, so
   routes are open. Stuck detection, segment invalidation, rerouting and
-  "unreachable" exist and are tested, but nothing on the map blocks them
-  yet. No navigation mesh.
+  "unreachable" exist and are tested. Nothing on the map is meant to
+  block them, but in one rendered session the four Holloways' walkers
+  snagged leaving their house (36 "no open route" entries before they got
+  moving); not yet investigated. No navigation mesh.
 - **Economics**: three goods, fixed prices, rations, a daily trader wagon;
   tuned so trade flows and the fire bites, not modelled carefully.
 - **Cultural transmission**: within the three-day window, households
@@ -209,7 +226,7 @@ is refused with a message saying which.
   (saves don't hold them).
 - **Recording size**: every step is an input, so a recording grows about
   linearly with play time (see the benchmark report).
-- **Live provider**: exercised with a local 7B model (Qwen 2.5 via Ollama); the hosted Anthropic dialect is tested offline only. A 7B model often gets parts of a reply wrong (memories citing nothing, option lists copied whole); those parts are refused and recorded while the rest of the reply stands. It also sometimes ignores the question asked ("What is your name?" answered with what they saw).
+- **Live provider**: exercised with a local 7B model (Qwen 2.5 via Ollama); the hosted Anthropic dialect is tested offline only. A 7B model often gets parts of a reply wrong (memories citing nothing, option lists copied whole); those parts are refused and recorded while the rest of the reply stands. It still adds small invented details in small talk (livestock, rain, "tales of goblins", a daughter who is a sister), ends most replies with "How about you?", and occasionally repeats itself; see the dialogue check in the benchmark report.
 - **Rendered-scene timing**: not measured; the GPU was in use by another
   application throughout (see the benchmark report for the commands).
 - **Large populations**: at 2,400 people the worst step is ~60 ms when a

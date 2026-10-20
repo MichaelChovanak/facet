@@ -19,8 +19,9 @@ use super::world::Intent;
 /// from another version are refused: replay is only faithful under the
 /// reducer that recorded it. 2: indexes, chunked fire perception, transcript
 /// checkpoints. 3: replies are validated part by part. 4: asking the player
-/// for testimony is only a question.
-pub const SCHEMA_VERSION: u32 = 4;
+/// for testimony is only a question. 5: the player is known by their look,
+/// a day log, trade offered only when the talk is of trade.
+pub const SCHEMA_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EventKind {

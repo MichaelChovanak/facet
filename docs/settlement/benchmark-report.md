@@ -181,6 +181,35 @@ game running, and three in-game conversations in a row were answered in
 2.1-2.6 s. A 3B model (`qwen2.5:3b`) generates at ~120 tokens/s under the
 same cap and uses half the memory, with weaker replies.
 
+### Dialogue check (prompt changes after play-testing)
+
+Fixed questions put to three residents: small talk (Tobin, Berta, day 1
+09:50), trade (Hilde, 10:30) and the fire (Hilde, Tobin, day 2 15:00),
+each case twice (seeds 1 and 2), through the real context, parser and
+validator (`dialogue_eval`). Before: the context as it was; after: the
+player known by their look, the person's own day, trade only in trade
+talk with ready-made offers, voice rules, the line to answer quoted.
+Outputs: [`dialogue-eval-before.json`](bench/local/dialogue-eval-before.json),
+[`dialogue-eval-after.json`](bench/local/dialogue-eval-after.json).
+
+| 24 replies, qwen2.5:7b | Before | After |
+|---|---|---|
+| Replies with speech | 23 | 24 |
+| Lost (cut off at the output ceiling) | 1 | 0 |
+| Helper phrases ("How can I assist you?") | 2 | 0 |
+| The player called by the speaker's own name | 1 | 0 |
+| Repeated answers | 3 | 1 |
+| Trade offers in small talk (of 12 replies) | 5 | 2, both after "I bought some grain" |
+| Proposed actions kept | 11 of 16 | 8 of 8 |
+| Memories kept | 5 of 24 | 11 of 27 |
+| Fact replies citing evidence | 8 of 8 | 8 of 8 |
+| Latency p50 / max | 1.3 / 2.7 s | 1.4 / 2.3 s |
+
+Still seen after: small invented details in small talk (livestock, rain,
+"tales of goblins in the forest", a sister called a daughter), "How about
+you?" closing most replies, and memories in small talk citing nothing
+(they have nothing to cite).
+
 ## Rendered scene (28 NPCs): not measured
 
 The target (p95 < 2 ms, p99 < 5 ms of added main-thread settlement work

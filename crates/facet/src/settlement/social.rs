@@ -101,7 +101,12 @@ impl Sim {
                 let ev = &self.evidence[&e];
                 match ev.kind {
                     EvidenceKind::Physical => format!("Found: {}", self.describe(viewer, &ev.content)),
-                    EvidenceKind::Observation => format!("You saw {}", self.describe(viewer, &ev.content)),
+                    // One's own act is done, not seen.
+                    EvidenceKind::Observation => match ev.content {
+                        Observation::OwnAct { deliberate: true, .. } => "You set the fire yourself".into(),
+                        Observation::OwnAct { deliberate: false, .. } => "You knocked the lantern over yourself: the fire was your accident".into(),
+                        _ => format!("You saw {}", self.describe(viewer, &ev.content)),
+                    },
                 }
             }
             Item::Claim(c) => {

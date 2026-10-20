@@ -57,7 +57,15 @@ impl Sim {
         }
         let r = &p.response;
         let mut dropped: Vec<String> = r.unparsed.clone();
-        let lookup = |h: &str| p.allowed.iter().find(|(k, _)| k == h).map(|(_, r)| *r);
+        // A handle, or text holding exactly one offered handle as a word
+        // (a model copying "the traveller (P1)" from the context means P1).
+        let lookup = |h: &str| {
+            p.allowed.iter().find(|(k, _)| k == h).map(|(_, r)| *r).or_else(|| {
+                let mut found = h.split(|c: char| !c.is_ascii_alphanumeric()).filter_map(|w| p.allowed.iter().find(|(k, _)| k == w)).map(|(_, r)| *r);
+                let first = found.next()?;
+                found.all(|r| r == first).then_some(first)
+            })
+        };
 
         let mut speech = r.speech.clone();
         let mut proposed = r.action.clone().unwrap_or(ProposedAction::None);
@@ -167,6 +175,14 @@ impl Sim {
         // Not offered when talking with the player (they answer for themselves).
         if job.kind == JobKind::Dialogue && matches!(action, Some(Action::AskTestimony { of }) if Some(of) == self.player) {
             dropped.push("an action (asking the player for testimony is not offered: ask in words)".into());
+            action = None;
+        }
+        // Trade is offered only when the talk is about trade.
+        if let (Some(Action::OfferTrade { .. }), Some(with)) = (&action, partner)
+            && job.kind == JobKind::Dialogue
+            && !super::context::trade_talk(self, p.actor, with)
+        {
+            dropped.push("an action (a trade offer, but nobody spoke of trade)".into());
             action = None;
         }
 

@@ -298,6 +298,7 @@ impl Sim {
     pub(crate) fn begin(&mut self, id: AgentId) {
         let a = self.agents[&id].clone();
         self.agents.get_mut(&id).unwrap().intent.since = self.now;
+        self.log_day(id, a.node, a.intent.activity);
         match a.intent.activity {
             Activity::Trade => self.market_trade(id),
             Activity::Investigate => {
@@ -307,6 +308,24 @@ impl Sim {
             Activity::Eat => self.eat(id),
             _ => {}
         }
+    }
+
+    /// Note what someone is doing where, for their own account of the day
+    /// (today's entries only, the last dozen).
+    fn log_day(&mut self, id: AgentId, place: LocationId, activity: Activity) {
+        if matches!(activity, Activity::Travel | Activity::Flee | Activity::Away | Activity::Idle) {
+            return;
+        }
+        let now = self.now;
+        let log = self.day_log.entry(id).or_default();
+        log.retain(|(t, _, _)| t.day() == now.day());
+        if log.last().is_some_and(|(_, p, a)| *p == place && *a == activity) {
+            return;
+        }
+        if log.len() >= 12 {
+            log.remove(0);
+        }
+        log.push((now, place, activity));
     }
 
     /// Effects of the activity that's ending.
@@ -717,6 +736,7 @@ impl Sim {
     /// suspended, escorts stop. History stays.
     fn end_dealings(&mut self, id: AgentId, e: EventId) {
         self.bump_version(format!("alive:{id}"));
+        self.day_log.remove(&id);
         let now = self.now;
         let groups = self.groups_of(id);
         for g in groups {
