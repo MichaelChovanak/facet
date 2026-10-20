@@ -302,6 +302,10 @@ pub struct Sim {
     /// The visitors (a short list: market lookups don't scan everyone).
     #[serde(default)]
     pub visitors: Vec<AgentId>,
+    /// Talks with the player not yet remembered: the other person and the
+    /// index of the talk's first turn in their conversation.
+    #[serde(default)]
+    pub talks: BTreeMap<AgentId, usize>,
     /// Each person's day so far: (started, place, activity), today only
     /// (what they can say of their own day).
     #[serde(default)]
@@ -417,6 +421,7 @@ impl Sim {
             visitors: Vec::new(),
             member_of: BTreeMap::new(),
             day_log: BTreeMap::new(),
+            talks: BTreeMap::new(),
             truth: Truth { fixture: String::new(), cause: None, deliberate: false, liar: None, accused: None, false_claim: None, note: String::new() },
             metrics: Metrics::default(),
             buckets: Buckets::default(),
@@ -780,6 +785,9 @@ impl Sim {
         }
         let t_walk = t_step.elapsed().as_secs_f32() * 1e3;
         self.hazards.retain(|h| h.until > self.now);
+        if !self.talks.is_empty() {
+            self.close_talks();
+        }
         // Reasoning nobody answered for four simulated hours is dropped.
         if self.tick % 360 == 0 {
             let old: Vec<JobId> = self.jobs.values().filter(|j| self.now.since(j.created) > 4 * HOUR).map(|j| j.id).collect();

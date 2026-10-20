@@ -20,8 +20,9 @@ use super::world::Intent;
 /// reducer that recorded it. 2: indexes, chunked fire perception, transcript
 /// checkpoints. 3: replies are validated part by part. 4: asking the player
 /// for testimony is only a question. 5: the player is known by their look,
-/// a day log, trade offered only when the talk is of trade.
-pub const SCHEMA_VERSION: u32 = 5;
+/// a day log, trade offered only when the talk is of trade. 6: a talk
+/// with the player is remembered by the rules.
+pub const SCHEMA_VERSION: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EventKind {

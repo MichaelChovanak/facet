@@ -34,6 +34,49 @@ impl Sim {
         self.bump_version(format!("conv:{}:{}", key.0, key.1));
     }
 
+    /// A talk with the player is over once they have walked away (or
+    /// either is gone, or two hours pass in silence). The other person then
+    /// remembers it, in the rules' words: who, where, and what the player
+    /// said (never what the model had them say, which may be invented).
+    pub(crate) fn close_talks(&mut self) {
+        let Some(me) = self.player else { return };
+        let over: Vec<(AgentId, usize)> = self
+            .talks
+            .iter()
+            .filter(|(npc, _)| {
+                let quiet = self.conversation(me, **npc).and_then(|c| c.turns.last()).is_none_or(|t| self.now.since(t.at) > 2 * HOUR);
+                quiet || !self.agents.get(npc).is_some_and(|a| a.active()) || !self.near(me, **npc)
+            })
+            .map(|(n, s)| (*n, *s))
+            .collect();
+        for (npc, start) in over {
+            self.talks.remove(&npc);
+            if !self.agents.get(&npc).is_some_and(|a| a.alive()) {
+                continue;
+            }
+            let Some(c) = self.conversation(me, npc) else { continue };
+            let turns = &c.turns[start.min(c.turns.len())..];
+            let Some(first) = turns.first().map(|t| t.at) else { continue };
+            let lines: Vec<String> = turns.iter().filter(|t| t.speaker == me).map(|t| {
+                let mut l: String = t.text.chars().take(80).collect();
+                if t.text.chars().count() > 80 {
+                    l.push_str("...");
+                }
+                format!("\"{l}\"")
+            }).collect();
+            let shown = lines.len().min(3);
+            let said = lines[lines.len() - shown..].join(", ");
+            let more = if lines.len() > shown { format!(" (and {} more)", lines.len() - shown) } else { String::new() };
+            let topic = if super::context::trade_talk(self, npc, me) { Topic::Trade } else { Topic::Smalltalk };
+            let place = self.agents[&npc].node;
+            let summary = format!("Talked with {} at the {}. They said: {said}{more}.", self.called(npc, me), self.graph.name(place));
+            let id = self.ids.episode();
+            let e = Episode { id, owner: npc, from: first, to: self.now, place, topic, people: vec![me], events: vec![], exposures: vec![], summary, importance: 0.3, commitments: vec![], reflected: None };
+            self.episodes.entry(npc).or_default().push(e.clone());
+            self.push(Change::Episode(e));
+        }
+    }
+
     pub fn conversation(&self, a: AgentId, b: AgentId) -> Option<&Conversation> {
         self.conversations.get(&if a < b { (a, b) } else { (b, a) })
     }

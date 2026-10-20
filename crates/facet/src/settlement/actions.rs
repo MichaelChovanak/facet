@@ -58,6 +58,10 @@ impl Sim {
                     return Err("too far away to talk".into());
                 }
                 let words: String = words.chars().take(400).collect();
+                if is_player && !self.talks.contains_key(&to) {
+                    let start = self.conversation(actor, to).map_or(0, |c| c.turns.len());
+                    self.talks.insert(to, start);
+                }
                 self.say(actor, vec![to], words.clone(), None);
                 self.converse(actor, to, words);
                 if is_player {

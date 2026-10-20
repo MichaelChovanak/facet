@@ -198,7 +198,7 @@ tests (`tests*.rs`).
 | Fire perception | 8 people noted at the scene per observer; 64 observers per step | `fire::SCENE_NOTICE`, `PERCEIVE_CHUNK` |
 | Follow-up belief work | 48 per input (the rest carries over) | `SimConfig::followups_per_input` |
 
-Versions: record schema 5 (`events::SCHEMA_VERSION`), save schema 1
+Versions: record schema 6 (`events::SCHEMA_VERSION`), save schema 1
 (`persistence::SAVE_SCHEMA`), session schema 1
 (`persistence::SESSION_SCHEMA`). A save or recording with another version
 is refused with a message saying which.
@@ -226,7 +226,7 @@ is refused with a message saying which.
   (saves don't hold them).
 - **Recording size**: every step is an input, so a recording grows about
   linearly with play time (see the benchmark report).
-- **Live provider**: exercised with a local 7B model (Qwen 2.5 via Ollama); the hosted Anthropic dialect is tested offline only. A 7B model often gets parts of a reply wrong (memories citing nothing, option lists copied whole); those parts are refused and recorded while the rest of the reply stands. It still adds small invented details in small talk (livestock, rain, "tales of goblins", a daughter who is a sister), ends most replies with "How about you?", and occasionally repeats itself; see the dialogue check in the benchmark report.
+- **Live provider**: exercised with a local 7B model (Qwen 2.5 via Ollama); the hosted Anthropic dialect is tested offline only. A 7B model often gets parts of a reply wrong (memories citing nothing, option lists copied whole); those parts are refused and recorded while the rest of the reply stands. It still adds small invented details in small talk (livestock, rain, "tales of goblins", a daughter who is a sister), ends most replies with "How about you?", and occasionally repeats itself. Memories are asked for only when the person holds something to cite; a talk with the player is remembered by the rules (the player's own lines, never the model's). See the dialogue check in the benchmark report.
 - **Rendered-scene timing**: not measured; the GPU was in use by another
   application throughout (see the benchmark report for the commands).
 - **Large populations**: at 2,400 people the worst step is ~60 ms when a

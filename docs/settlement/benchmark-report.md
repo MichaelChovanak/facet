@@ -210,6 +210,22 @@ Still seen after: small invented details in small talk (livestock, rain,
 you?" closing most replies, and memories in small talk citing nothing
 (they have nothing to cite).
 
+Then (record schema 6): memories are asked for only when the context
+holds an item the person could cite, and a talk with the player is
+remembered by the rules once the player walks away ("Talked with the
+traveller with a dusty pack at the fields. They said: ..."), shown again
+on the player's entry the next time they meet. A "meeting again" case
+was added (Tobin; the player leaves for an hour and asks "Do you remember
+me?"). Output: [`dialogue-eval-memory.json`](bench/local/dialogue-eval-memory.json).
+
+| | Before | After |
+|---|---|---|
+| Replies asked for memories | 24 of 24 | 8 of 28 (the fact replies) |
+| Small-talk output tokens (12 replies) | 910 | 535 |
+| Small-talk mean latency | 1.13 s | 0.76 s |
+| "Do you remember me?" with the talk in context | (no case) | 2 of 2; over three seeds, 2 answers recall it ("We chatted about monsters in the fields a few hours back"), 1 is vague |
+| Fact-reply memories kept | 11 of 13 | 5 of 10 (12 of 12 in the run before; this varies) |
+
 ## Rendered scene (28 NPCs): not measured
 
 The target (p95 < 2 ms, p99 < 5 ms of added main-thread settlement work

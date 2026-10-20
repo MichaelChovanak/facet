@@ -473,6 +473,21 @@ talk 5 to 2 (both after "I bought some grain", which counts as trade
 talk), actions kept 11 of 16 to 8 of 8, memories kept 5 of 24 to 11 of
 27, one reply lost at the output ceiling to none.
 
+Memories (record schema 6). The question was whether a conversation can
+be told apart as needing grounded memories or as small talk. It can,
+structurally, without reading the words: a memory must cite an item the
+person holds, and the context builder knows whether it offered any. With
+none (small talk before anything has happened), the reply contract now
+omits the memory field (`context::instructions(false)`); in the dialogue
+check, all small-talk memories had been refused for citing nothing
+(0 of 23 kept over two runs). The talk itself is remembered by the rules
+instead, as the design asks of meaningful transitions: when the player
+walks away (or two quiet hours pass), the other person gets one episode
+naming the player, the place and the player's own lines, never the
+model's words for them, which may be invented (`Sim::close_talks`). The
+latest episode with a person also appears on their entry in the people
+section (`last_met`), where a model looks when asked about them.
+
 ## Acceptance matrix
 
 | ID | Result | Evidence |

@@ -32,8 +32,12 @@ struct Script {
     lines: &'static [&'static str],
 }
 
+/// A line that isn't said: the player walks off for an hour, then comes back.
+const LATER: &str = "(an hour later)";
+
 fn cases() -> Vec<Script> {
     vec![
+        Script { name: "meeting again", at: SimTime::at(1, 9, 50), npc: "Tobin Fenwick", lines: &["Seen any monsters today?", LATER, "Do you remember me?"] },
         Script { name: "small talk", at: SimTime::at(1, 9, 50), npc: "Tobin Fenwick", lines: &["How has your day been?", "What do you do for work?", "Seen any monsters today?"] },
         Script { name: "small talk", at: SimTime::at(1, 9, 50), npc: "Berta Miller", lines: &["Hello there. How are you?", "Good, I bought some grain for the winter.", "Who lives with you?"] },
         Script { name: "trade", at: SimTime::at(1, 10, 30), npc: "Hilde Miller", lines: &["What do you have for sale?", "I'd buy three grain from you."] },
@@ -84,6 +88,14 @@ fn dialogue_eval() {
             println!("\n== {} with {} ({}, seed {seed})", case.name, case.npc, case.at.label());
             let mut said: Vec<String> = Vec::new();
             for (turn, line) in case.lines.iter().enumerate() {
+                if *line == LATER {
+                    let p = sim.agent(me).pos;
+                    sim.agents.get_mut(&me).unwrap().pos = [p[0] + 300.0, p[1]];
+                    let back = sim.now.plus(HOUR);
+                    run_until(&mut sim, back);
+                    println!("  ({})", sim.now.label());
+                    continue;
+                }
                 let p = sim.agent(npc).pos;
                 sim.agents.get_mut(&me).unwrap().pos = [p[0] + 0.5, p[1]];
                 sim.apply(Input::Act { actor: me, action: Action::Speak { to: npc, words: line.to_string() }, source: Source::Player, key: None });
@@ -119,6 +131,8 @@ fn dialogue_eval() {
                     "helper": HELPER.iter().any(|h| lower.contains(h)),
                     "repeat": said.iter().any(|p| repeats(p, &s)),
                     "unknown_names": unknown_names(&s, &c.user),
+                    "memory_asked": c.system.contains("\"memory\""),
+                    "remembers_talk": c.user.contains("Talked with"),
                     "latency_ms": ms, "tokens_in": usage.map(|u| u.input), "tokens_out": usage.map(|u| u.output),
                 });
                 println!("  You: {line}\n  {}: {}", case.npc, spoken.as_deref().unwrap_or("(no speech)"));
@@ -156,6 +170,9 @@ fn dialogue_eval() {
         "actions_proposed": actions, "actions_kept": count(&|r| r["action_kept"] == true),
         "trade_offers_in_small_talk": by_case("small talk", &|r| r["action"] == "OfferTrade"),
         "memories_proposed": memories, "memories_kept": kept,
+        "memory_asked": count(&|r| r["memory_asked"] == true),
+        "small_talk_tokens_out": replies.iter().filter(|r| r["case"] == "small talk").filter_map(|r| r["tokens_out"].as_u64()).sum::<u64>(),
+        "remembered_meeting": by_case("meeting again", &|r| r["remembers_talk"] == true),
         "fact_replies_citing_evidence": by_case("facts", &|r| r["cites"].as_array().is_some_and(|c| c.iter().any(|h| h.as_str().is_some_and(|h| h.starts_with('I'))))),
         "fact_replies": by_case("facts", &|_| true),
         "latency_ms_p50": latencies[latencies.len() / 2], "latency_ms_max": latencies.last(),

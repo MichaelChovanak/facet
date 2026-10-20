@@ -86,6 +86,23 @@ pub enum Decline {
 
 pub const INSTRUCTIONS: &str = "You voice one person in a small settlement simulation. CONTEXT is everything this person knows: speak and decide only from it. Never invent events, people, places or evidence; if they don't know something, they say so. Their beliefs come with confidence and the items for and against; they may stay unsure.\nReply with ONE JSON object and nothing else:\n{\"speech\": string or null (at most two sentences, in character, plain words),\n \"action\": null, or one object copied from CONTEXT.actions with its fields filled from the options listed there,\n \"cites\": [handles of the items your words rely on],\n \"memory\": [at most 2 of {\"kind\": \"summary\" or \"interpretation\", \"text\": string, \"cites\": [handles]}]}\nIn a conversation, always answer in speech, and answer what was just said first. Talk as this villager talks to someone in front of them, not as a helper or shopkeeper: never offer help or assistance, and don't steer the talk to trade unless they did. Don't repeat what you already said in CONTEXT.conversation. For small talk about yourself, use CONTEXT.you (your work, home, household and what you did today). In CONTEXT.actions, \"a|b|c\" means put exactly one of a, b or c; \"1-6\" means one whole number from 1 to 6; \"true|false\" means the JSON value true or false. Use only handles that appear in CONTEXT, and only in \"action\", \"cites\" and memory \"cites\": in speech and memory text, call people by name. Keep the whole reply under 120 words.";
 
+/// The memory part of the reply contract, and its mention in the rules.
+const MEMORY_FIELD: &str = ",\n \"memory\": [at most 2 of {\"kind\": \"summary\" or \"interpretation\", \"text\": string, \"cites\": [handles]}]}";
+const MEMORY_CITES: &str = "only in \"action\", \"cites\" and memory \"cites\": in speech and memory text, call people by name.";
+const NO_MEMORY_CITES: &str = "only in \"action\" and \"cites\": in speech, call people by name.";
+
+/// The instructions, with or without the memory field: a person is asked
+/// for memories only when the context holds something they could rest
+/// them on (an item they hold). Small talk with nothing to cite asks for
+/// none; the rules remember the talk itself.
+pub fn instructions(memory: bool) -> String {
+    if memory {
+        INSTRUCTIONS.to_string()
+    } else {
+        INSTRUCTIONS.replace(MEMORY_FIELD, "}").replace(MEMORY_CITES, NO_MEMORY_CITES)
+    }
+}
+
 pub const REFLECTION_NOTE: &str = "\nThis is a quiet moment of reflection: \"action\" must be null and \"speech\" null; write memory only.";
 
 /// Words for a disposition (the person's own temperament).
@@ -287,6 +304,7 @@ pub fn build(sim: &Sim, job: &JobRequest, budget: &ContextBudget) -> Result<Buil
     let mut versions = Vec::new();
     let mut dropped = 0;
     let (task_text, actions, constraints) = task(sim, job, &mut h, &mut versions)?;
+    // (Sized with the memory field; dropped below if there's nothing to cite.)
     let system = if job.kind == JobKind::Reflection { format!("{INSTRUCTIONS}{REFLECTION_NOTE}") } else { INSTRUCTIONS.to_string() };
     let house = agent.household.and_then(|g| sim.groups.get(&g)).map(|g| g.name.clone());
     let n = sim.needs_now(agent);
@@ -443,7 +461,13 @@ pub fn build(sim: &Sim, job: &JobRequest, budget: &ContextBudget) -> Result<Buil
     for who in mentioned.iter().copied().filter(|a| *a != me) {
         let r = sim.edge(me, who);
         let heard: Vec<String> = sim.publics.iter().filter(|q| q.speaker == who && q.heard_by.contains(&me)).rev().take(2).map(|q| format!("{} {}", if q.support > 0 { "says" } else { "denies" }, sim.prop_text(me, &q.prop))).collect();
-        let v = json!({"id": h.get(Ref::Agent(who)), "name": sim.called(me, who), "trust_their_word": words(r.honesty), "fondness": (r.affection * 100.0).round() / 100.0, "fear": words(r.fear), "said_in_your_hearing": heard});
+        // The last time spent with them, if remembered (on the person, where
+        // a model looks when asked about them).
+        let last = sim.episodes.get(&me).and_then(|eps| eps.iter().rev().find(|e| e.people.contains(&who))).map(|e| format!("{}: {}", e.from.label(), e.summary));
+        let mut v = json!({"id": h.get(Ref::Agent(who)), "name": sim.called(me, who), "trust_their_word": words(r.honesty), "fondness": (r.affection * 100.0).round() / 100.0, "fear": words(r.fear), "said_in_your_hearing": heard});
+        if let Some(last) = last {
+            v["last_met"] = json!(last);
+        }
         let cost = budget.tokens(v.to_string().len() + 1);
         if used + cost > budget.people * 4 / 5 {
             dropped += 1;
@@ -459,6 +483,8 @@ pub fn build(sim: &Sim, job: &JobRequest, budget: &ContextBudget) -> Result<Buil
     };
     let _ = Target::Agent(me);
 
+    // Memories only when there's something held to rest them on.
+    let system = if job.kind != JobKind::Reflection && !h.by_ref.iter().any(|(_, r)| matches!(r, Ref::Item(_))) { instructions(false) } else { system };
     let user = json!({
         "task": task_text,
         "you": state["you"],

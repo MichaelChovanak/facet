@@ -450,6 +450,52 @@ fn small_talk_sees_the_player_by_their_look_and_the_persons_own_day() {
 }
 
 #[test]
+fn memories_are_asked_for_only_with_something_to_rest_on_and_the_rules_remember_the_talk() {
+    let mut sim = Sim::new(&tiny(), SimConfig::default());
+    until(&mut sim, SimTime::at(1, 8, 30));
+    let (me, keeper) = (sim.roster[PLAYER], sim.roster[crate::settlement::tests::KEEPER]);
+    beside(&mut sim, me, keeper);
+    let say = |sim: &mut Sim, w: &str| sim.apply(Input::Act { actor: me, action: Action::Speak { to: keeper, words: w.into() }, source: Source::Player, key: None });
+    // Before the fire: nothing held to cite, so no memory field at all.
+    say(&mut sim, "Seen any monsters today?");
+    let c = context::build(&sim, &last_job(&sim), &ContextBudget::default()).unwrap();
+    assert!(!c.allowed.iter().any(|(_, r)| matches!(r, Ref::Item(_))));
+    assert!(!c.system.contains("memory"), "{}", c.system);
+    assert_eq!(context::instructions(true), context::INSTRUCTIONS);
+    let r = sim.apply(Input::Proposal(proposal_for(&sim, &last_job(&sim), Response { speech: Some("None, thank the stars.".into()), ..Default::default() })));
+    assert!(r.rejected.is_none(), "{:?}", r.rejected);
+    say(&mut sim, "Good. Take care.");
+    // While the player stands there, the talk goes on; once they walk
+    // away, the keeper remembers it in the rules' words.
+    let before = sim.episodes.get(&keeper).map_or(0, |e| e.len());
+    crate::settlement::tests::tick(&mut sim);
+    assert_eq!(sim.episodes.get(&keeper).map_or(0, |e| e.len()), before);
+    let p = sim.agent(me).pos;
+    sim.agents.get_mut(&me).unwrap().pos = [p[0] + 300.0, p[1]];
+    crate::settlement::tests::tick(&mut sim);
+    let eps = &sim.episodes[&keeper];
+    assert_eq!(eps.len(), before + 1, "one memory of the talk");
+    let m = eps.last().unwrap();
+    assert_eq!(m.people, vec![me]);
+    assert!(m.summary.starts_with("Talked with the traveller at the "), "{}", m.summary);
+    assert!(m.summary.contains("\"Seen any monsters today?\", \"Good. Take care.\""), "{}", m.summary);
+    assert!(!m.summary.contains("thank the stars"), "only the player's own words: {}", m.summary);
+    assert!(sim.talks.is_empty());
+    // Meeting again, it's among what the keeper remembers of them.
+    beside(&mut sim, me, keeper);
+    say(&mut sim, "Hello again.");
+    let c = context::build(&sim, &last_job(&sim), &ContextBudget::default()).unwrap();
+    let ctx: serde_json::Value = serde_json::from_str(&c.user).unwrap();
+    assert!(ctx["memories"].as_array().unwrap().iter().any(|e| e["memory"].as_str().unwrap().starts_with("Talked with the traveller")), "{}", ctx["memories"]);
+    // After the fire the keeper holds what she saw: memories are asked for.
+    until(&mut sim, SimTime::at(1, 10, 30));
+    beside(&mut sim, me, keeper);
+    say(&mut sim, "What happened?");
+    let c = context::build(&sim, &last_job(&sim), &ContextBudget::default()).unwrap();
+    assert!(c.system.contains("\"memory\""));
+}
+
+#[test]
 fn trade_talk_offers_ready_made_fair_trades() {
     let mut sim = Sim::new(&tiny(), SimConfig::default());
     until(&mut sim, SimTime::at(1, 10, 30));
