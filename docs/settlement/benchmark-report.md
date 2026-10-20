@@ -10,8 +10,8 @@ Date: 2026-10-19. Raw JSON and console output for every run are in
   Mode", on mains power.
 - Build: `cargo build --release -p demo` (workspace release profile; rustc
   1.97.1, Bevy 0.19.0).
-- **Load:** the machine was in use. A game (Teamfight Tactics and its
-  League client) was running throughout and held the GPU at 100%. That
+- **Load:** the machine was in use. Another GPU-heavy application was
+  running throughout and held the GPU at 100%. That
   has little effect on the headless (CPU-only, mostly single-threaded)
   numbers, but rendered-scene timing was not usable (below).
 - Provider: the deterministic mock, 700 ms latency unless stated; the

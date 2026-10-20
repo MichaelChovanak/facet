@@ -678,3 +678,7 @@ the weapon in a hand you steer with the mouse.
 
 Demo: `spawn_creatures` places 5 villagers and 3 slimes. `--lineup` places
 three still villagers facing the camera plus a slime, for screenshots.
+
+## License
+
+MIT (see [LICENSE](LICENSE)).
