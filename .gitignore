@@ -2,7 +2,9 @@
 .claude/worktrees/
 /target-trace
 trace-*.json
-# Blender's backup saves
+# Blender scenes are working files, kept out of the repo (too large for
+# GitHub; the game loads the exported .glb models). Backup saves too.
+*.blend
 *.blend1
 # Codex's downloaded tools: the Blender skill pack (art/install_blender_skills.py
 # fetches it) and a cloned Blender MCP server (its own git repo)
