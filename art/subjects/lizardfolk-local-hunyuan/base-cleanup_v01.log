@@ -1,0 +1,100 @@
+07:35:34 | INFO: Data are loaded, start creating Blender stuff
+07:35:34 | INFO: Blender create Mesh node geometry_0
+07:35:34 | INFO: glTF import finished in 0.01s
+00:04.484  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-before_front_v01.png'
+00:04.562  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-before_side_v01.png'
+00:04.625  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-before_back_v01.png'
+00:04.703  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-before_three-quarter_v01.png'
+00:04.765  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-before_face_v01.png'
+00:04.859  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-before_torso_v01.png'
+00:04.921  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-before_leg_v01.png'
+00:05.062  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-after_front_v01.png'
+00:05.140  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-after_side_v01.png'
+00:05.203  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-after_back_v01.png'
+00:05.265  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-after_three-quarter_v01.png'
+00:05.343  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-after_face_v01.png'
+00:05.421  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-after_torso_v01.png'
+00:05.500  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-cleanup-after_leg_v01.png'
+{
+  "protected_ridges_over_10deg": 14196,
+  "post_dissolve_polygons": 21817,
+  "explicitly_triangulated_for_export_and_review": true,
+  "angle_degrees": 2,
+  "before": {
+    "vertices": 19962,
+    "polygons": 39928,
+    "triangles": 39928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "after": {
+    "vertices": 16674,
+    "polygons": 33352,
+    "triangles": 33352,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "before_to_after": {
+    "samples": 59890,
+    "max": 0.0007671416969969869,
+    "rms": 5.192377605354871e-05
+  },
+  "after_to_before": {
+    "samples": 50026,
+    "max": 0.0006910618394613266,
+    "rms": 3.090535403888474e-05
+  },
+  "surviving_vertices_unchanged": true
+}
+{
+  "before": {
+    "vertices": 19962,
+    "triangles": 39928,
+    "bounds_blender": [
+      [
+        -0.45568180084228516,
+        0.4402836859226227
+      ],
+      [
+        -0.9856107234954834,
+        0.991257905960083
+      ],
+      [
+        -0.9082014560699463,
+        0.8927748799324036
+      ]
+    ]
+  },
+  "after": {
+    "vertices": 16674,
+    "triangles": 33352,
+    "bounds_blender": [
+      [
+        -0.45568180084228516,
+        0.4402836859226227
+      ],
+      [
+        -0.9856107234954834,
+        0.991257905960083
+      ],
+      [
+        -0.9082014560699463,
+        0.8927748799324036
+      ]
+    ]
+  }
+}
+INFO Draco is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_meshopt_bridge.dll
+07:35:38 | INFO: Starting glTF 2.0 export
+07:35:38 | INFO: Extracting primitive: geometry_0.001
+07:35:38 | INFO: Primitives created: 1
+07:35:38 | INFO: Extracting primitive: Cube
+07:35:38 | INFO: Primitives created: 1
+07:35:38 | INFO: Finished glTF 2.0 export in 0.03402876853942871 s
+
+Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:37:04)
+
+Blender quit

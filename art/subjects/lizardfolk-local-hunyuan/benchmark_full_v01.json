@@ -1,0 +1,14 @@
+{
+  "model": "tencent/Hunyuan3D-2",
+  "subfolder": "hunyuan3d-dit-v2-0",
+  "gpu": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+  "steps": 50,
+  "seed": 42,
+  "resolution": 512,
+  "load_seconds": 92.15533969999524,
+  "generation_seconds": 321.8762973000412,
+  "peak_allocated_GiB": 2.4572315216064453,
+  "vertices": 517623,
+  "faces": 1035268,
+  "output": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-local-hunyuan\\lizardfolk-female_geometry_full_v01.glb"
+}

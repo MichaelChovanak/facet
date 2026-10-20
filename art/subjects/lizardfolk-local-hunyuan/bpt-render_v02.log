@@ -1,0 +1,59 @@
+07:13:31 | INFO: Data are loaded, start creating Blender stuff
+07:13:31 | INFO: Blender create Mesh node geometry_0
+07:13:31 | INFO: glTF import finished in 0.03s
+07:13:31 | INFO: Data are loaded, start creating Blender stuff
+07:13:31 | INFO: Blender create Mesh node geometry_0
+07:13:31 | INFO: glTF import finished in 0.00s
+00:04.594  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-before_front_v02.png'
+00:04.688  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-before_side_v02.png'
+00:04.766  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-before_back_v02.png'
+00:04.859  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-before_three-quarter_v02.png'
+00:04.953  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-before_face_v02.png'
+00:05.031  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-before_hands_v02.png'
+00:05.234  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-after_front_v02.png'
+00:05.297  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-after_side_v02.png'
+00:05.375  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-after_back_v02.png'
+00:05.453  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-after_three-quarter_v02.png'
+00:05.531  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-after_face_v02.png'
+00:05.594  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-bpt-after_hands_v02.png'
+{
+  "before": {
+    "vertices": 32458,
+    "triangles": 64912,
+    "bounds_blender": [
+      [
+        -0.7034878730773926,
+        0.648038387298584
+      ],
+      [
+        -0.46752336621284485,
+        0.46931102871894836
+      ],
+      [
+        -0.9915838241577148,
+        0.9761393070220947
+      ]
+    ]
+  },
+  "after": {
+    "vertices": 2840,
+    "triangles": 5538,
+    "bounds_blender": [
+      [
+        -1.0067317485809326,
+        0.6276435852050781
+      ],
+      [
+        -0.508837103843689,
+        0.7695356607437134
+      ],
+      [
+        -0.9867292642593384,
+        0.9712847471237183
+      ]
+    ]
+  }
+}
+Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:37:04)
+
+Blender quit

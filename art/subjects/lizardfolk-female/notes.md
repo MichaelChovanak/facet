@@ -1,5 +1,9 @@
 # Female lizardfolk modeler notes
 
+## Generated-model cleanup, 2026-10-17
+
+The first rigid Facet cleanup is in [model/README.md](model/README.md), with a standalone `.blend`, GLB, angle previews, pose test, and validation reports. It has 13,348 triangles and six palette colors. Its approximately 1.81 m total height and generated proportions are measured implementation facts; the older dimensions below remain reference targets. The nape uses short attached scale shields, superseding the older “no individual scales” guidance for this variant. Clothing is fused into the generated body surfaces and is not yet a reusable garment kit. Review status: draft model, contract-checked but not promoted to the engine.
+
 Initial art exploration, pending owner feedback. Use ../lizardfolk/notes.md for shared construction and existing-rig context.
 
 ## Dimensions
@@ -50,3 +54,12 @@ Skin families shared with males; collar shade, blunt horn shape, panel proportio
 - Concept leg proportions and narrow waist are stylized: retain the existing rig and written proportions. Do not introduce digitigrade joints based on the image.
 - Background trees and terrain are illustrative and have oversized facets; use existing environment geometry.
 
+
+## Simplified base reference v02, 2026-10-18
+`lizardfolk-female_cutout_v02.png` is a new experimental image-to-3D input, not a replacement for the dressed character design. Adult creature mannequin: no clothes, horns, crest, scales, claws, or small accessories; broad green planes, blunt snout, large eyes, simple hands and feet, and a thick tapered tail. Goal: encourage Hunyuan to reconstruct planar regions and ridges so subsequent region-aware simplification can preserve the intended low-poly shape. Clothing, armor, horns and scales will be authored as separate assets later.
+
+Maintain the established 1.78 m anatomical height as the eventual modeling target. The cutout is not an exact dimensional drawing. Arms are slightly separated for reconstruction visibility; engine rest pose can be adjusted later. This trial deliberately suppresses sex-specific anatomy and species ornament. Keep broad cheek/muzzle planes, readable eyes, and tail silhouette. Palette: green #3D754D, amber eyes #C18A45, dark pupils #42484B (rendered colors vary with illumination). No new rig or model created in this step.
+
+Visual QA: much simpler major forms and clear angular silhouettes; no outfit/spike clutter. Some face illumination and eye highlights remain more polished than engine shading. Do not interpret image triangles as guaranteed mesh topology. Hunyuan may round planes or interpret light changes as appearance; test geometric planarity and ridge preservation before claiming success. Actual PNG includes an alpha mask; background RGB contains green haze under zero alpha, so preprocessing must honor alpha rather than drop it blindly. Preserve source alpha when preparing the next generation.
+
+Built-in imagegen used; full initial prompt and refinement in `lizardfolk-female_cutout_v02-prompt.md`. Pending user review. Existing turnaround and dressed references remain unchanged.

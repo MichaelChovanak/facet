@@ -1,0 +1,79 @@
+{
+  "v04": {
+    "sha256": "0b9cf2be7dc2a767e8f596535ff9ffa57e0f838919f8e4e7ad6e270a0708bfa2",
+    "vertices": 32458,
+    "triangles": 64912,
+    "watertight": true,
+    "boundary_edges": 0,
+    "edges_over_two_faces": 0,
+    "bounds": [
+      [
+        -0.7034878730773926,
+        -0.9915838241577148,
+        -0.46931102871894836
+      ],
+      [
+        0.648038387298584,
+        0.9761393070220947,
+        0.46752336621284485
+      ]
+    ],
+    "edge_angle_percentiles": {
+      "p25": 2.750981184819369,
+      "p50": 6.787195442344102,
+      "p75": 14.901933819741195,
+      "p90": 31.398396787190528,
+      "p95": 45.76981919561187
+    },
+    "adjacent_edges_below_degrees": {
+      "2": 18.864514008709225,
+      "5": 40.537959083066305,
+      "10": 62.792703968449594,
+      "20": 81.90473256100567
+    },
+    "neighborhood_radius_fraction_height": 0.025,
+    "sampled_neighborhoods": 1000,
+    "median_local_plane_rms_fraction_height": 0.0026583195268918185,
+    "median_neighborhood_p90_normal_deviation_degrees": 45.720522760456475,
+    "neighborhoods_with_rms_below_0005_height_and_normals_within_5deg_pct": 0.0
+  },
+  "v07": {
+    "sha256": "58baa7c8677b36d87064923ac62354c09ce49e98ec08e3f60de76530203df8c5",
+    "vertices": 19962,
+    "triangles": 39928,
+    "watertight": true,
+    "boundary_edges": 0,
+    "edges_over_two_faces": 0,
+    "bounds": [
+      [
+        -0.45568180084228516,
+        -0.9082014560699463,
+        -0.991257905960083
+      ],
+      [
+        0.4402836859226227,
+        0.8927748799324036,
+        0.9856107234954834
+      ]
+    ],
+    "edge_angle_percentiles": {
+      "p25": 1.3795250568140838,
+      "p50": 3.9746502785309463,
+      "p75": 9.548542159861626,
+      "p90": 19.63079581738201,
+      "p95": 29.61815274875511
+    },
+    "adjacent_edges_below_degrees": {
+      "2": 32.62038335670874,
+      "5": 56.50838175382354,
+      "10": 76.29733520336606,
+      "20": 90.27249048286916
+    },
+    "neighborhood_radius_fraction_height": 0.025,
+    "sampled_neighborhoods": 1000,
+    "median_local_plane_rms_fraction_height": 0.002234049777477806,
+    "median_neighborhood_p90_normal_deviation_degrees": 38.11283028250888,
+    "neighborhoods_with_rms_below_0005_height_and_normals_within_5deg_pct": 0.6
+  },
+  "limitations": "Different references, same generation settings. Local neighborhoods use face centroids and can cross disconnected nearby surfaces. Diagnostics are approximate, not correspondence-based ridge preservation or a cleanup operation. Small adjacent normal angles do not establish a broad planar facet. No geometry is modified."
+}

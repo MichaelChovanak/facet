@@ -1,0 +1,18 @@
+{
+  "v03": {
+    "triangles": 14028,
+    "welded_vertices": 7012,
+    "watertight": true,
+    "boundary_edges": 0,
+    "edges_over_two_faces": 0,
+    "reduction_vs_5deg_pct": 39.56574185765983
+  },
+  "v04": {
+    "triangles": 8606,
+    "welded_vertices": 4301,
+    "watertight": true,
+    "boundary_edges": 0,
+    "edges_over_two_faces": 0,
+    "reduction_vs_5deg_pct": 62.924349474409794
+  }
+}

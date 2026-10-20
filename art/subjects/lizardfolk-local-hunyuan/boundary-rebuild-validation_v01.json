@@ -1,0 +1,110 @@
+{
+  "explicitly_triangulated_for_export_and_review": true,
+  "before": {
+    "vertices": 5920,
+    "polygons": 11844,
+    "triangles": 11844,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "after": {
+    "vertices": 5610,
+    "polygons": 11224,
+    "triangles": 11224,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "before_to_after": {
+    "samples": 17764,
+    "max": 0.014751835726201534,
+    "rms": 0.0010733745998573248
+  },
+  "after_to_before": {
+    "samples": 16834,
+    "max": 0.017312856391072273,
+    "rms": 0.000570530987562539
+  },
+  "fit_report": {
+    "source": "lizardfolk-body-ridge_v03.glb",
+    "before_triangles": 11844,
+    "after_triangles": 11224,
+    "regions": [
+      {
+        "region": "abdomen",
+        "removed_triangles": 391,
+        "replacement_triangles": 115,
+        "interior_controls": 31,
+        "max_control_shift_m": 0.006518484118737455
+      },
+      {
+        "region": "neck",
+        "removed_triangles": 183,
+        "replacement_triangles": 75,
+        "interior_controls": 16,
+        "max_control_shift_m": 0.008
+      },
+      {
+        "region": "knee_R",
+        "removed_triangles": 113,
+        "replacement_triangles": 53,
+        "interior_controls": 10,
+        "max_control_shift_m": 0.004060988260840781
+      },
+      {
+        "region": "elbow_R",
+        "removed_triangles": 74,
+        "replacement_triangles": 36,
+        "interior_controls": 7,
+        "max_control_shift_m": 0.005718634276984935
+      },
+      {
+        "region": "shoulder_R",
+        "removed_triangles": 60,
+        "replacement_triangles": 30,
+        "interior_controls": 5,
+        "max_control_shift_m": 0.0022886732566357315
+      },
+      {
+        "region": "ankle_R",
+        "removed_triangles": 65,
+        "replacement_triangles": 37,
+        "interior_controls": 7,
+        "max_control_shift_m": 0.004324078849434088
+      },
+      {
+        "region": "knee_L",
+        "removed_triangles": 62,
+        "replacement_triangles": 34,
+        "interior_controls": 7,
+        "max_control_shift_m": 0.006879230259471347
+      },
+      {
+        "region": "elbow_L",
+        "removed_triangles": 60,
+        "replacement_triangles": 36,
+        "interior_controls": 6,
+        "max_control_shift_m": 0.006461274304399245
+      },
+      {
+        "region": "shoulder_L",
+        "removed_triangles": 49,
+        "replacement_triangles": 25,
+        "interior_controls": 3,
+        "max_control_shift_m": 0.00142136471948473
+      },
+      {
+        "region": "ankle_L",
+        "removed_triangles": 54,
+        "replacement_triangles": 50,
+        "interior_controls": 8,
+        "max_control_shift_m": 0.004195187782485843
+      }
+    ],
+    "watertight": true,
+    "consistent_winding": true,
+    "degenerate_faces": 0,
+    "retained_source_triangles": 10733
+  }
+}

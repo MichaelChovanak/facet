@@ -1,0 +1,20 @@
+{
+  "initial_patches": 1692,
+  "active_patches": 1272,
+  "valid_planes": 847,
+  "fitted_face_fraction": 0.9648617511520737,
+  "projection_modes": {
+    "plane": 10064,
+    "ridge": 7033,
+    "corner": 1131,
+    "unfitted": 1734,
+    "bounded": 1236
+  },
+  "moved_vertices": 18228,
+  "max_vertex_movement": 0.012000000000000054,
+  "rms_vertex_movement": 0.0025072271138220797,
+  "safety_backoff_vertices": 2570,
+  "safety_iterations": 9,
+  "remaining_reversed_or_collapsed_faces": 0,
+  "seconds": 2.0298147201538086
+}

@@ -1,0 +1,9 @@
+{
+  "export_vertices_including_split_normals": 100014,
+  "welded_vertices": 16674,
+  "triangles": 33352,
+  "watertight": true,
+  "boundary_edges": 0,
+  "nonmanifold_edges": 0,
+  "source_hash_unchanged": true
+}

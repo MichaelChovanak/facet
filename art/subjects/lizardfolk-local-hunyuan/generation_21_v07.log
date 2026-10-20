@@ -1,0 +1,129 @@
+Memory-mapped checkpoint loading
+Checkpoint groups: ['model', 'vae', 'conditioner']
+using moe
+using moe
+using moe
+using moe
+using moe
+using moe
+model parameters 3050758720 remaining meta 0
+PointCrossAttentionEncoder INFO: pc_sharpedge_size is zero
+vae parameters 327746177 remaining meta 0
+conditioner parameters 304368640 remaining meta 0
+Sampling 2.1: 50 steps / seed 42 / guidance 5 / resolution 128
+
+Diffusion Sampling::   0%|          | 0/50 [00:00<?, ?it/s]C:\Users\mchov\code\facet\art\.tools\python\cpython-3.11.17-windows-x86_64-none\Lib\contextlib.py:105: FutureWarning: `torch.backends.cuda.sdp_kernel()` is deprecated. In the future, this context manager will be removed. Please see `torch.nn.attention.sdpa_kernel()` for the new context manager, with updated signature.
+  self.gen = func(*args, **kwds)
+
+Diffusion Sampling::   2%|2         | 1/50 [00:07<05:53,  7.22s/it]
+Diffusion Sampling::   4%|4         | 2/50 [00:12<05:04,  6.33s/it]
+Diffusion Sampling::   6%|6         | 3/50 [00:15<03:31,  4.50s/it]
+Diffusion Sampling::   8%|8         | 4/50 [00:17<02:48,  3.66s/it]
+Diffusion Sampling::  10%|#         | 5/50 [00:19<02:22,  3.16s/it]
+Diffusion Sampling::  12%|#2        | 6/50 [00:22<02:06,  2.88s/it]
+Diffusion Sampling::  14%|#4        | 7/50 [00:24<01:55,  2.68s/it]
+Diffusion Sampling::  16%|#6        | 8/50 [00:26<01:47,  2.56s/it]
+Diffusion Sampling::  18%|#8        | 9/50 [00:29<01:41,  2.47s/it]
+Diffusion Sampling::  20%|##        | 10/50 [00:31<01:36,  2.41s/it]
+Diffusion Sampling::  22%|##2       | 11/50 [00:33<01:32,  2.38s/it]
+Diffusion Sampling::  24%|##4       | 12/50 [00:35<01:29,  2.35s/it]
+Diffusion Sampling::  26%|##6       | 13/50 [00:38<01:25,  2.32s/it]
+Diffusion Sampling::  28%|##8       | 14/50 [00:40<01:22,  2.30s/it]
+Diffusion Sampling::  30%|###       | 15/50 [00:42<01:20,  2.29s/it]
+Diffusion Sampling::  32%|###2      | 16/50 [00:45<01:17,  2.29s/it]
+Diffusion Sampling::  34%|###4      | 17/50 [00:47<01:15,  2.28s/it]
+Diffusion Sampling::  36%|###6      | 18/50 [00:49<01:12,  2.28s/it]
+Diffusion Sampling::  38%|###8      | 19/50 [00:51<01:10,  2.28s/it]
+Diffusion Sampling::  40%|####      | 20/50 [00:54<01:08,  2.27s/it]
+Diffusion Sampling::  42%|####2     | 21/50 [00:56<01:06,  2.29s/it]
+Diffusion Sampling::  44%|####4     | 22/50 [00:58<01:04,  2.29s/it]
+Diffusion Sampling::  46%|####6     | 23/50 [01:01<01:01,  2.29s/it]
+Diffusion Sampling::  48%|####8     | 24/50 [01:03<00:59,  2.29s/it]
+Diffusion Sampling::  50%|#####     | 25/50 [01:05<00:57,  2.29s/it]
+Diffusion Sampling::  52%|#####2    | 26/50 [01:07<00:55,  2.31s/it]
+Diffusion Sampling::  54%|#####4    | 27/50 [01:10<00:53,  2.31s/it]
+Diffusion Sampling::  56%|#####6    | 28/50 [01:12<00:50,  2.32s/it]
+Diffusion Sampling::  58%|#####8    | 29/50 [01:15<00:50,  2.38s/it]
+Diffusion Sampling::  60%|######    | 30/50 [01:17<00:48,  2.40s/it]
+Diffusion Sampling::  62%|######2   | 31/50 [01:19<00:45,  2.41s/it]
+Diffusion Sampling::  64%|######4   | 32/50 [01:22<00:43,  2.44s/it]
+Diffusion Sampling::  66%|######6   | 33/50 [01:25<00:41,  2.46s/it]
+Diffusion Sampling::  68%|######8   | 34/50 [01:27<00:39,  2.46s/it]
+Diffusion Sampling::  70%|#######   | 35/50 [01:30<00:37,  2.53s/it]
+Diffusion Sampling::  72%|#######2  | 36/50 [01:32<00:35,  2.52s/it]
+Diffusion Sampling::  74%|#######4  | 37/50 [01:35<00:34,  2.62s/it]
+Diffusion Sampling::  76%|#######6  | 38/50 [01:38<00:31,  2.61s/it]
+Diffusion Sampling::  78%|#######8  | 39/50 [01:40<00:28,  2.59s/it]
+Diffusion Sampling::  80%|########  | 40/50 [01:43<00:26,  2.64s/it]
+Diffusion Sampling::  82%|########2 | 41/50 [01:45<00:23,  2.63s/it]
+Diffusion Sampling::  84%|########4 | 42/50 [01:48<00:21,  2.63s/it]
+Diffusion Sampling::  86%|########6 | 43/50 [01:51<00:18,  2.62s/it]
+Diffusion Sampling::  88%|########8 | 44/50 [01:53<00:15,  2.64s/it]
+Diffusion Sampling::  90%|######### | 45/50 [01:56<00:13,  2.66s/it]
+Diffusion Sampling::  92%|#########2| 46/50 [01:59<00:10,  2.65s/it]
+Diffusion Sampling::  94%|#########3| 47/50 [02:02<00:08,  2.85s/it]
+Diffusion Sampling::  96%|#########6| 48/50 [02:05<00:05,  2.82s/it]
+Diffusion Sampling::  98%|#########8| 49/50 [02:08<00:02,  2.81s/it]
+Diffusion Sampling:: 100%|##########| 50/50 [02:10<00:00,  2.82s/it]
+Diffusion Sampling:: 100%|##########| 50/50 [02:10<00:00,  2.62s/it]
+Sampling complete; releasing DiT before VAE extraction
+
+Volume Decoding:   0%|          | 0/537 [00:00<?, ?it/s]
+Volume Decoding:  10%|9         | 52/537 [00:00<00:00, 493.08it/s]
+Volume Decoding:  19%|#8        | 102/537 [00:00<00:02, 164.75it/s]
+Volume Decoding:  24%|##4       | 129/537 [00:00<00:02, 136.59it/s]
+Volume Decoding:  28%|##7       | 149/537 [00:01<00:03, 126.84it/s]
+Volume Decoding:  31%|###       | 165/537 [00:01<00:03, 121.22it/s]
+Volume Decoding:  33%|###3      | 179/537 [00:01<00:03, 116.11it/s]
+Volume Decoding:  36%|###5      | 192/537 [00:01<00:03, 111.28it/s]
+Volume Decoding:  38%|###7      | 204/537 [00:01<00:03, 110.38it/s]
+Volume Decoding:  40%|####      | 216/537 [00:01<00:02, 108.83it/s]
+Volume Decoding:  42%|####2     | 228/537 [00:01<00:02, 106.05it/s]
+Volume Decoding:  45%|####4     | 239/537 [00:01<00:02, 105.82it/s]
+Volume Decoding:  47%|####6     | 250/537 [00:02<00:02, 103.62it/s]
+Volume Decoding:  49%|####8     | 261/537 [00:02<00:02, 101.43it/s]
+Volume Decoding:  51%|#####     | 272/537 [00:02<00:02, 102.28it/s]
+Volume Decoding:  53%|#####2    | 283/537 [00:02<00:02, 102.10it/s]
+Volume Decoding:  55%|#####4    | 294/537 [00:02<00:02, 103.36it/s]
+Volume Decoding:  57%|#####6    | 305/537 [00:02<00:02, 103.95it/s]
+Volume Decoding:  59%|#####8    | 316/537 [00:02<00:02, 101.90it/s]
+Volume Decoding:  61%|######    | 327/537 [00:02<00:02, 103.42it/s]
+Volume Decoding:  63%|######2   | 338/537 [00:02<00:01, 102.67it/s]
+Volume Decoding:  65%|######4   | 349/537 [00:02<00:01, 102.33it/s]
+Volume Decoding:  67%|######7   | 360/537 [00:03<00:01, 102.01it/s]
+Volume Decoding:  69%|######9   | 371/537 [00:03<00:01, 101.05it/s]
+Volume Decoding:  71%|#######1  | 382/537 [00:03<00:01, 102.50it/s]
+Volume Decoding:  73%|#######3  | 393/537 [00:03<00:01, 101.64it/s]
+Volume Decoding:  75%|#######5  | 404/537 [00:03<00:01, 100.00it/s]
+Volume Decoding:  77%|#######7  | 415/537 [00:03<00:01, 101.91it/s]
+Volume Decoding:  79%|#######9  | 426/537 [00:03<00:01, 100.82it/s]
+Volume Decoding:  81%|########1 | 437/537 [00:03<00:00, 102.43it/s]
+Volume Decoding:  83%|########3 | 448/537 [00:03<00:00, 101.61it/s]
+Volume Decoding:  85%|########5 | 459/537 [00:04<00:00, 100.95it/s]
+Volume Decoding:  88%|########7 | 470/537 [00:04<00:00, 102.17it/s]
+Volume Decoding:  90%|########9 | 481/537 [00:04<00:00, 102.82it/s]
+Volume Decoding:  92%|#########1| 492/537 [00:04<00:00, 100.92it/s]
+Volume Decoding:  94%|#########3| 503/537 [00:04<00:00, 102.99it/s]
+Volume Decoding:  96%|#########5| 514/537 [00:04<00:00, 101.64it/s]
+Volume Decoding:  98%|#########7| 525/537 [00:04<00:00, 102.24it/s]
+Volume Decoding: 100%|#########9| 536/537 [00:04<00:00, 102.79it/s]
+Volume Decoding: 100%|##########| 537/537 [00:05<00:00, 102.71it/s]
+{
+  "model": "tencent/Hunyuan3D-2.1",
+  "subfolder": "hunyuan3d-dit-v2-1",
+  "gpu": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+  "steps": 50,
+  "seed": 42,
+  "guidance_scale": 5.0,
+  "resolution": 128,
+  "load_seconds": 1.190563000000111,
+  "sampling_seconds": 131.90298540000003,
+  "generation_seconds": 137.98265639999954,
+  "peak_allocated_GiB": 1.3687410354614258,
+  "vertices": 19962,
+  "faces": 39928,
+  "output": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-local-hunyuan\\lizardfolk-female_geometry_21_v07.glb",
+  "offload": "memory-mapped checkpoint; transformer blocks streamed CPU->GPU; VAE GPU after DiT release",
+  "input_sha256": "8f452a135a39d471069b2814cf45f8520df0378a3e54a9d536f41ca50bd34a0c",
+  "input_image": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-female\\lizardfolk-female_cutout_v02.png"
+}

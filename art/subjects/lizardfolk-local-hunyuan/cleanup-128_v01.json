@@ -1,0 +1,30 @@
+{
+  "angle_degrees": 2,
+  "before": {
+    "vertices": 32458,
+    "polygons": 64912,
+    "triangles": 64912,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "after": {
+    "vertices": 30507,
+    "polygons": 46942,
+    "triangles": 61010,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "before_to_after": {
+    "samples": 97370,
+    "max": 0.0005900160758756101,
+    "rms": 3.239385267786375e-05
+  },
+  "after_to_before": {
+    "samples": 91517,
+    "max": 0.0005309897824190557,
+    "rms": 2.873325691662246e-05
+  },
+  "surviving_vertices_unchanged": true
+}

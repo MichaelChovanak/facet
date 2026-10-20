@@ -1,0 +1,117 @@
+07:10:22 | INFO: Data are loaded, start creating Blender stuff
+07:10:22 | INFO: Blender create Mesh node geometry_0
+07:10:22 | INFO: glTF import finished in 0.04s
+00:08.078  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-before_front_v01.png'
+00:08.187  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-before_side_v01.png'
+00:08.312  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-before_back_v01.png'
+00:08.422  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-before_three-quarter_v01.png'
+00:08.515  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-before_face_v01.png'
+00:08.640  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-before_torso_v01.png'
+00:08.750  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-before_leg_v01.png'
+00:08.969  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-after_front_v01.png'
+00:09.078  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-after_side_v01.png'
+00:09.187  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-after_back_v01.png'
+00:09.312  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-after_three-quarter_v01.png'
+00:09.437  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-after_face_v01.png'
+00:09.578  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-after_torso_v01.png'
+00:09.703  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\body-ridge-after_leg_v01.png'
+{
+  "protected_ridges_over_10deg": 15017,
+  "post_dissolve_polygons": 5280,
+  "explicitly_triangulated_for_export_and_review": true,
+  "angle_degrees": 10,
+  "before": {
+    "vertices": 19962,
+    "polygons": 39928,
+    "triangles": 39928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "after": {
+    "vertices": 8566,
+    "polygons": 17136,
+    "triangles": 17136,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "before_to_after": {
+    "samples": 59890,
+    "max": 0.005467243492603302,
+    "rms": 0.0009308213229615361
+  },
+  "after_to_before": {
+    "samples": 25702,
+    "max": 0.009755141101777554,
+    "rms": 0.0009486532902135748
+  },
+  "fit_report": {
+    "initial_patches": 1692,
+    "active_patches": 1272,
+    "valid_planes": 847,
+    "fitted_face_fraction": 0.9648617511520737,
+    "projection_modes": {
+      "plane": 10064,
+      "ridge": 7033,
+      "corner": 1131,
+      "unfitted": 1734,
+      "bounded": 1236
+    },
+    "moved_vertices": 18228,
+    "max_vertex_movement": 0.012000000000000054,
+    "rms_vertex_movement": 0.0025072271138220797,
+    "safety_backoff_vertices": 2570,
+    "safety_iterations": 9,
+    "remaining_reversed_or_collapsed_faces": 0,
+    "seconds": 2.0298147201538086
+  }
+}
+{
+  "before": {
+    "vertices": 19962,
+    "triangles": 39928,
+    "bounds_blender": [
+      [
+        -0.45568180084228516,
+        0.4402836859226227
+      ],
+      [
+        -0.9856107234954834,
+        0.991257905960083
+      ],
+      [
+        -0.9082014560699463,
+        0.8927748799324036
+      ]
+    ]
+  },
+  "after": {
+    "vertices": 8566,
+    "triangles": 17136,
+    "bounds_blender": [
+      [
+        -0.4569341838359833,
+        0.4402836859226227
+      ],
+      [
+        -0.9872727394104004,
+        0.991257905960083
+      ],
+      [
+        -0.9090369343757629,
+        0.8928700685501099
+      ]
+    ]
+  }
+}
+INFO Draco is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_meshopt_bridge.dll
+07:10:29 | INFO: Starting glTF 2.0 export
+07:10:29 | INFO: Extracting primitive: geometry_0.001
+07:10:29 | INFO: Primitives created: 1
+07:10:29 | INFO: Finished glTF 2.0 export in 0.024919986724853516 s
+
+Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:37:04)
+
+Blender quit

@@ -1,0 +1,18 @@
+{
+  "lizardfolk-female_geometry_21_v04.glb": {
+    "vertices": 32458,
+    "triangles": 64912,
+    "watertight": true,
+    "boundary_edges": 0,
+    "edges_more_than_two_faces": 0,
+    "components": 4
+  },
+  "lizardfolk-128-bpt_v01.glb": {
+    "vertices": 2411,
+    "triangles": 4742,
+    "watertight": false,
+    "boundary_edges": 92,
+    "edges_more_than_two_faces": 2,
+    "components": 1
+  }
+}

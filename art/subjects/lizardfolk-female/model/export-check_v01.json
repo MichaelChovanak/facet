@@ -1,0 +1,27 @@
+{
+  "status": "PASS",
+  "triangles": 13348,
+  "materials": 6,
+  "nodes": 37,
+  "bounds_gltf_m": [
+    [
+      -0.4347985361345681,
+      -2.0896023168890596e-07,
+      -0.4926077147288932
+    ],
+    [
+      0.7360581455480014,
+      1.8102655400084702,
+      0.2469435976120796
+    ]
+  ],
+  "size_gltf_m": [
+    1.1708566816825696,
+    1.810265748968702,
+    0.7395513123409728
+  ],
+  "rigid_bone_parenting": true,
+  "textures": 0,
+  "animations": 0,
+  "note": "Python checks against written contract; engine cargo tests not run; not promoted to assets/models."
+}

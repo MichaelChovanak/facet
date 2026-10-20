@@ -1,0 +1,18 @@
+{
+  "model": "tencent/Hunyuan3D-2.1",
+  "subfolder": "hunyuan3d-dit-v2-1",
+  "gpu": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+  "steps": 50,
+  "seed": 42,
+  "guidance_scale": 5.0,
+  "resolution": 512,
+  "load_seconds": 1.1746055000112392,
+  "sampling_seconds": 137.39322530000936,
+  "generation_seconds": 488.0760072999983,
+  "peak_allocated_GiB": 2.3947677612304688,
+  "vertices": 537981,
+  "faces": 1075990,
+  "output": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-local-hunyuan\\lizardfolk-female_geometry_21_v01.glb",
+  "offload": "memory-mapped checkpoint; transformer blocks streamed CPU->GPU; VAE GPU after DiT release",
+  "input_sha256": "f71d1a4bb3164f7ede0e00d3762649786d2e073103a1a023e970f5582e67f85d"
+}

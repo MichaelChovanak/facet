@@ -1,0 +1,86 @@
+{
+  "planes": {
+    "planes": [
+      {
+        "y_equals_ax_plus_bz_plus_c": [
+          -0.6582507510395978,
+          -0.21816265391670578,
+          -0.9607566953737939
+        ],
+        "fit_triangles": 132,
+        "rms_y_residual": 0.0022902088824129285,
+        "azimuth_degrees": [
+          -155,
+          -105
+        ]
+      },
+      {
+        "y_equals_ax_plus_bz_plus_c": [
+          0.42055574073721186,
+          -0.35070651119423535,
+          -0.8237934317488873
+        ],
+        "fit_triangles": 128,
+        "rms_y_residual": 0.0022163503929108737,
+        "azimuth_degrees": [
+          -85,
+          -35
+        ]
+      }
+    ],
+    "frame": "Blender: x, y, z; negative X shin; front negative Y",
+    "method": "Area-weighted soft-L1 robust plane regression on manually constrained interior front patches"
+  },
+  "dissolve_degrees": 10,
+  "movement_limit": 0.015,
+  "dissolve": {
+    "faces_in_local_region_before_dissolve": 443,
+    "vertices": 19831,
+    "triangles": 39666,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "raw_to_result_local": {
+      "samples": 1852,
+      "max": 0.0015825803857296705,
+      "rms": 0.00024347331374250343
+    },
+    "result_to_raw_local": {
+      "samples": 1459,
+      "max": 0.001411986188031733,
+      "rms": 0.00011708037552388401
+    }
+  },
+  "corrected": {
+    "new_ridge_vertices": 39,
+    "moved_vertices": 293,
+    "max_vertex_movement": 0.012773148208294909,
+    "movement_capped_vertices": 39,
+    "full_projection_vertices": 100,
+    "max_full_projection_plane_residual": 1.8963131376281694e-07,
+    "outside_original_vertices_unchanged": true,
+    "faces_in_local_region_before_dissolve": 481,
+    "vertices": 19826,
+    "triangles": 39656,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0,
+    "raw_to_result_local": {
+      "samples": 1852,
+      "max": 0.005685027688741684,
+      "rms": 0.0008253178425852886
+    },
+    "result_to_raw_local": {
+      "samples": 1444,
+      "max": 0.0065624606795609,
+      "rms": 0.0007267764390034465
+    }
+  },
+  "raw": {
+    "vertices": 19962,
+    "triangles": 39928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_faces": 0
+  }
+}

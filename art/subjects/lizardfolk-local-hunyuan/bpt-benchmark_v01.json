@@ -1,0 +1,20 @@
+{
+  "source": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-local-hunyuan\\lizardfolk-female_geometry_21_v04.glb",
+  "source_sha256": "0b9cf2be7dc2a767e8f596535ff9ffa57e0f838919f8e4e7ad6e270a0708bfa2",
+  "seed": 42,
+  "temperature": 0.5,
+  "input_points": 4096,
+  "vertices": 2411,
+  "triangles": 4742,
+  "tokens": 10000,
+  "ended_with_eos": false,
+  "generation_seconds": 404.8924388999999,
+  "peak_allocated_GiB": 2.985764980316162,
+  "normalization_center": [
+    -0.027724742889404297,
+    -0.007722258567810059,
+    -0.0008938312530517578
+  ],
+  "normalization_factor": 0.9655829978787696,
+  "output": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-local-hunyuan\\lizardfolk-128-bpt_v01.glb"
+}

@@ -1,0 +1,26 @@
+{
+  "source": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-local-hunyuan\\lizardfolk-female_geometry_21_v04.glb",
+  "source_sha256": "0b9cf2be7dc2a767e8f596535ff9ffa57e0f838919f8e4e7ad6e270a0708bfa2",
+  "seed": 42,
+  "temperature": 0.5,
+  "input_points": 4096,
+  "vertices": 2840,
+  "triangles": 5722,
+  "tokens": 18052,
+  "ended_with_eos": true,
+  "generation_seconds": 1241.9523487000006,
+  "peak_allocated_GiB": 4.520254135131836,
+  "normalization_center": [
+    -0.027724742889404297,
+    -0.007722258567810059,
+    -0.0008938312530517578
+  ],
+  "normalization_factor": 0.9655829978787696,
+  "output": "C:\\Users\\mchov\\code\\facet\\art\\subjects\\lizardfolk-local-hunyuan\\lizardfolk-128-bpt_v02.glb",
+  "max_tokens": 20000,
+  "position_extension": "Preserve positions 0..9999; clamp all extra positions to learned position 9999",
+  "prefix_tokens": 10000,
+  "prefix_preserved": true,
+  "continuation_seed": 42,
+  "rng_note": "Original RNG state was not saved; continuation reseeded to 42"
+}

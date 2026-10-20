@@ -1,0 +1,20 @@
+{
+  "raw": {
+    "local_box_triangles": 1103,
+    "core_triangles": 133,
+    "core_mean_distance_y_to_fitted_envelope": 0.0013405082833961538,
+    "core_max_distance_y_to_fitted_envelope": 0.010423061627954366
+  },
+  "dissolve": {
+    "local_box_triangles": 841,
+    "core_triangles": 31,
+    "core_mean_distance_y_to_fitted_envelope": 0.0022214430495383682,
+    "core_max_distance_y_to_fitted_envelope": 0.010423061627954366
+  },
+  "corrected": {
+    "local_box_triangles": 831,
+    "core_triangles": 12,
+    "core_mean_distance_y_to_fitted_envelope": 0.0007443743459469113,
+    "core_max_distance_y_to_fitted_envelope": 0.00451446932143984
+  }
+}

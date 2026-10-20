@@ -1,0 +1,52 @@
+{
+  "protected_ridges_over_10deg": 15017,
+  "post_dissolve_polygons": 5280,
+  "explicitly_triangulated_for_export_and_review": true,
+  "angle_degrees": 10,
+  "before": {
+    "vertices": 19962,
+    "polygons": 39928,
+    "triangles": 39928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "after": {
+    "vertices": 8566,
+    "polygons": 17136,
+    "triangles": 17136,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "before_to_after": {
+    "samples": 59890,
+    "max": 0.005467243492603302,
+    "rms": 0.0009308213229615361
+  },
+  "after_to_before": {
+    "samples": 25702,
+    "max": 0.009755141101777554,
+    "rms": 0.0009486532902135748
+  },
+  "fit_report": {
+    "initial_patches": 1692,
+    "active_patches": 1272,
+    "valid_planes": 847,
+    "fitted_face_fraction": 0.9648617511520737,
+    "projection_modes": {
+      "plane": 10064,
+      "ridge": 7033,
+      "corner": 1131,
+      "unfitted": 1734,
+      "bounded": 1236
+    },
+    "moved_vertices": 18228,
+    "max_vertex_movement": 0.012000000000000054,
+    "rms_vertex_movement": 0.0025072271138220797,
+    "safety_backoff_vertices": 2570,
+    "safety_iterations": 9,
+    "remaining_reversed_or_collapsed_faces": 0,
+    "seconds": 2.0298147201538086
+  }
+}

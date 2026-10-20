@@ -1,0 +1,9 @@
+{
+  "geometry_count": 1,
+  "triangles": 11224,
+  "watertight": true,
+  "consistent_winding": true,
+  "degenerate_faces": 0,
+  "connected_components": 1,
+  "finite_vertices": true
+}

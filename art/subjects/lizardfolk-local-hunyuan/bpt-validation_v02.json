@@ -1,0 +1,62 @@
+{
+  "lizardfolk-female_geometry_21_v04.glb": {
+    "vertices": 32458,
+    "triangles": 64912,
+    "watertight": true,
+    "boundary_edges": 0,
+    "edges_more_than_two_faces": 0,
+    "components": 4,
+    "bounds": [
+      [
+        -0.7034878730773926,
+        -0.9915838241577148,
+        -0.46931102871894836
+      ],
+      [
+        0.648038387298584,
+        0.9761393070220947,
+        0.46752336621284485
+      ]
+    ]
+  },
+  "lizardfolk-128-bpt_v01.glb": {
+    "vertices": 2411,
+    "triangles": 4742,
+    "watertight": false,
+    "boundary_edges": 92,
+    "edges_more_than_two_faces": 2,
+    "components": 1,
+    "bounds": [
+      [
+        -0.6830930709838867,
+        -0.9867292642593384,
+        -0.44589701294898987
+      ],
+      [
+        0.6276435852050781,
+        0.9227389097213745,
+        0.47647321224212646
+      ]
+    ]
+  },
+  "lizardfolk-128-bpt_v02.glb": {
+    "vertices": 2840,
+    "triangles": 5722,
+    "watertight": false,
+    "boundary_edges": 634,
+    "edges_more_than_two_faces": 282,
+    "components": 532,
+    "bounds": [
+      [
+        -1.0067317485809326,
+        -0.9867292642593384,
+        -0.7695356607437134
+      ],
+      [
+        0.6276435852050781,
+        0.9712847471237183,
+        0.508837103843689
+      ]
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "eye_spacing": 0.132,
+  "eye_width": 0.083,
+  "eye_height": 0.078,
+  "eye_angle": 35.0,
+  "eye_z": 0.307,
+  "eye_y": -0.105,
+  "skull_width": 1.0,
+  "skull_height": 1.0,
+  "muzzle_length": 0.88,
+  "muzzle_depth": 1.0,
+  "brow_lift": 0.0,
+  "jaw_depth": 1.0,
+  "horn_sweep": 1.0
+}

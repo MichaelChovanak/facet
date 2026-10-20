@@ -1,0 +1,10 @@
+{
+  "triangles": 39656,
+  "welded_vertices": 19826,
+  "watertight": true,
+  "winding_consistent": true,
+  "boundary_edges": 0,
+  "edges_over_two_faces": 0,
+  "degenerate_faces": 0,
+  "raw_hash_unchanged": true
+}

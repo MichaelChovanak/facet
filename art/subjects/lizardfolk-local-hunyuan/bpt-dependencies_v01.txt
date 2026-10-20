@@ -1,0 +1,8 @@
+beartype==0.18.5
+einx==0.3.0
+ema-pytorch==0.7.7
+pytorch-custom-utils==0.0.21
+pytorch-warmup==0.2.0
+six==1.17.0
+x-transformers==1.26.6
+Base runtime: .tools/hunyuan-env (existing torch CUDA runtime)

@@ -1,0 +1,180 @@
+{
+  "source_triangles": 324684,
+  "triangles": 13348,
+  "bones": [
+    "pelvis",
+    "torso",
+    "head",
+    "upper_arm.L",
+    "forearm.L",
+    "hand.L",
+    "upper_arm.R",
+    "forearm.R",
+    "hand.R",
+    "thigh.L",
+    "shin.L",
+    "foot.L",
+    "thigh.R",
+    "shin.R",
+    "foot.R",
+    "tail",
+    "tail.001",
+    "tail.002"
+  ],
+  "parts": {
+    "head-mesh": {
+      "triangles": 1456,
+      "nonmanifold_edges": 0,
+      "bone": "head",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "torso-mesh": {
+      "triangles": 2858,
+      "nonmanifold_edges": 0,
+      "bone": "torso",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "pelvis-mesh": {
+      "triangles": 2562,
+      "nonmanifold_edges": 0,
+      "bone": "pelvis",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "upper_arm.L-mesh": {
+      "triangles": 642,
+      "nonmanifold_edges": 0,
+      "bone": "upper_arm.L",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "forearm.L-mesh": {
+      "triangles": 398,
+      "nonmanifold_edges": 0,
+      "bone": "forearm.L",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "hand.L-mesh": {
+      "triangles": 376,
+      "nonmanifold_edges": 0,
+      "bone": "hand.L",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "thigh.L-mesh": {
+      "triangles": 396,
+      "nonmanifold_edges": 0,
+      "bone": "thigh.L",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "shin.L-mesh": {
+      "triangles": 350,
+      "nonmanifold_edges": 0,
+      "bone": "shin.L",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "foot.L-mesh": {
+      "triangles": 440,
+      "nonmanifold_edges": 0,
+      "bone": "foot.L",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "upper_arm.R-mesh": {
+      "triangles": 586,
+      "nonmanifold_edges": 0,
+      "bone": "upper_arm.R",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "forearm.R-mesh": {
+      "triangles": 384,
+      "nonmanifold_edges": 0,
+      "bone": "forearm.R",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "hand.R-mesh": {
+      "triangles": 376,
+      "nonmanifold_edges": 0,
+      "bone": "hand.R",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "thigh.R-mesh": {
+      "triangles": 410,
+      "nonmanifold_edges": 0,
+      "bone": "thigh.R",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "shin.R-mesh": {
+      "triangles": 346,
+      "nonmanifold_edges": 0,
+      "bone": "shin.R",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "foot.R-mesh": {
+      "triangles": 440,
+      "nonmanifold_edges": 0,
+      "bone": "foot.R",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "tail-mesh": {
+      "triangles": 482,
+      "nonmanifold_edges": 0,
+      "bone": "tail",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "tail.001-mesh": {
+      "triangles": 456,
+      "nonmanifold_edges": 0,
+      "bone": "tail.001",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    },
+    "tail.002-mesh": {
+      "triangles": 390,
+      "nonmanifold_edges": 0,
+      "bone": "tail.002",
+      "parent_type": "BONE",
+      "smooth_faces": 0
+    }
+  },
+  "pose_matrix_changes": {
+    "head-mesh": 0.6306,
+    "torso-mesh": 0.0,
+    "pelvis-mesh": 0.0,
+    "upper_arm.L-mesh": 0.0,
+    "forearm.L-mesh": 0.0,
+    "hand.L-mesh": 0.0,
+    "thigh.L-mesh": 0.841761,
+    "shin.L-mesh": 0.44795,
+    "foot.L-mesh": 0.44795,
+    "upper_arm.R-mesh": 2.594169,
+    "forearm.R-mesh": 6.182691,
+    "hand.R-mesh": 6.18269,
+    "thigh.R-mesh": 0.0,
+    "shin.R-mesh": 0.0,
+    "foot.R-mesh": 0.0,
+    "tail-mesh": 0.370322,
+    "tail.001-mesh": 0.319571,
+    "tail.002-mesh": 0.319571
+  },
+  "materials": [
+    "Female_skin",
+    "Female_ivory",
+    "Female_fur",
+    "Female_hide",
+    "Female_dark",
+    "Female_amber"
+  ]
+}

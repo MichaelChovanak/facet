@@ -1,0 +1,20 @@
+{
+  "v02": {
+    "exported_geometry_count": 1,
+    "triangles": 15608,
+    "finite_vertices": true,
+    "degenerate_faces": 0,
+    "watertight_after_normal_split_weld": true,
+    "consistent_winding": true,
+    "connected_components": 1
+  },
+  "v03": {
+    "exported_geometry_count": 1,
+    "triangles": 11844,
+    "finite_vertices": true,
+    "degenerate_faces": 0,
+    "watertight_after_normal_split_weld": true,
+    "consistent_winding": true,
+    "connected_components": 1
+  }
+}

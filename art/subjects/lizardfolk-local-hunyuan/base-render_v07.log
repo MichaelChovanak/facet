@@ -1,0 +1,61 @@
+07:31:57 | INFO: Data are loaded, start creating Blender stuff
+07:31:57 | INFO: Blender create Mesh node geometry_0
+07:31:57 | INFO: glTF import finished in 0.02s
+07:31:57 | INFO: Data are loaded, start creating Blender stuff
+07:31:57 | INFO: Blender create Mesh node geometry_0
+07:31:57 | INFO: glTF import finished in 0.01s
+00:04.078  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-before_front_v07.png'
+00:04.156  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-before_side_v07.png'
+00:04.250  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-before_back_v07.png'
+00:04.328  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-before_three-quarter_v07.png'
+00:04.406  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-before_face_v07.png'
+00:04.500  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-before_torso_v07.png'
+00:04.578  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-before_leg_v07.png'
+00:04.750  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-after_front_v07.png'
+00:04.812  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-after_side_v07.png'
+00:04.890  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-after_back_v07.png'
+00:04.953  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-after_three-quarter_v07.png'
+00:05.015  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-after_face_v07.png'
+00:05.093  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-after_torso_v07.png'
+00:05.172  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\lizardfolk-base-after_leg_v07.png'
+{
+  "before": {
+    "vertices": 32458,
+    "triangles": 64912,
+    "bounds_blender": [
+      [
+        -0.7034878730773926,
+        0.648038387298584
+      ],
+      [
+        -0.46752336621284485,
+        0.46931102871894836
+      ],
+      [
+        -0.9915838241577148,
+        0.9761393070220947
+      ]
+    ]
+  },
+  "after": {
+    "vertices": 19962,
+    "triangles": 39928,
+    "bounds_blender": [
+      [
+        -0.45568180084228516,
+        0.4402836859226227
+      ],
+      [
+        -0.9856107234954834,
+        0.991257905960083
+      ],
+      [
+        -0.9082014560699463,
+        0.8927748799324036
+      ]
+    ]
+  }
+}
+Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:37:04)
+
+Blender quit

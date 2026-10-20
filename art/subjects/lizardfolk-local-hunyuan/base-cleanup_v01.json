@@ -1,0 +1,33 @@
+{
+  "protected_ridges_over_10deg": 14196,
+  "post_dissolve_polygons": 21817,
+  "explicitly_triangulated_for_export_and_review": true,
+  "angle_degrees": 2,
+  "before": {
+    "vertices": 19962,
+    "polygons": 39928,
+    "triangles": 39928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "after": {
+    "vertices": 16674,
+    "polygons": 33352,
+    "triangles": 33352,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "loose_vertices": 0
+  },
+  "before_to_after": {
+    "samples": 59890,
+    "max": 0.0007671416969969869,
+    "rms": 5.192377605354871e-05
+  },
+  "after_to_before": {
+    "samples": 50026,
+    "max": 0.0006910618394613266,
+    "rms": 3.090535403888474e-05
+  },
+  "surviving_vertices_unchanged": true
+}

@@ -1,0 +1,184 @@
+[
+  {
+    "name": "SM_Eye_R",
+    "triangles": 22,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Iris_R",
+    "triangles": 22,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Pupil_R",
+    "triangles": 18,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Eye_L",
+    "triangles": 22,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Iris_L",
+    "triangles": 22,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Pupil_L",
+    "triangles": 18,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Head_Skull",
+    "triangles": 260,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Neck",
+    "triangles": 76,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Horn_L",
+    "triangles": 44,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Tooth_L",
+    "triangles": 16,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Nostril_L",
+    "triangles": 6,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Mouth_L",
+    "triangles": 20,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Scale_L0",
+    "triangles": 4,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Scale_L1",
+    "triangles": 4,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Scale_L2",
+    "triangles": 4,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Horn_R",
+    "triangles": 44,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Tooth_R",
+    "triangles": 16,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Nostril_R",
+    "triangles": 6,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Mouth_R",
+    "triangles": 20,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Scale_R0",
+    "triangles": 4,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Scale_R1",
+    "triangles": 4,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Scale_R2",
+    "triangles": 4,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Crest_Top",
+    "triangles": 12,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Crest_BackA",
+    "triangles": 12,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Crest_BackB",
+    "triangles": 12,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  },
+  {
+    "name": "SM_Crest_BackC",
+    "triangles": 12,
+    "nonmanifold_edges": 0,
+    "zero_area_faces": 0,
+    "loose_vertices": 0
+  }
+]

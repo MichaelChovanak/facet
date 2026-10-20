@@ -1,0 +1,32 @@
+{
+  "planes": [
+    {
+      "y_equals_ax_plus_bz_plus_c": [
+        -0.6582507510395978,
+        -0.21816265391670578,
+        -0.9607566953737939
+      ],
+      "fit_triangles": 132,
+      "rms_y_residual": 0.0022902088824129285,
+      "azimuth_degrees": [
+        -155,
+        -105
+      ]
+    },
+    {
+      "y_equals_ax_plus_bz_plus_c": [
+        0.42055574073721186,
+        -0.35070651119423535,
+        -0.8237934317488873
+      ],
+      "fit_triangles": 128,
+      "rms_y_residual": 0.0022163503929108737,
+      "azimuth_degrees": [
+        -85,
+        -35
+      ]
+    }
+  ],
+  "frame": "Blender: x, y, z; negative X shin; front negative Y",
+  "method": "Area-weighted soft-L1 robust plane regression on manually constrained interior front patches"
+}
