@@ -384,7 +384,42 @@ valley you get, and how long you last.
   to
   choose for at once), `--autopick` (take the first card, restart on death:
   unattended runs), `--bot` (face the nearest foe and slash at it, printing
-  the run's progress and frame times).
+  the run's progress and frame times), `--march` (the bot walks too: up the
+  middle of the valley, turning on what comes within 14 m, jumping when it
+  gets nowhere, and leaving a fight where nothing lands for 6 s).
+
+## Repeatable and windowless runs
+
+`crates/demo/src/headless.rs`. Two flags, for any of the games:
+
+- `--fixed HZ`: every frame moves the game on by exactly 1/HZ s, however
+  long the frame really took. The terrain waits each frame for the
+  full-detail chunks, meshes and collision it asked for
+  (`TerrainConfig::blocking`), and the schedules run on one thread. With
+  the same flags and the same hands at the controls (a bot, a scripted
+  strike), two runs go the same way step for step. Played by hand it is
+  the normal game at a locked step (so at 60 with vsync on a 60 Hz
+  screen).
+- `--headless`: the same, with no window and no renderer, stepped as fast
+  as the machine goes (`--fixed` sets the rate, 60 by default; `--secs S`
+  is how many game seconds to run, 60 by default). The same plugins and
+  systems run; meshes, cameras and UI nodes are made and never drawn.
+
+```
+cargo run -- --survivors --headless --bot --march --autopick --secs 300
+```
+
+It prints a line every 10 game seconds and ends with a summary and a
+`digest` of where the player, the run and every living thing ended up. Two
+runs that went the same way print the same digest: a changed digest after
+a change to the code means the game plays differently. A five-minute
+Survivors run takes about half a minute in a dev build.
+
+Nothing reads the keyboard or mouse in these runs. The player is driven
+through two fields, which are what any other driver (a test, an agent)
+would set too: `FirstPerson::script` (`player::Moves`: walk, jump, sprint,
+crouch, with `yaw` and `pitch` set directly) and `Combat::script` (the
+hand's mouse travel and buttons).
 
 ## Inventory
 

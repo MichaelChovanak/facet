@@ -42,6 +42,7 @@ use facet::inventory::{HOTBAR, Inventory, Item};
 use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Shape, Terrain, TerrainSet, mat};
 
 mod dungeon_ui;
+mod headless;
 mod inventory_ui;
 mod settlement;
 mod survivors_ui;
@@ -103,8 +104,14 @@ fn main() {
         app.insert_resource(AutoShot { path, timer: 0.0, taken: false, count: 0 });
         app.add_systems(Update, auto_shot);
     }
-    app
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    // Assets (Blender models: assets/models) from the repo's assets/,
+    // wherever the binary runs from.
+    let assets = AssetPlugin { file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(), ..default() };
+    // --headless: no window, no renderer (see `headless`).
+    if headless::enabled() {
+        app.add_plugins(headless::plugins(assets));
+    } else {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "facet".into(),
                 // (No vsync for unattended runs: benches, and screenshots,
@@ -114,9 +121,9 @@ fn main() {
             }),
             ..default()
         })
-        // Assets (Blender models: assets/models) from the repo's assets/,
-        // wherever the binary runs from.
-        .set(AssetPlugin { file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").into(), ..default() }))
+        .set(assets));
+    }
+    app
         .add_plugins(terrain_plugin(seed))
         .init_resource::<Tool>()
         .add_plugins(inventory_ui::InventoryUiPlugin)
@@ -132,8 +139,17 @@ fn main() {
     app
         .add_systems(Update, wave_models)
         .add_systems(Update, respawn)
-        .add_systems(Update, (hold_item, tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet))
-        .run();
+        .add_systems(Update, (hold_item, tool_input, sculpt, strike, follow_water, update_hud, place_crosshair).chain().after(TerrainSet));
+    // --fixed HZ / --headless: fixed steps, for runs that repeat.
+    if let Some(hz) = headless::fixed_hz() {
+        headless::fix_steps(&mut app, hz);
+    }
+    match headless::fixed_hz() {
+        Some(hz) if headless::enabled() => headless::run(app, hz),
+        _ => {
+            app.run();
+        }
+    }
 }
 
 /// Voxel size sets the facet scale: bigger voxels = bigger, flatter triangles.
@@ -191,6 +207,8 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
     };
     plugin.settings.voxel_size = arg("--voxel").unwrap_or(plugin.settings.voxel_size);
     plugin.settings.interpolation = arg("--interp").unwrap_or(plugin.settings.interpolation);
+    // Fixed steps wait for the terrain they ask for (see `headless`).
+    plugin.config.blocking = headless::fixed_hz().is_some();
     plugin
 }
 

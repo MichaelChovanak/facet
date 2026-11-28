@@ -275,6 +275,13 @@ pub struct TerrainConfig {
     /// A chunk splits into finer ones while closer than this many of its
     /// own sizes: bigger = more full detail, more triangles.
     pub lod_split: f32,
+    /// Wait each frame for the full-detail work it started (generation,
+    /// meshing, collision) instead of taking results as worker threads
+    /// finish them. Slower frames, but what is loaded when no longer
+    /// depends on thread timing: for repeatable runs (the demo's
+    /// `--headless`). Coarse chunks, which are only ever looked at, still
+    /// arrive when they arrive.
+    pub blocking: bool,
 }
 
 impl Default for TerrainConfig {
@@ -289,6 +296,7 @@ impl Default for TerrainConfig {
             upload_budget: 60_000,
             lod_levels: 3,
             lod_split: 3.0,
+            blocking: false,
         }
     }
 }
@@ -356,6 +364,12 @@ impl Jobs {
             && self.mesh.is_empty()
             && self.uploads.is_empty())
     }
+}
+
+/// A worker's result: whatever is ready now, or (`wait`) the result itself,
+/// however long it takes (`TerrainConfig::blocking`).
+fn take<T>(task: &mut Task<T>, wait: bool) -> Option<T> {
+    if wait { Some(block_on(task)) } else { block_on(poll_once(task)) }
 }
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -673,11 +687,11 @@ pub fn add_skirts(mesh: &mut ChunkMesh, data: &ChunkData, chunk: IVec3, voxel: f
     }
 }
 
-fn finish_gen(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
+fn finish_gen(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: Res<TerrainConfig>) {
     let _t = crate::profile::scope("terrain: finish_gen");
     let mut done = Vec::new();
     for (c, task) in jobs.generating.iter_mut() {
-        if let Some(data) = block_on(poll_once(task)) {
+        if let Some(data) = take(task, config.blocking) {
             done.push((*c, data));
         }
     }
@@ -748,7 +762,7 @@ fn finish_mesh(mut commands: Commands, mut terrain: ResMut<Terrain>, mut jobs: R
     let cr = config.collision_radius(terrain.voxel_size());
     let mut done = Vec::new();
     for (c, (version, task)) in jobs.mesh.iter_mut() {
-        if let Some(mesh) = block_on(poll_once(task)) {
+        if let Some(mesh) = take(task, config.blocking) {
             done.push((*c, *version, mesh));
         }
     }
@@ -853,11 +867,11 @@ fn upload(
     }
 }
 
-fn finish_colliders(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>) {
+fn finish_colliders(mut terrain: ResMut<Terrain>, mut jobs: ResMut<Jobs>, config: Res<TerrainConfig>) {
     let _t = crate::profile::scope("terrain: finish_colliders");
     let mut done = Vec::new();
     for (c, (version, task)) in jobs.colliders.iter_mut() {
-        if let Some(tris) = block_on(poll_once(task)) {
+        if let Some(tris) = take(task, config.blocking) {
             done.push((*c, *version, tris));
         }
     }

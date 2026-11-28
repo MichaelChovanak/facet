@@ -21,6 +21,9 @@
 //!   unattended runs: screenshots, benchmarks). `--bot` fights for you:
 //!   it faces the nearest foe and slashes at it with the sword in hand,
 //!   and prints how the run goes (levels, picks, deaths, frame times).
+//!   `--march` has the bot walk as well (`FirstPerson::script`): up the
+//!   middle of the valley, turning on whatever comes close. With
+//!   `--headless` (see `headless`) that is a whole run with no window.
 
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
@@ -415,6 +418,11 @@ fn arg_f32(name: &str) -> Option<f32> {
 /// and over (wind the hand out right, grip, sweep through to the left: a
 /// technique slash), and print how the run goes.
 #[allow(clippy::too_many_arguments)]
+/// How near a foe must be for a marching bot to turn on it (m).
+const MARCH_NOTICE: f32 = 14.0;
+/// How long a marching bot keeps at a fight in which nothing lands (s).
+const MARCH_PATIENCE: f32 = 6.0;
+
 fn bot(
     time: Res<Time>,
     real: Res<Time<Real>>,
@@ -429,6 +437,8 @@ fn bot(
     mut t: Local<f32>,
     mut frames: Local<Vec<f32>>,
     mut was_over: Local<bool>,
+    mut stuck: Local<(Vec3, f32)>,
+    mut stale: Local<(u32, f32, f32)>,
 ) {
     for l in levels.read() {
         println!("BOT {} level {} ({} kills, {} about)", clock(run.time), l.0, run.kills, horde.iter().count());
@@ -455,18 +465,62 @@ fn bot(
     }
     let Ok((mut fp, tf)) = players.single_mut() else { return };
     let eye = tf.translation() + Vec3::Y * 1.5;
-    let Some(foe) = foes.iter().map(|f| f.translation()).min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye))) else {
+    let dt = time.delta_secs();
+    let foe = foes.iter().map(|f| f.translation()).min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+    // --march: it walks too. Up the middle of the valley while nothing is
+    // close, at whatever comes within MARCH_NOTICE, and it stands to fight.
+    let march = std::env::args().any(|a| a == "--march");
+    // A fight where no blow lands either way for MARCH_PATIENCE s (the foe
+    // is down a pit, up a ledge, behind a trunk) is left behind: it walks
+    // on for a few seconds before it looks at anything again.
+    let blows = landed.0 + landed.1;
+    if blows != stale.0 || foe.is_none_or(|f| f.distance(eye) > combat.range() + 1.0) {
+        *stale = (blows, 0.0, stale.2);
+    }
+    stale.1 += dt;
+    if march && stale.1 > MARCH_PATIENCE {
+        *stale = (blows, 0.0, 4.0);
+    }
+    stale.2 = (stale.2 - dt).max(0.0);
+    let foe = foe.filter(|f| !march || (stale.2 <= 0.0 && f.distance(eye) < MARCH_NOTICE));
+    if march {
+        let gap = foe.map(|f| (f - tf.translation()).xz().length());
+        let input = match gap {
+            _ if run.over => Vec2::ZERO,
+            Some(g) if g < combat.range() + 0.6 => Vec2::ZERO,
+            _ => Vec2::Y,
+        };
+        // Walking but getting nowhere (a pit its own slashes dug, a rock, a
+        // trunk): jump, and again each half second until it's moving.
+        let here = tf.translation();
+        stuck.1 = if input == Vec2::ZERO || here.distance(stuck.0) > 1.5 * dt { 0.0 } else { stuck.1 + dt };
+        stuck.0 = here;
+        let jump = stuck.1 > 0.5;
+        if jump {
+            stuck.1 = 0.0;
+        }
+        fp.script = Some(facet::player::Moves { input, jump, ..default() });
+    }
+    let Some(foe) = foe else {
         combat.script = Some(facet::combat::ScriptedInput { mouse: Vec2::ZERO, lmb: false, rmb: false });
+        if march {
+            let ahead = tf.translation().z - 8.0;
+            let to = Vec3::new(facet::generate::valley_center(ahead), 0.0, ahead) - tf.translation();
+            let turn = ((-to.x).atan2(-to.z) - fp.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            fp.yaw += turn.clamp(-3.0 * dt, 3.0 * dt);
+            fp.pitch = -0.1;
+        }
         return;
     };
-    let dt = time.delta_secs();
     // Face it (turning fast, not at once), looking at its middle.
     let to = foe + Vec3::Y * 0.4 - eye;
     let yaw = (-to.x).atan2(-to.z);
     let turn = (yaw - fp.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     fp.yaw += turn.clamp(-6.0 * dt, 6.0 * dt);
     // (Never steeply down: slashes would dig the ground out from under it.)
-    fp.pitch = to.y.atan2(to.xz().length()).clamp(-0.2, 0.4);
+    // (A marching bot looks further down: it meets small slimes, which a
+    // level slash passes over.)
+    fp.pitch = to.y.atan2(to.xz().length()).clamp(if march { -1.1 } else { -0.2 }, 0.4);
     // Close enough to slash (STR projects it further): wind out, sweep.
     *t = (*t + dt) % 0.9;
     let near = to.length() < combat.range() + 1.5;

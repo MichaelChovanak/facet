@@ -48,6 +48,12 @@ The demo is driven by flags, read ad hoc with `std::env::args` (`arg` /
 - `--swing`, `--thrust`, `--punch` and friends play a scripted strike.
 - `--survivors` runs the valley game; with `--bot --autopick` it plays
   unattended and prints `BOT` progress lines.
+- `--headless` runs any game with no window at a fixed 60 Hz step, as fast
+  as the machine goes, and ends by printing a `digest` of the final state;
+  `--secs S` sets the length. `--fixed HZ` is the same fixed step in a
+  window. `--survivors --headless --bot --march --autopick --secs 300` is
+  a whole unattended run (about 30 s). Same flags, same digest: run it
+  before and after a change to see whether the game still plays the same.
 - `--settlement-headless` runs the settlement sim without rendering.
 - `--bench SECS`, `--bench-slash SECS`, `--bench-horde SECS` print
   frame-time stats.
@@ -67,9 +73,10 @@ The demo is driven by flags, read ad hoc with `std::env::args` (`arg` /
 
 ## Known limits
 
-- The simulation steps on frame time (no `FixedUpdate`), so runs are not
-  reproducible frame for frame.
-- Only the settlement runs headless; the action games need a window.
+- Systems run in `Update` on frame time (no `FixedUpdate`). Runs repeat
+  only under `--fixed` / `--headless`, which lock the step from outside.
+- A digest is only comparable between runs of the same build on the same
+  machine.
 - The player's combat state is the single `Combat` resource; NPCs carry
   theirs in `Armed`.
 - Terrain edits are kept in memory only; there is no world save.

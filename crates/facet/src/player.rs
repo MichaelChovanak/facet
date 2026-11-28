@@ -36,6 +36,10 @@ pub struct FirstPerson {
     /// Multipliers on movement speed and jump takeoff (DEX, see `stats`).
     pub speed_scale: f32,
     pub jump_scale: f32,
+    /// Movement from code instead of the keyboard (a bot, an agent, a
+    /// scripted test): while set, the keys are ignored. `yaw` is the
+    /// driver's to set too. The body's counterpart of `Combat::script`.
+    pub script: Option<Moves>,
     pub tuning: Tuning,
 }
 
@@ -98,6 +102,7 @@ impl Default for FirstPerson {
             idle: false,
             speed_scale: 1.0,
             jump_scale: 1.0,
+            script: None,
             tuning: Tuning::default(),
         }
     }
@@ -306,7 +311,7 @@ fn walk(
 
         let mut feet = tf.translation;
         let crouch = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-        let moves = if fp.idle { Moves::default() } else { Moves { input, jump: keys.just_pressed(KeyCode::Space), sprint, crouch } };
+        let moves = if fp.idle { Moves::default() } else { fp.script.unwrap_or(Moves { input, jump: keys.just_pressed(KeyCode::Space), sprint, crouch }) };
         step_walking(&mut fp, &mut feet, moves, dt, &terrain, &mut contacts);
         tf.translation = feet;
 
