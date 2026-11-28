@@ -401,13 +401,13 @@ fn bite(
 pub(crate) fn burst_dead(
     mut commands: Commands,
     mut died: MessageReader<Died>,
-    slimes: Query<(&Slime, &Creature, &Transform, Has<Mob>, Option<&crate::bestiary::Level>)>,
+    slimes: Query<(&Slime, &Creature, &Transform, Has<Mob>, Option<&crate::bestiary::Level>, Has<crate::waves::Horde>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<SlimeAssets>,
     mut bursts: MessageWriter<Burst>,
 ) {
     for d in died.read() {
-        let Ok((slime, c, tf, mob, level)) = slimes.get(d.entity) else { continue };
+        let Ok((slime, c, tf, mob, level, horde)) = slimes.get(d.entity) else { continue };
         let push = d.hit.push_dir();
         bursts.write(slime_burst(tf.translation, slime.size));
         commands.entity(d.entity).despawn();
@@ -427,6 +427,11 @@ pub(crate) fn burst_dead(
                 // As strong as its parent, for its size.
                 if let Some(&l) = level {
                     commands.entity(e).insert(crate::bestiary::Level { size: child, ..l });
+                }
+                // And of the horde if its parent was: counted against the
+                // crowd's cap, removed as a stray, cleared when a run ends.
+                if horde {
+                    commands.entity(e).insert(crate::waves::Horde);
                 }
             }
         }
@@ -773,6 +778,32 @@ mod tests {
             let _ = frame;
         }
         (blows, spiked)
+    }
+
+    /// The slimes left `horde` strong after a size-1 slime (of the horde,
+    /// or not) is killed: (how many, how many of them are of the horde).
+    fn split(horde: bool) -> (usize, usize) {
+        let mut app = App::new();
+        app.add_message::<Died>().add_message::<Burst>().init_resource::<Assets<Mesh>>();
+        app.insert_resource(SlimeAssets { jelly: Handle::default(), mob_jelly: Handle::default(), core: Handle::default() });
+        app.add_systems(Update, burst_dead);
+        let slime = app.world_mut().spawn((Slime::bare(1.0), Creature::new(Vec3::ZERO, 5.0, 1.0, 1), Transform::default())).id();
+        if horde {
+            app.world_mut().entity_mut(slime).insert(crate::waves::Horde);
+        }
+        let hit = CombatHit { target: slime, dir: Vec3::X, point: Vec3::ZERO, from: Vec3::NEG_X, damage: 99.0, crit: false, technique: false, by: None };
+        app.world_mut().write_message(Died { entity: slime, at: Vec3::ZERO, hit });
+        app.update();
+        let world = app.world_mut();
+        let all = world.query::<&Slime>().iter(world).count();
+        let of_horde = world.query_filtered::<(), (With<Slime>, With<crate::waves::Horde>)>().iter(world).count();
+        (all, of_horde)
+    }
+
+    #[test]
+    fn a_horde_slime_splits_into_horde_slimes() {
+        assert_eq!(split(true), (2, 2));
+        assert_eq!(split(false), (2, 0));
     }
 
     #[test]
