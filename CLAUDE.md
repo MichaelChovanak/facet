@@ -1,0 +1,80 @@
+# Facet: instructions for coding agents
+
+Facet is a marching-cubes terrain engine and game sandbox in Rust (edition
+2024) on Bevy 0.19. `README.md` is the full reference for every system;
+read the section for the module you are about to change. `docs/design.md`
+is the Dungeon Core game design.
+
+## Commands
+
+```
+cargo run --release            # play the demo (default member: crates/demo)
+cargo test --workspace         # all tests (about 1 min after the first build)
+cargo test -p facet            # engine tests only
+cargo clippy --workspace --all-targets
+```
+
+- The first build takes several minutes (Bevy); later ones are incremental.
+- Tests need no window or GPU. Seven are `#[ignore]`d on purpose: they are
+  censuses and timing reports, or need a live model (`FACET_LLM_MODEL`).
+- Clippy currently reports about 75 warnings and no errors. Don't add new
+  ones; `type_complexity` and `too_many_arguments` are normal for Bevy
+  systems and can be left.
+- There is no rustfmt config and the code is not rustfmt-clean (long
+  lines are the house style). Do not run `cargo fmt` over existing files.
+
+## Layout
+
+- `crates/facet`: the engine library (`FacetPlugin` in `lib.rs`). The
+  `Gameplay` enum picks the game: `DungeonCore` (default), `Settlement`,
+  `Survivors`.
+- `crates/demo`: the binary. UI, HUD and every dev flag live here
+  (`main.rs`, `dungeon_ui.rs`, `survivors_ui.rs`, `inventory_ui.rs`,
+  `settlement/`).
+- `assets/models`: promoted `.glb` models; `assets/models/README.md` is
+  the model contract, checked by a test.
+- `art/`: Codex's workspace (see `art/AGENTS.md`). Don't edit it unless
+  asked; promoting a model from `art/` into `assets/models/` is our job.
+
+## Seeing a change
+
+The demo is driven by flags, read ad hoc with `std::env::args` (`arg` /
+`arg_f32` helpers). The README's "Dev flags" paragraph and each game's
+"Demo flags" list them. The most useful:
+
+- `--shot out.png` takes a screenshot after load and quits; `--burst N`
+  takes N frames. Write screenshots outside the repo or delete them after.
+- `--flat`, `--empty`, `--x/--z`, `--yaw/--pitch`, `--seed N` set the scene.
+- `--swing`, `--thrust`, `--punch` and friends play a scripted strike.
+- `--survivors` runs the valley game; with `--bot --autopick` it plays
+  unattended and prints `BOT` progress lines.
+- `--settlement-headless` runs the settlement sim without rendering.
+- `--bench SECS`, `--bench-slash SECS`, `--bench-horde SECS` print
+  frame-time stats.
+
+## Conventions
+
+- Every module opens with a `//!` doc saying what it is and how it works.
+  Keep it true when you change behaviour.
+- A new feature gets a README entry in its section and, where it can be
+  shown, a demo flag.
+- Units are meters and seconds. The density field (`field.rs`) is the
+  single source of truth for terrain; meshes and colliders derive from it.
+- Cross-system events are Bevy messages (`CombatHit`, `Died`, `Gathered`,
+  `WaveNews`, ...). Prefer a message to reaching into another module's state.
+- Tests sit in a `#[cfg(test)] mod tests` at the foot of the module and
+  are named as sentences (`every_face_points_out_of_the_solid`).
+
+## Known limits
+
+- The simulation steps on frame time (no `FixedUpdate`), so runs are not
+  reproducible frame for frame.
+- Only the settlement runs headless; the action games need a window.
+- The player's combat state is the single `Combat` resource; NPCs carry
+  theirs in `Armed`.
+- Terrain edits are kept in memory only; there is no world save.
+
+## Git
+
+Commit and push only when asked. CI (`.github/workflows/ci.yml`) runs the
+tests and Clippy on every push and pull request.
