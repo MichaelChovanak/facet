@@ -1,0 +1,28 @@
+12:29:06 | INFO: Data are loaded, start creating Blender stuff
+12:29:06 | INFO: Blender create Mesh node geometry_0
+12:29:06 | INFO: glTF import finished in 0.01s
+040mm_sdf {'cell_m': 0.04, 'mode': 'sdf', 'grid_samples': (29, 55, 51), 'sample_count': 81345, 'unique_vertices': 2956, 'triangles': 5902, 'odd_ray_lines': 0, 'degenerate_triangles_skipped_as_engine': 6, 'seconds_including_field': 0.8923346996307373}
+00:05.296  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_front_v02.png'
+00:05.375  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_three-quarter_v02.png'
+00:05.437  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_side_v02.png'
+00:05.515  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_face_v02.png'
+00:05.578  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_torso_v02.png'
+00:05.625  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_leg_v02.png'
+00:05.687  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-040mm_sdf_front_v02.png'
+00:05.750  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-040mm_sdf_three-quarter_v02.png'
+00:05.812  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-040mm_sdf_side_v02.png'
+00:05.859  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-040mm_sdf_face_v02.png'
+00:05.906  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-040mm_sdf_torso_v02.png'
+00:05.953  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-040mm_sdf_leg_v02.png'
+INFO Draco is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_meshopt_bridge.dll
+12:29:10 | INFO: Starting glTF 2.0 export
+12:29:10 | INFO: Extracting primitive: 040mm_sdf
+12:29:10 | INFO: Primitives created: 1
+12:29:10 | INFO: Finished glTF 2.0 export in 0.00785064697265625 s
+00:06.140  image.write      | ERROR OpenImageIO write failed: Could not open file "C:\Users\mchov\.thumbnails\large\blender_29564_ac820e8c2337010273c7b8700509963e.png.png"
+
+Info: Saved as "lizardfolk-marching-grid_v02.blend"
+Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:37:04)
+
+Blender quit

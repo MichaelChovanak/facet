@@ -1,0 +1,80 @@
+{
+  "marching-grid-025mm_sdf_v01": {
+    "vertices": 7622,
+    "triangles": 15209,
+    "boundary_edges": 89,
+    "nonmanifold_edges": 0,
+    "winding_consistent": true,
+    "watertight": false,
+    "component_triangles": [
+      15209
+    ],
+    "unused_vertices": 0
+  },
+  "marching-grid-035mm_sdf_v01": {
+    "vertices": 3850,
+    "triangles": 7670,
+    "boundary_edges": 72,
+    "nonmanifold_edges": 0,
+    "winding_consistent": true,
+    "watertight": false,
+    "component_triangles": [
+      7670
+    ],
+    "unused_vertices": 0
+  },
+  "marching-grid-050mm_binary_v01": {
+    "vertices": 1846,
+    "triangles": 3680,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "winding_consistent": true,
+    "watertight": true,
+    "component_triangles": [
+      3648,
+      16,
+      16
+    ],
+    "unused_vertices": 0
+  },
+  "marching-grid-050mm_sdf_v01": {
+    "vertices": 1846,
+    "triangles": 3672,
+    "boundary_edges": 14,
+    "nonmanifold_edges": 0,
+    "winding_consistent": true,
+    "watertight": false,
+    "component_triangles": [
+      3640,
+      16,
+      16
+    ],
+    "unused_vertices": 1
+  },
+  "marching-grid-070mm_sdf_v01": {
+    "vertices": 900,
+    "triangles": 1786,
+    "boundary_edges": 6,
+    "nonmanifold_edges": 0,
+    "winding_consistent": true,
+    "watertight": false,
+    "component_triangles": [
+      1738,
+      32,
+      16
+    ],
+    "unused_vertices": 0
+  },
+  "marching-grid-raw_v01": {
+    "vertices": 19962,
+    "triangles": 39928,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "winding_consistent": true,
+    "watertight": true,
+    "component_triangles": [
+      39928
+    ],
+    "unused_vertices": 0
+  }
+}

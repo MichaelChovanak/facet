@@ -85,3 +85,13 @@ Raw v07 preserved. Automated connected-plane fitting plus bounded shared-ridge p
 ## Local patch-boundary rebuild (2026-10-19)
 Starting from body-ridge v03 (11,844 triangles), selected abdomen, neck, knee, elbow, shoulder and ankle surfaces were locally retopologized. Output lizardfolk-boundary-rebuild_v01 has 11,224 triangles; 10,733 source triangles remain unchanged. Abs and front neck are more orderly, but stitching-perimeter pinches remain. Watertight, consistent winding, no degenerate faces. See boundary-rebuild-review_v01.md and the before/after detail sheet. Still a geometry experiment, not production-ready.
 
+
+## Marching-cubes grid experiment (2026-10-24)
+Restarted from raw v07; art-side port of Facet mesher::march with the current Rust table. SDF grids at 2.5/3.5/5/7 cm yield 15,209/7,670/3,672/1,786 triangles. 3.5 cm best retains hands; 5/7 cm disconnect thin pieces. Engine tiny-triangle rejection leaves small openings in SDF outputs; these are uncorrected research trials, not watertight production assets. Binary 5 cm comparison included. See marching-grid-review_v01.md and lizardfolk-marching-grid_comparison_v01.png. Blender working file stays local.
+
+
+4 cm follow-up: marching-grid v02 has 2,956 geometric vertices / 5,902 triangles. Same raw source and SDF method, no dissolve. Six tiny triangles skipped by engine threshold; small openings remain. Saved local lizardfolk-marching-grid_v02.blend with result selected and raw reference hidden, plus 040mm_sdf_v02 GLB and previews.
+
+
+4.5 cm follow-up: marching-grid v03 has 2,322 geometric vertices / 4,625 triangles (21.6% fewer than 4 cm). Same raw source, SDF and zero-anchored grid; no dissolve. QA: consistent winding, zero edges with >2 incident faces, 19 boundary edges, three face-connected pieces (4,593 + 16 + 16 triangles); not watertight. Prior versions preserved. Comparison sheet lizardfolk-marching-grid_comparison_v03.png and local review blend v03 saved.
+

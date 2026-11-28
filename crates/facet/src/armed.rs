@@ -559,6 +559,11 @@ mod tests {
     /// Like `strike_with`, the target standing `dist` m ahead and the eye
     /// looking `pitch` rad down.
     fn strike_at(strike: StrikeDef, power: f32, carve: f32, dist: f32, pitch: f32) -> (f32, usize) {
+        strike_reaching(strike, power, carve, 1.0, dist, pitch)
+    }
+
+    /// `strike_at`, with the wielder's reach (INT's `extent`) too.
+    fn strike_reaching(strike: StrikeDef, power: f32, carve: f32, extent: f32, dist: f32, pitch: f32) -> (f32, usize) {
         let palette = crate::palette::Palette::default();
         let mut terrain = Terrain::new(Arc::new(Flat { height: -1.2 }), MeshSettings { voxel_size: 0.25, interpolation: 1.0 });
         for z in -1..=0 {
@@ -574,6 +579,7 @@ mod tests {
         let mut armed = Armed::new(WeaponKind::Sword, Entity::PLACEHOLDER, 1);
         armed.combat.power = power;
         armed.combat.carve = carve;
+        armed.combat.extent = extent;
         let view = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(-pitch)));
         let dt = 1.0 / 60.0;
         let mut damage = 0.0;
@@ -642,13 +648,14 @@ mod tests {
     }
 
     #[test]
-    fn strength_projects_the_slash_past_the_blade() {
-        // A target 3 m off is out of an average sword's reach...
-        let (damage, _) = strike_at(HORIZONTAL_SLASH, 1.0, 1.0, 3.0, 0.0);
-        assert_eq!(damage, 0.0);
-        // ...but a STR 100 slash reaches it.
+    fn intelligence_projects_the_slash_past_the_blade() {
+        // A target 3 m off is out of an average sword's reach, however strong...
         let titan = crate::stats::Stats::new(100, 10, 10);
         let (damage, _) = strike_at(HORIZONTAL_SLASH, titan.might(), titan.carve(), 3.0, 0.0);
+        assert_eq!(damage, 0.0);
+        // ...but an INT 100 slash reaches it.
+        let sage = crate::stats::Stats::all([10, 10, 10, 10, 100, 10]);
+        let (damage, _) = strike_reaching(HORIZONTAL_SLASH, sage.might(), sage.carve(), sage.extent(), 3.0, 0.0);
         assert!(damage > 0.0, "the projected slash missed");
     }
 

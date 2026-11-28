@@ -343,7 +343,7 @@ impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Gathered>()
             .add_message::<Broken>()
-            .add_systems(Update, gather.after(crate::debris::DebrisSet))
+            .add_systems(Update, gather.after(crate::debris::DebrisSet).run_if(crate::gathering))
             .add_systems(PostUpdate, loot.after(DamageSet).before(crate::human::fall_apart));
     }
 }
@@ -371,19 +371,22 @@ pub fn gather(mut broken: MessageReader<Broken>, mut owners: Query<&mut Inventor
 }
 
 /// Beat something and what it had is yours: an armed fighter's weapon and
-/// everything it wore, a creature's drops.
+/// everything it wore, a creature's drops (those are crafting stuff: not
+/// in a game that doesn't gather).
 fn loot(
+    gameplay: Option<Res<crate::Gameplay>>,
     mut died: MessageReader<Died>,
     fallen: Query<(Option<&Armed>, Option<&Equipment>, Option<&Drops>)>,
     mut owners: Query<&mut Inventory>,
     mut gathered: MessageWriter<Gathered>,
 ) {
+    let gathers = gameplay.is_none_or(|g| g.gathers());
     for d in died.read() {
         let (Some(by), Ok((armed, worn, drops))) = (d.hit.by, fallen.get(d.entity)) else { continue };
         let Ok(mut inv) = owners.get_mut(by) else { continue };
         let weapon = armed.and_then(|a| Item::from_weapon(a.combat.weapon, a.combat.grade)).map(|i| (i, 1));
         let gear = worn.into_iter().flat_map(|e| e.worn.iter().flatten()).map(|&g| (Item::Gear(g), 1));
-        let drops = drops.into_iter().flat_map(|d| d.0.iter().copied());
+        let drops = drops.filter(|_| gathers).into_iter().flat_map(|d| d.0.iter().copied());
         for (item, amount) in weapon.into_iter().chain(gear).chain(drops).filter(|(_, n)| *n > 0) {
             inv.add(item, amount);
             gathered.write(Gathered { by, item, amount });

@@ -304,6 +304,88 @@ The game: you are a dungeon Core, played mostly through its Avatar (see
   it: N mob slimes), `--raid [N]` (N heroes on their way), `--oversee`
   (start in the overseer view).
 
+## Survivors
+
+`--survivors`: the dungeon Core set aside, to prove the combat is fun and
+power scales well (`survivors.rs`; the demo's side is
+`crates/demo/src/survivors_ui.rs`). Endless: the run is how far up the
+valley you get, and how long you last.
+
+- **A mountain valley** (`generate::Valley`): a winding floor ~32 m across
+  running up -Z from the spawn (the way you face), between rock walls too
+  steep to walk up (~70°) rising 35-55 m to ridges, snow on the highest.
+  Broadleaf and pine on the floor and the ridgetops; no caves.
+- **The horde comes down it at you** (`waves.rs` with no Core,
+  `waves::Spawn::Valley`): spread across the floor 30-40 m further up the
+  valley than you, on the ground, 1.6× the dungeon's crowd (up to 70
+  alive), slimes at twice their pace (`waves::Crowd`). Raids are heroes
+  marching down the valley to hunt you. Each special wave's leader is an
+  `Elite`.
+- **Only distance brings monsters** (`waves::Pace::Distance`): nothing
+  spawns with time. Every 8 m of new ground owes a group (one more per
+  120 m you've come), sent as soon as there's room under the cap. Stand
+  still and nothing more comes: clear what's there at your own pace.
+  - **The schedule**, each new kind a step up from the last: small slimes
+    only at first (0.5-0.85, few big enough to split; all sizes by 200 m);
+    rats from 25 m (in twos, 3-4 by 250 m); lone wolves from 90 m, pairs
+    from 200, packs of 2-3 from 350; boars from 130 m; bats from 170 m;
+    toads from 210 m; goblins from 260 m. Each grows to its full share
+    over the next 150 m or so.
+  - **Special waves** every 60 m, as big as the distance makes them, in
+    their own order (`waves::Special::VALLEY`): a slime swarm (60 m: 6
+    small slimes), a rat nest (120 m: 6 rats, led by a big one), a wolf
+    pack (180 m: a leader and one more), a giant slime, a boar herd, a bat
+    cloud, a goblin band, a raid.
+- **Beasts of the valley** (`beast.rs`; demo `--beasts` lines up a wolf, a
+  rat, a boar and a toad, `--face R` turns them, `--hunt` lets them at
+  you). Each has a tell, and a sidestep after it beats the attack:
+  - **Rat**: a wolf in miniature, the gentlest of them. A short crouch, a
+    jump up at you with a nip (4), and back down. Teaches the wolf's leap.
+  - **Boar**: slow and tough. It hangs back ~5 m, paws the ground with its
+    head down (0.75 s), then charges in a straight line well past where you
+    stood (16). Between charges it backs off to line up the next.
+  - **Toad**: keeps 8 m off (backing away if you close in), swells its
+    throat (0.55 s), then lobs a glob of spit (`beast::Spit`, 9) that arcs
+    to where you were. Keep moving, or go and get it.
+- **Monster levels** (`bestiary.rs`): monsters are a level higher for every
+  25 m you've come (so what's ahead is always stronger), and has the player's six stats: each breed's own spread at
+  level 1, and its stats per level spread by its leaning. XP is its
+  breed's worth, a third more each level.
+
+  | Breed | Level 1 (STR DEX VIT END INT WIS) | Per level | Leans into | XP at level 1 |
+  |---|---|---|---|---|
+  | Slime | 8 8 3 10 10 10 (×size: VIT, +STR, −DEX) | 1.5 | VIT, END, STR | 1 × size |
+  | Rat | 6 15 2 6 10 10 | 1.0 | STR, DEX, VIT | 0.6 |
+  | Wolf | 10 14 5 8 10 10 (×size: STR, VIT) | 3.0 | STR, VIT, DEX | 2 × size |
+  | Boar | 12 8 8 12 10 10 (×size: STR, VIT) | 2.5 | STR, VIT, END | 3 × size |
+  | Bat | 6 18 1 6 10 10 | 2.0 | STR, DEX, VIT | 1 |
+  | Toad | 9 9 4 8 10 10 | 2.0 | STR, VIT, DEX, END | 2 |
+  | Goblin | 9 13 5 9 10 10 | 2.5 | STR, VIT, END, DEX | 3 |
+  | Hero | 12 10 12 10 10 10 | 3.5 | STR, VIT, END, INT | 8 |
+
+  Aim at a monster to see its breed, level and health under the crosshair;
+  the top line says what level they are where you stand.
+- **Experience**: whatever dies leaves a glowing mote worth what its breed
+  and level are worth (an elite 5×). Near enough (2.5 m, more with WIS) and motes fly to
+  you; motes dropped together merge.
+- **Levels**: each brings three of the six stats to choose from, +3 each
+  (the world stops; each card says what it changes, now → after). VIT
+  heals what it adds.
+- **Gear**: elites drop armour or a charm, the tier rising with time (bark,
+  hide, stone, iron); heroes drop what they wore. It's worn at once if it
+  beats what's in its slot, else kept (Tab).
+- **Off-screen threats**: red marks round the crosshair for what's close to
+  the sides and behind; yellow ones where a blow came from.
+- **Death** shows the run's summary; click or R to start again (Backspace
+  gives up). Nothing is gathered from the world in this game (building and
+  crafting are idle, not gone).
+- **Demo flags**: `--z -M` (start M m up the valley, where monsters are
+  that much stronger), `--time S` (S s into the run), `--level N` (N levels
+  to
+  choose for at once), `--autopick` (take the first card, restart on death:
+  unattended runs), `--bot` (face the nearest foe and slash at it, printing
+  the run's progress and frame times).
+
 ## Inventory
 
 `inventory.rs`: what a wielder carries (`Inventory`, a component: the player has one).
@@ -323,20 +405,24 @@ The game: you are a dungeon Core, played mostly through its Avatar (see
 
 ## Stats and health
 
-`stats.rs` gives the player and creatures three stats (10 is average, where
-every multiplier is 1):
+`stats.rs` gives the player and creatures six stats (10 is average, where
+every multiplier is 1; `Stats::new` sets STR, DEX and VIT and leaves the
+rest average):
 
 | Stat | Effect | Per point |
 |---|---|---|
 | **STR** | damage dealt (`Stats::might`), size and depth of weapon marks in terrain and trees (`Stats::carve`) | +7% damage, +4% mark size |
 | **DEX** | movement speed (`Stats::speed`), jump takeoff (`Stats::jump`) | +3% speed, +2% takeoff (~4% height) |
 | **VIT** | max health (`Stats::max_health`) | 10 health |
+| **END** | natural armour, soaking blows like worn armour (`Stats::armor`), and health regained a second (`Stats::regen`) | 2 armour, 0.2 health/s (above 10) |
+| **INT** | how far blows reach: a slash's or punch's force, a spear's thrust, an arrow's flight (`Stats::extent`) | +4% reach |
+| **WIS** | experience gained and how far off experience comes to you, in the survivors game (`Stats::learning`, `Stats::pickup`) | +5% XP, +8% pickup range |
 
 How stats reach the game:
 - **No special cases:** `apply_stats` feeds stats into what already exists
   every frame:
-  - `Combat::power` and `Combat::carve` (the player's resource, and each
-    armed human's own)
+  - `Combat::power`, `Combat::carve` and `Combat::extent` (the player's
+    resource, and each armed human's own)
   - `FirstPerson::speed_scale` and `jump_scale`
   - `Creature::agility`
   - `Health::max`, which keeps the same share of health when VIT changes
@@ -351,8 +437,9 @@ How stats reach the game:
     colors (`debris::Burst`).
   - The demo respawns the player at the spawn point, healed.
 
-**STR projects the slash.** A sword's reach is its length × `carve`
-(`Combat::reach`): 1 m at STR 10, 1.4 m at STR 20, 4.6 m at STR 100.
+**INT projects the slash.** A sword's reach is its length × `extent`
+(`Combat::reach`): 1 m at INT 10, 1.4 m at INT 20, 4.6 m at INT 100. STR
+makes the same slash hit harder and carve a wider, deeper groove.
 - **Aim ray:** while gripped, the slash's force flies out along the line
   from the eye through the hand dot (`Combat::aim_ray`), so it lands where
   the dot is on screen. The demo keeps `Combat::dot_scale` matched to
@@ -385,9 +472,13 @@ How stats reach the game:
 - **Aim ring:** `aim_marker` draws a ring where the aim ray meets a
   surface within range, at the groove's full width, fainter as the force
   weakens.
-- **Force:** `slash_trails` throws white motes (`debris::Streak`) from the
-  steel's tip out along the aim ray; they stop at the first surface: faint
-  sparks at average STR, a broad wave when strong.
+- **Force:** `slash_trails` draws one thin white line a slash
+  (`SlashTrail`, one a grip) along the whole way it sweeps, where the force
+  lands (the first surface the aim ray meets, or its range, so it shows
+  how far INT reaches). Each bit shows once the force has flown there from
+  the steel's tip and stays while the slash goes on (up to half a
+  second); once the slash ends the line thins away, oldest end first. Drawn
+  facing the camera, pointed at both ends; thicker with STR.
 - **Spray:** every carve queues the material it cut away
   (`Terrain::carved`). It bursts out as particles in its own colors, so a
   big crater throws a spray of dirt and grass, and a dig does too.
@@ -413,9 +504,9 @@ like the spear (`fists_step`):
     0.8×, just past the fist). A backhand is the same blow; only the
     fist's path differs (it crosses the body first, then sweeps out). A dot
     pulled up or down is a hook in that direction.
-- **Reach:** from `FIST_REACH` 0.9 m from the eye at STR 10, so you have to
-  be right in front of the target. STR projects it like a slash
-  (×`carve`), then it fades over 0.2 m + 0.3 × reach.
+- **Reach:** from `FIST_REACH` 0.9 m from the eye at INT 10, so you have to
+  be right in front of the target. INT projects it like a slash
+  (×`extent`), then it fades over 0.2 m + 0.3 × reach.
 - **Body:** both arms reach their fists (`fist_pose`, `solve_arm_to`), and a
   punch turns that shoulder into it.
 
@@ -434,7 +525,7 @@ samples, so the carve path is built for it:
   systems for `--bench-slash`; they cost one atomic load when off.
 
 Who has what:
-- **Player:** the demo's `--str/--dex/--vit N` flags. The HUD shows a health
+- **Player:** the demo's `--str/--dex/--vit/--end/--int/--wis N` flags. The HUD shows a health
   bar (flashing when hit) and the stats.
 - **Villagers:** average stats (100 health).
 - **Armed villagers:** STR 13, DEX 10, VIT 12.

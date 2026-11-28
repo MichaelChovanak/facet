@@ -1,0 +1,23 @@
+{
+  "source": "lizardfolk-female_geometry_21_v07.glb",
+  "source_sha256": "58baa7c8677b36d87064923ac62354c09ce49e98ec08e3f60de76530203df8c5",
+  "table_sha256": "6319e5dc9adabaadfaf030321df17a265edb7ffc008f534aff5caee58151c1a4",
+  "method": "Python geometry port of Facet mesher::march, float density, interpolation 1; no dissolve",
+  "variants": {
+    "040mm_sdf": {
+      "cell_m": 0.04,
+      "mode": "sdf",
+      "grid_samples": [
+        29,
+        55,
+        51
+      ],
+      "sample_count": 81345,
+      "unique_vertices": 2956,
+      "triangles": 5902,
+      "odd_ray_lines": 0,
+      "degenerate_triangles_skipped_as_engine": 6,
+      "seconds_including_field": 0.8923346996307373
+    }
+  }
+}

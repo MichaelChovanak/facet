@@ -27,6 +27,7 @@
 //! - `lowpoly`    faceted mesh-building toolkit
 //! - `combat`     sword / spear / bow steered by a mouse-driven hand (from ABYSS)
 //! - `armed`      humans wielding the same weapons, driven by a small brain
+//! - `bestiary`   monster levels: each breed's stats at level 1 and how they grow
 //! - `trees`      procedural trees grown into the density field (`Forest` generator)
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
 //! - `flash`      struck bodies flash white
@@ -36,11 +37,13 @@
 //! - `dungeon`    the dungeon Core: carried or seated, its Domain, absorbing deaths, mobs
 //! - `raid`       heroes come to steal the Core
 //! - `waves`      the horde: ever more wild things, and special waves
+//! - `survivors`  the survivors game: you alone against the horde, levelling up as you go
 //! - `profile`    wall-clock scopes for benchmarks
 //! - `settlement` opt-in social simulation: residents, beliefs, council, budgeted reasoning
 
 pub mod armed;
 pub mod atmosphere;
+pub mod bestiary;
 pub mod beast;
 pub mod combat;
 pub mod creature;
@@ -66,6 +69,7 @@ pub mod settlement;
 pub mod slash;
 pub mod slime;
 pub mod stats;
+pub mod survivors;
 mod tables;
 pub mod terrain;
 pub mod trees;
@@ -87,8 +91,9 @@ pub use trees::{Forest, TreeConfig};
 
 /// Which game runs on the engine. The engine plugins (terrain, player,
 /// creatures, combat, stats, inventory) are shared; the game decides what
-/// else is added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// else is added. Inserted as a resource, for the shared systems that
+/// behave differently in one game (gathering is off in `Survivors`).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Gameplay {
     /// The default: the dungeon Core, raids and the horde.
     #[default]
@@ -97,6 +102,22 @@ pub enum Gameplay {
     /// `settlement::SettlementPlugin` yourself). Terrain edits are locked
     /// (`Terrain::locked`) until settlement saves can hold them.
     Settlement,
+    /// Survivors: no Core; the horde comes for you, nonstop, and you level
+    /// up from what you kill (`survivors`). Nothing is gathered from the
+    /// world (building and crafting are idle, not gone).
+    Survivors,
+}
+
+impl Gameplay {
+    /// Breaking the world fills your inventory (not in `Survivors`).
+    pub fn gathers(self) -> bool {
+        self != Gameplay::Survivors
+    }
+}
+
+/// Run condition: this game gathers (true if no `Gameplay` was inserted).
+pub fn gathering(g: Option<Res<Gameplay>>) -> bool {
+    g.is_none_or(|g| g.gathers())
 }
 
 /// Everything: terrain streaming, the first-person controller and atmosphere.
@@ -138,13 +159,17 @@ impl Plugin for FacetPlugin {
             stats::StatsPlugin,
             inventory::InventoryPlugin,
         ))
-        .add_plugins((flash::FlashPlugin, model::ModelPlugin));
+        .add_plugins((flash::FlashPlugin, model::ModelPlugin, bestiary::BestiaryPlugin))
+        .insert_resource(self.gameplay);
         match self.gameplay {
             Gameplay::DungeonCore => {
                 app.add_plugins((dungeon::DungeonPlugin, raid::RaidPlugin, waves::WavesPlugin));
             }
             Gameplay::Settlement => {
                 app.add_systems(Startup, |mut terrain: ResMut<Terrain>| terrain.locked = true);
+            }
+            Gameplay::Survivors => {
+                app.add_plugins((raid::RaidPlugin, waves::WavesPlugin, survivors::SurvivorsPlugin));
             }
         }
     }

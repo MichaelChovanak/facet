@@ -1,0 +1,22 @@
+{
+  "lizardfolk-marching-grid-025mm_sdf_v01.glb": {
+    "geometries": 1,
+    "exported_triangles": 15209
+  },
+  "lizardfolk-marching-grid-035mm_sdf_v01.glb": {
+    "geometries": 1,
+    "exported_triangles": 7670
+  },
+  "lizardfolk-marching-grid-050mm_binary_v01.glb": {
+    "geometries": 1,
+    "exported_triangles": 3680
+  },
+  "lizardfolk-marching-grid-050mm_sdf_v01.glb": {
+    "geometries": 1,
+    "exported_triangles": 3672
+  },
+  "lizardfolk-marching-grid-070mm_sdf_v01.glb": {
+    "geometries": 1,
+    "exported_triangles": 1786
+  }
+}

@@ -18,6 +18,11 @@
 //! release to thrust. Bow: hold LMB and flick the mouse to pull the string
 //! (it tugs back toward center), release at the peak to shoot.
 //!
+//! --survivors: the survivors game instead (see `survivors_ui`): no Core;
+//! fight your way up a mountain valley (ahead, -Z) against the horde coming
+//! down it, levelling up from what you kill.
+//! You start with a sword (1), spear (2), bow (3) and your fists (4).
+//!
 //! Dev flags: --kit (start with every weapon and plenty of each material),
 //! --slot N (start with hotbar slot N in hand), --seat (the Core starts seated ahead),
 //! --seed N, --flat (flat test world), --voxel SIZE, --interp 0..1, --shot PATH [--yaw R --pitch R] (screenshot once the
@@ -39,12 +44,26 @@ use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, Fi
 mod dungeon_ui;
 mod inventory_ui;
 mod settlement;
+mod survivors_ui;
 
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
 
 fn arg<T: std::str::FromStr>(name: &str) -> Option<T> {
     std::env::args().skip_while(|a| a != name).nth(1).and_then(|s| s.parse().ok())
+}
+
+/// --survivors: the survivors game (`facet::survivors`).
+fn survivors() -> bool {
+    std::env::args().any(|a| a == "--survivors")
+}
+
+/// Where the player starts (and comes back to): --x / --z, or the origin.
+/// In survivors, mid-valley wherever --z puts you (--z -300: 300 m up it).
+fn spawn_xz() -> Vec2 {
+    let z = arg("--z").unwrap_or(0.0);
+    let x = arg("--x").unwrap_or(if survivors() { facet::generate::valley_center(z) } else { 0.0 });
+    Vec2::new(x, z)
 }
 
 fn main() {
@@ -105,6 +124,8 @@ fn main() {
         .add_systems(PostStartup, spawn_models);
     if settlement.enabled {
         settlement::install(&mut app, &settlement);
+    } else if survivors() {
+        app.add_plugins(survivors_ui::SurvivorsUiPlugin);
     } else {
         app.add_plugins(dungeon_ui::DungeonUiPlugin).add_systems(Startup, spawn_water).add_systems(PostStartup, spawn_creatures);
     }
@@ -150,6 +171,13 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
         // Settlement mode: a small flat map, no Core, raids or waves.
         let mut p = FacetPlugin::new(facet::generate::Flat { height: settlement::scene::GROUND });
         p.gameplay = facet::Gameplay::Settlement;
+        p
+    } else if survivors() {
+        // Survivors: a mountain valley up -Z, open woods (half the trees) on
+        // its floor, a clearing at the spawn.
+        let trees = TreeConfig { seed, density: arg("--trees").unwrap_or(0.5), clearings: vec![(spawn_xz(), 10.0)], shore: SEA_LEVEL + 0.3, ..TreeConfig::default() };
+        let mut p = FacetPlugin::new(Forest::new(facet::generate::Valley::new(seed), trees));
+        p.gameplay = facet::Gameplay::Survivors;
         p
     } else if std::env::args().any(|a| a == "--flat") || arg::<String>("--model").is_some() {
         FacetPlugin::new(facet::generate::Flat { height: 2.2 })
@@ -377,6 +405,7 @@ fn auto_shot(
     mut commands: Commands,
     time: Res<Time>,
     mut shot: ResMut<AutoShot>,
+    real: Res<Time<Real>>,
     mut players: Query<(&mut FirstPerson, &Transform)>,
     mut terrain: ResMut<Terrain>,
     mut exit: MessageWriter<AppExit>,
@@ -385,7 +414,8 @@ fn auto_shot(
     mut combat: ResMut<facet::combat::Combat>,
 ) {
     let Some((mut fp, body)) = players.iter_mut().find(|(p, _)| p.placed) else { return };
-    shot.timer += time.delta_secs();
+    // (Real time: a paused game, a level's cards up, still gets its shot.)
+    shot.timer += real.delta_secs();
     // --stamp: build a few cubes ahead of the camera to eyeball the brush.
     if !*stamped && shot.timer > 1.0 && std::env::args().any(|a| a == "--stamp") {
         let eye = body.translation + Vec3::Y * fp.eye_height();
@@ -503,7 +533,8 @@ fn auto_shot(
 fn respawn(mut died: MessageReader<Died>, mut players: Query<(&mut FirstPerson, &mut Transform, &mut Health)>) {
     for d in died.read() {
         let Ok((mut fp, mut tf, mut h)) = players.get_mut(d.entity) else { continue };
-        tf.translation = Vec3::new(arg("--x").unwrap_or(0.0), 120.0, arg("--z").unwrap_or(0.0));
+        let at = spawn_xz();
+        tf.translation = Vec3::new(at.x, 120.0, at.y);
         fp.velocity = Vec3::ZERO;
         fp.placed = false;
         *h = Health::full(h.max);
@@ -523,9 +554,16 @@ fn starting_kit() -> Inventory {
         }
         inv.hotbar = [None, Some(Item::WoodenSword), Some(Item::Stone), None];
     }
+    // Survivors: a weapon a slot, and fists.
+    if survivors() {
+        for item in [Item::Sword, Item::Spear, Item::Bow] {
+            inv.add(item, 1);
+        }
+        inv.hotbar = [Some(Item::Sword), Some(Item::Spear), Some(Item::Bow), None];
+    }
     // The dungeon Core: yours to carry until you seat it (not in the
-    // settlement, which has none).
-    if !settlement::enabled() {
+    // settlement or survivors, which have none).
+    if !settlement::enabled() && !survivors() {
         inv.add(Item::Core, 1);
         inv.assign(HOTBAR - 1, Some(Item::Core));
     }
@@ -542,10 +580,10 @@ fn spawn_player(mut commands: Commands) {
         third_person: std::env::args().any(|a| a == "--third"),
         ..default()
     };
-    let x = arg("--x").unwrap_or(0.0);
-    let z = arg("--z").unwrap_or(0.0);
-    // --str / --dex / --vit N: the player's stats (10 is average).
-    let stats = Stats::new(arg("--str").unwrap_or(10), arg("--dex").unwrap_or(10), arg("--vit").unwrap_or(10));
+    let Vec2 { x, y: z } = spawn_xz();
+    // --str / --dex / --vit / --end / --int / --wis N: the player's stats
+    // (10 is average).
+    let stats = Stats::all(["--str", "--dex", "--vit", "--end", "--int", "--wis"].map(|s| arg(s).unwrap_or(10)));
     commands
         .spawn((Name::new("player"), fp, Transform::from_xyz(x, 120.0, z), stats, Health::full(stats.max_health()), starting_kit()))
         .with_children(|p| {
@@ -602,6 +640,7 @@ fn spawn_creatures(
     mut meshes: ResMut<Assets<Mesh>>,
     humans: Res<facet::human::HumanAssets>,
     slimes: Res<facet::slime::SlimeAssets>,
+    beasts: Res<facet::beast::BeastAssets>,
 ) {
     let x0 = arg("--x").unwrap_or(0.0);
     let z0 = arg("--z").unwrap_or(0.0);
@@ -691,6 +730,36 @@ fn spawn_creatures(
             c.yaw = std::f32::consts::PI + arg("--face").unwrap_or(0.0);
             c.pause = 1e9;
             commands.entity(e).insert(c);
+        }
+        return;
+    }
+    // --beasts: the beasts in a row facing the camera, standing still (for
+    // screenshots; --face R turns them; --hunt: and coming for you).
+    if std::env::args().any(|a| a == "--beasts") {
+        use facet::beast::{Beast, spawn_boar, spawn_rat, spawn_toad, spawn_wolf};
+        let hunt = std::env::args().any(|a| a == "--hunt");
+        let dist = arg("--dist").unwrap_or(4.5);
+        // (--face R turns them, radians.)
+        let face = arg("--face").unwrap_or(0.0);
+        let row: [(f32, Entity); 4] = [
+            (-2.4, spawn_wolf(&mut commands, &mut meshes, &beasts, Vec3::new(x0 - 2.4, 60.0, z0 - dist), 1.0, 11, false)),
+            (-0.9, spawn_rat(&mut commands, &mut meshes, &beasts, Vec3::new(x0 - 0.9, 60.0, z0 - dist), 1.0, 12)),
+            (0.6, spawn_boar(&mut commands, &mut meshes, &beasts, Vec3::new(x0 + 0.6, 60.0, z0 - dist), 1.0, 13)),
+            (2.3, spawn_toad(&mut commands, &mut meshes, &beasts, Vec3::new(x0 + 2.3, 60.0, z0 - dist), 1.0, 14)),
+        ];
+        for (x, e) in row {
+            let home = Vec3::new(x0 + x, 0.0, z0 - dist);
+            commands.queue(move |world: &mut World| {
+                if let Some(mut c) = world.get_mut::<facet::creature::Creature>(e) {
+                    c.yaw = std::f32::consts::PI + face;
+                    c.pause = 1e9;
+                    c.home = home;
+                    c.wander_radius = 0.0;
+                }
+                if !hunt && let Some(mut b) = world.get_mut::<Beast>(e) {
+                    b.aggro = 0.0;
+                }
+            });
         }
         return;
     }
@@ -793,7 +862,7 @@ fn spawn_hud(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(12),
-                bottom: px(76),
+                bottom: px(96),
                 width: px(220),
                 height: px(12),
                 border: UiRect::all(px(1.5)),
@@ -1062,7 +1131,10 @@ fn update_hud(
     let Some((fp, tf, stats, health, inv)) = players.iter().next() else { return };
     let mut vitals = String::new();
     if let (Some(s), Some(h)) = (stats, health) {
-        vitals = format!("HP {:.0}/{:.0}   STR {}  DEX {}  VIT {}\n", h.current, h.max, s.strength, s.dexterity, s.vitality);
+        vitals = format!(
+            "HP {:.0}/{:.0}\nSTR {}  DEX {}  VIT {}  END {}  INT {}  WIS {}\n",
+            h.current, h.max, s.strength, s.dexterity, s.vitality, s.endurance, s.intelligence, s.wisdom
+        );
         if let Ok((mut node, mut color)) = fill.single_mut() {
             node.width = percent(h.fraction() * 100.0);
             // Flashes white when hit.

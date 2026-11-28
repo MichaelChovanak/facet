@@ -1,0 +1,13 @@
+{
+  "vertices": 2322,
+  "triangles": 4625,
+  "boundary_edges": 19,
+  "nonmanifold_edges": 0,
+  "watertight": false,
+  "consistent_winding": true,
+  "component_triangles": [
+    4593,
+    16,
+    16
+  ]
+}

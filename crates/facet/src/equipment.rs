@@ -152,7 +152,7 @@ impl Stats {
     /// These stats with `bonus` added (never below 1).
     pub fn with(self, bonus: Bonus) -> Stats {
         let add = |v: u32, d: i32| (v as i32 + d).max(1) as u32;
-        Stats::new(add(self.strength, bonus.strength), add(self.dexterity, bonus.dexterity), add(self.vitality, bonus.vitality))
+        Stats { strength: add(self.strength, bonus.strength), dexterity: add(self.dexterity, bonus.dexterity), vitality: add(self.vitality, bonus.vitality), ..self }
     }
 }
 

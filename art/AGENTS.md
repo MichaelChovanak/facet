@@ -16,6 +16,10 @@ images only, never models.
 - **Write only inside `art/`.** Never edit Rust code, `Cargo.*`, `assets/`,
   or anything else outside this folder. Promoting a finished model into
   `assets/models/` is done by the owner or Claude Code.
+- **Keep Blender files local.** Never commit `.blend` working files or
+  automatic backups (`.blend1`, `.blend2`, etc.), and never force-add them.
+  Keep saving these files for editing; commit build scripts, `.glb` exports,
+  reference images, previews, and notes.
 - **Read anything in the repo** for context. The most useful files:
   - `art/STYLE.md`: the art direction. Read it first, every time.
   - `../assets/models/README.md`: **the model contract**. Read it before
@@ -42,7 +46,7 @@ art/
     notes.md             notes for the modeler and for whoever animates it
     model/               (models only)
       build.py           the script that builds the model from nothing
-      <subject>.blend    what build.py made, saved (hand edits allowed; see below)
+      <subject>.blend    local only, never committed (hand edits allowed; see below)
       <subject>.glb      the export the engine loads
       <subject>_model-<view>_v<NN>.png   preview renders
   subjects/_template/    copy this to start a new subject (its model/build.py is a rigged mannequin)

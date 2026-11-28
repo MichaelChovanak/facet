@@ -155,11 +155,13 @@ impl Species {
         self != Species::Human
     }
 
-    /// What a beast of this kind is.
-    pub fn of_beast(kind: crate::beast::BeastKind) -> Species {
+    /// What a beast of this kind is (None: one the Core can't grow, from
+    /// the survivors' valley).
+    pub fn of_beast(kind: crate::beast::BeastKind) -> Option<Species> {
         match kind {
-            crate::beast::BeastKind::Wolf => Species::Wolf,
-            crate::beast::BeastKind::Bat => Species::Bat,
+            crate::beast::BeastKind::Wolf => Some(Species::Wolf),
+            crate::beast::BeastKind::Bat => Some(Species::Bat),
+            crate::beast::BeastKind::Rat | crate::beast::BeastKind::Boar | crate::beast::BeastKind::Toad => None,
         }
     }
 }
@@ -649,7 +651,7 @@ fn absorb(
         } else if goblins.get(d.entity).is_ok() {
             (Species::Goblin, 16.0)
         } else if let Ok(b) = beasts.get(d.entity) {
-            let s = Species::of_beast(b.kind);
+            let Some(s) = Species::of_beast(b.kind) else { continue };
             (s, if s == Species::Wolf { 15.0 * b.size } else { 6.0 })
         } else if humans.get(d.entity).is_ok() {
             (Species::Human, 20.0)
@@ -961,7 +963,7 @@ mod tests {
     fn a_fallen_mob_gives_most_of_its_cost_back_and_grows_again() {
         let (mut app, _) = world(true);
         app.world_mut().insert_resource(SlimeAssets { jelly: Handle::default(), mob_jelly: Handle::default(), core: Handle::default() });
-        app.world_mut().insert_resource(crate::beast::BeastAssets { material: Handle::default(), mob_material: Handle::default() });
+        app.world_mut().insert_resource(crate::beast::BeastAssets { material: Handle::default(), mob_material: Handle::default(), spit_mesh: Handle::default(), spit_material: Handle::default() });
         {
             let mut e = app.world_mut().resource_mut::<Essence>();
             for _ in 0..Species::Slime.imprint_after() {

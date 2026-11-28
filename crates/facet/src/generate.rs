@@ -195,6 +195,128 @@ impl Generator for Flat {
     }
 }
 
+/// A long mountain valley running up -Z from the origin (the way you face
+/// at the spawn): a gently rolling floor about `2 x VALLEY_HALF_WIDTH` m
+/// across, winding left and right ([`valley_center`]), between rock walls
+/// too steep to walk up (~70 degrees) that rise to ridges 35-55 m above the
+/// floor, and on up more gently behind. No caves. Trees grow on the floor
+/// and up on the ridges, not on the walls.
+pub struct Valley {
+    floor: Fbm<Perlin>,
+    walls: Fbm<Perlin>,
+    rock: Fbm<Perlin>,
+    ridges: RidgedMulti<Perlin>,
+}
+
+/// Half the valley floor's width (m), give or take a few.
+pub const VALLEY_HALF_WIDTH: f32 = 16.0;
+/// The valley floor's height (m), give or take a meter or two: high enough
+/// for broadleaf and pine (palms grow near the shore).
+pub const VALLEY_FLOOR: f32 = 18.0;
+/// Above this (m) the mountains are snow.
+const VALLEY_SNOW: f32 = 66.0;
+/// How steeply the walls rise from the floor (m up per m across: ~70 degrees).
+const WALL_SLOPE: f32 = 2.7;
+
+/// The x (m) of the valley floor's middle at `z`: it winds gently either
+/// way (0 at the origin).
+pub fn valley_center(z: f32) -> f32 {
+    18.0 * (z * 0.011).sin() + 7.0 * ((z * 0.029 + 1.3).sin() - 1.3f32.sin())
+}
+
+impl Valley {
+    pub fn new(seed: u32) -> Self {
+        Self {
+            floor: Fbm::<Perlin>::new(seed).set_octaves(3).set_frequency(0.03),
+            walls: Fbm::<Perlin>::new(seed.wrapping_add(1)).set_octaves(3).set_frequency(0.02),
+            rock: Fbm::<Perlin>::new(seed.wrapping_add(2)).set_octaves(2).set_frequency(0.12),
+            ridges: RidgedMulti::<Perlin>::new(seed.wrapping_add(3)).set_octaves(3).set_frequency(0.008),
+        }
+    }
+
+    /// How far into a wall (m) world (x, z) lies: negative on the floor,
+    /// and the ridge height there.
+    fn into_wall(&self, x: f32, z: f32) -> (f32, f32) {
+        let off = x - valley_center(z);
+        // Each side's edge wanders on its own.
+        let side = if off < 0.0 { -7.0 } else { 7.0 };
+        let half = VALLEY_HALF_WIDTH + 4.0 * self.walls.get([z as f64, side]) as f32;
+        let ridge = 35.0 + 20.0 * (self.ridges.get([x as f64, z as f64]) as f32 * 0.5 + 0.5).clamp(0.0, 1.0);
+        (off.abs() - half, ridge)
+    }
+
+    /// Surface height (m) of the column at world (x, z).
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let (t, ridge) = self.into_wall(x, z);
+        let floor = VALLEY_FLOOR + 1.5 * self.floor.get([x as f64, z as f64]) as f32 + smoothstep(-6.0, 0.0, t);
+        if t <= 0.0 {
+            return floor;
+        }
+        // A cliff rising at WALL_SLOPE all the way up to a rounded lip at the
+        // ridge (a soft min over a few meters), then on up gently behind it;
+        // broken up by rock facets.
+        let k = 3.0;
+        let cliff = -k * ((-t * WALL_SLOPE / k).exp() + (-ridge / k).exp()).ln();
+        let behind = (0.25 * (t - ridge / WALL_SLOPE)).clamp(0.0, 30.0);
+        let rough = 1.5 * self.rock.get([x as f64, z as f64]) as f32 * smoothstep(0.0, 3.0, t);
+        floor + cliff + behind + rough
+    }
+}
+
+impl Generator for Valley {
+    fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData {
+        let origin = chunk_origin(chunk).as_vec3() * voxel;
+        let range = DENSITY_RANGE * voxel;
+        let mut columns = [(0.0f32, false); SAMPLES * SAMPLES];
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for lz in 0..SAMPLES {
+            for lx in 0..SAMPLES {
+                let (x, z) = (origin.x + lx as f32 * voxel, origin.z + lz as f32 * voxel);
+                let h = self.height(x, z);
+                columns[lx + lz * SAMPLES] = (h, self.into_wall(x, z).0 > 0.0);
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+        let y0 = origin.y;
+        if y0 > hi + range {
+            return ChunkData::air();
+        }
+        if y0 + (CHUNK as f32) * voxel < lo - range {
+            return ChunkData::Uniform { density: i8::MAX, material: mat::STONE };
+        }
+        let mut dense = Dense::new(vec![0; SAMPLES3], vec![AIR; SAMPLES3]);
+        for ly in 0..SAMPLES {
+            let y = y0 + ly as f32 * voxel;
+            for lz in 0..SAMPLES {
+                for lx in 0..SAMPLES {
+                    let (h, wall) = columns[lx + lz * SAMPLES];
+                    let depth = h - y;
+                    let i = sample_index(IVec3::new(lx as i32, ly as i32, lz as i32));
+                    dense.density[i] = quantize(depth / voxel);
+                    dense.material[i] = if h > VALLEY_SNOW {
+                        mat::SNOW
+                    } else if wall || depth > 4.0 {
+                        mat::STONE
+                    } else {
+                        mat::SOIL
+                    };
+                }
+            }
+        }
+        ChunkData::Dense(Box::new(dense)).compact()
+    }
+
+    fn ground(&self, x: f32, z: f32) -> Option<(f32, MaterialId)> {
+        let (t, ridge) = self.into_wall(x, z);
+        // On the floor, or up behind the ridge (not on the cliff).
+        (t < -1.5 || t > 2.0 * ridge / WALL_SLOPE).then(|| {
+            let h = self.height(x, z);
+            (h, if h > VALLEY_SNOW { mat::SNOW } else { mat::SOIL })
+        })
+    }
+}
+
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -252,6 +374,41 @@ mod tests {
             }
             eprintln!("voxel {voxel}: {columns} columns, {caves} under a roof, {} paper-thin", thin.len());
             assert!(thin.is_empty(), "voxel {voxel}: {} paper-thin cave roofs, e.g. at {:?}", thin.len(), &thin[..thin.len().min(5)]);
+        }
+    }
+
+    /// The valley: a floor you can walk along up -Z, and walls either side
+    /// too steep to walk up (the player walks slopes with normal.y > 0.6).
+    #[test]
+    fn the_valley_is_walkable_along_and_walled_in_either_side() {
+        let v = Valley::new(7);
+        let slope = |x: f32, z: f32| {
+            let e = 0.25;
+            let g = Vec3::new(v.height(x + e, z) - v.height(x - e, z), 0.0, v.height(x, z + e) - v.height(x, z - e)) / (2.0 * e);
+            Vec3::new(-g.x, 1.0, -g.z).normalize().y
+        };
+        assert!(valley_center(0.0).abs() < 1e-4, "the spawn is mid-valley");
+        for k in 0..200 {
+            let z = -5.0 * k as f32;
+            let c = valley_center(z);
+            // Mid-floor: low, gentle, above the water.
+            let h = v.height(c, z);
+            assert!((h - VALLEY_FLOOR).abs() < 4.0, "floor at z {z}: {h}");
+            assert!(slope(c, z) > 0.8, "floor too steep at z {z}");
+            // Either side: walls rise far above it, and steeply.
+            for side in [-1.0, 1.0] {
+                let top = v.height(c + side * 45.0, z);
+                assert!(top > h + 25.0, "wall at z {z} side {side}: only {top}");
+                let (mut steep, mut wall) = (0, 0);
+                for d in 0..60 {
+                    let x = c + side * (14.0 + d as f32 * 0.5);
+                    if v.into_wall(x, z).0 > 1.0 && v.height(x, z) < h + 25.0 {
+                        wall += 1;
+                        steep += (slope(x, z) < 0.6) as usize;
+                    }
+                }
+                assert!(wall > 0 && steep * 10 >= wall * 9, "z {z} side {side}: only {steep} of {wall} wall samples too steep to walk");
+            }
         }
     }
 

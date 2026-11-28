@@ -1,0 +1,8 @@
+{
+  "vertices": 2956,
+  "triangles": 5902,
+  "boundary_edges": 14,
+  "nonmanifold_edges": 0,
+  "watertight": false,
+  "consistent_winding": true
+}

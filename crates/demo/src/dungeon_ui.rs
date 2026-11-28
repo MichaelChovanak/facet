@@ -631,6 +631,8 @@ fn notices(
             facet::waves::Special::Pack => format!("A wolf pack! {} wolves, led by a big one.", w.count),
             facet::waves::Special::Bats => format!("A cloud of {} bats!", w.count),
             facet::waves::Special::Goblins => format!("A goblin band! {} goblins come to smash the Core.", w.count),
+            facet::waves::Special::Rats => format!("A rat nest! {} rats, led by a big one.", w.count),
+            facet::waves::Special::Boars => format!("A boar herd! {} boars, led by a big one. Step aside when they charge.", w.count),
         };
         notices.banner = Some((text, 3.0));
     }

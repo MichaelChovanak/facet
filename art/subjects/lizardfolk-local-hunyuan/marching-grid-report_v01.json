@@ -1,0 +1,83 @@
+{
+  "source": "lizardfolk-female_geometry_21_v07.glb",
+  "source_sha256": "58baa7c8677b36d87064923ac62354c09ce49e98ec08e3f60de76530203df8c5",
+  "table_sha256": "6319e5dc9adabaadfaf030321df17a265edb7ffc008f534aff5caee58151c1a4",
+  "method": "Python geometry port of Facet mesher::march, float density, interpolation 1; no dissolve",
+  "variants": {
+    "025mm_sdf": {
+      "cell_m": 0.025,
+      "mode": "sdf",
+      "grid_samples": [
+        42,
+        85,
+        78
+      ],
+      "sample_count": 278460,
+      "unique_vertices": 7622,
+      "triangles": 15209,
+      "odd_ray_lines": 0,
+      "degenerate_triangles_skipped_as_engine": 31,
+      "seconds_including_field": 3.041611671447754
+    },
+    "035mm_sdf": {
+      "cell_m": 0.035,
+      "mode": "sdf",
+      "grid_samples": [
+        32,
+        63,
+        57
+      ],
+      "sample_count": 114912,
+      "unique_vertices": 3850,
+      "triangles": 7670,
+      "odd_ray_lines": 0,
+      "degenerate_triangles_skipped_as_engine": 26,
+      "seconds_including_field": 1.3230113983154297
+    },
+    "050mm_sdf": {
+      "cell_m": 0.05,
+      "mode": "sdf",
+      "grid_samples": [
+        24,
+        45,
+        42
+      ],
+      "sample_count": 45360,
+      "unique_vertices": 1846,
+      "triangles": 3672,
+      "odd_ray_lines": 0,
+      "degenerate_triangles_skipped_as_engine": 8,
+      "seconds_including_field": 0.5535404682159424
+    },
+    "050mm_binary": {
+      "cell_m": 0.05,
+      "mode": "binary",
+      "grid_samples": [
+        24,
+        45,
+        42
+      ],
+      "sample_count": 45360,
+      "unique_vertices": 1846,
+      "triangles": 3680,
+      "odd_ray_lines": 0,
+      "degenerate_triangles_skipped_as_engine": 0,
+      "seconds_including_field": 0.6710443496704102
+    },
+    "070mm_sdf": {
+      "cell_m": 0.07,
+      "mode": "sdf",
+      "grid_samples": [
+        19,
+        35,
+        31
+      ],
+      "sample_count": 20615,
+      "unique_vertices": 900,
+      "triangles": 1786,
+      "odd_ray_lines": 0,
+      "degenerate_triangles_skipped_as_engine": 2,
+      "seconds_including_field": 0.25859689712524414
+    }
+  }
+}

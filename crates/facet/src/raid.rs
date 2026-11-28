@@ -12,6 +12,10 @@
 //!   where it fell (`Core::loose`: pick it up again). If the thief gets
 //!   `ESCAPE_DISTANCE` away, the Core is lost ([`CoreShattered`]).
 //!
+//! With no Core at all (the survivors game), heroes set out from round the
+//! player (or up the valley ahead, when the horde comes from there:
+//! `waves::Spawn::Valley`) and simply hunt them down.
+//!
 //! What happens is reported as [`RaidNews`] for the game to show.
 
 use bevy::prelude::*;
@@ -73,6 +77,7 @@ impl Plugin for RaidPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<CallRaid>()
             .add_message::<RaidNews>()
+            .add_message::<CoreShattered>()
             .add_systems(Update, (send_raid, march).chain().before(crate::armed::think_and_strike))
             .add_systems(PostUpdate, drop_core.after(DamageSet).before(crate::human::fall_apart));
     }
@@ -85,10 +90,15 @@ fn send_raid(
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Option<Res<HumanAssets>>,
     cores: Query<&Transform, With<Core>>,
+    players: Query<&Transform, (With<FirstPerson>, Without<Core>)>,
+    waves: Option<Res<crate::waves::Waves>>,
+    terrain: Res<Terrain>,
     mut news: MessageWriter<RaidNews>,
     mut n: Local<u32>,
 ) {
-    let (Some(assets), Ok(core)) = (assets, cores.single()) else { return };
+    let Some(assets) = assets else { return };
+    // (No Core: they come for the player.)
+    let Some(center) = cores.single().ok().or(players.iter().next()).map(|t| t.translation) else { return };
     for call in calls.read() {
         *n += 1;
         let mut rng = Rng(n.wrapping_mul(2_654_435_761) | 1);
@@ -97,7 +107,14 @@ fn send_raid(
         let side = Vec3::new(-out.z, 0.0, out.x);
         for i in 0..call.heroes {
             let spread = (i as f32 - (call.heroes as f32 - 1.0) * 0.5) * 2.5;
-            let at = core.translation + out * (RAID_DISTANCE + rng.range(0.0, 4.0)) + side * spread;
+            let mut at = center + out * (RAID_DISTANCE + rng.range(0.0, 4.0)) + side * spread;
+            // Up the valley: abreast across the floor, ahead, on the ground.
+            if waves.as_ref().is_some_and(|w| w.crowd.spawn == crate::waves::Spawn::Valley) {
+                let across = (spread / (2.5 * call.heroes as f32)).clamp(-1.0, 1.0) * std::f32::consts::FRAC_PI_2;
+                at = crate::waves::Spawn::Valley.place(center, across, RAID_DISTANCE, &terrain).0;
+            }
+            // Paced by distance: as strong as how far you've come.
+            let level = waves.as_ref().filter(|w| w.crowd.pace == crate::waves::Pace::Distance).map(|w| crate::waves::level_at(w.depth));
             let seed = 900 + *n * 31 + i as u32;
             let look = HumanLook::random(&mut rng).with_headgear(Headgear::KnightHelm);
             let e = crate::human::spawn_human(&mut commands, &mut meshes, &assets, at, look, 0.0, seed);
@@ -113,6 +130,9 @@ fn send_raid(
             };
             let worn = Equipment::random(&mut rng, 0.6, tiers);
             commands.entity(e).insert((Raider { from: at, carrying: false }, stats, Health::full(stats.max_health()), worn));
+            if let Some(level) = level {
+                commands.entity(e).insert(crate::bestiary::Level { breed: crate::bestiary::Breed::Hero, level, size: 1.0 });
+            }
         }
         news.write(RaidNews::Coming(call.heroes));
     }
@@ -130,8 +150,19 @@ fn march(
     mut news: MessageWriter<RaidNews>,
     mut shattered: MessageWriter<CoreShattered>,
 ) {
-    let Ok(mut core) = cores.single_mut() else { return };
     let player = players.iter().next().map(|t| t.translation);
+    let Ok(mut core) = cores.single_mut() else {
+        // No Core: hunt the player down, through walls if need be.
+        for (_, _, mut armed, mut c, tf) in &mut raiders {
+            let here = tf.translation;
+            armed.hostile = true;
+            armed.goal = player;
+            c.speed = MARCH;
+            let to = player.map_or(Vec3::ZERO, |p| (p - here).with_y(0.0));
+            armed.breach = if to.length() > GRAB { terrain.raycast(here + Vec3::Y, to.normalize(), BREACH).map(|h| h.point) } else { None };
+        }
+        return;
+    };
     let thief = core.taken.and_then(|t| raiders.get(t).ok()).map(|r| r.4.translation);
     for (me, mut raider, mut armed, mut c, tf) in &mut raiders {
         armed.hostile = true;

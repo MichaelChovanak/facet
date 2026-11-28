@@ -401,13 +401,13 @@ fn bite(
 pub(crate) fn burst_dead(
     mut commands: Commands,
     mut died: MessageReader<Died>,
-    slimes: Query<(&Slime, &Creature, &Transform, Has<Mob>)>,
+    slimes: Query<(&Slime, &Creature, &Transform, Has<Mob>, Option<&crate::bestiary::Level>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<SlimeAssets>,
     mut bursts: MessageWriter<Burst>,
 ) {
     for d in died.read() {
-        let Ok((slime, c, tf, mob)) = slimes.get(d.entity) else { continue };
+        let Ok((slime, c, tf, mob, level)) = slimes.get(d.entity) else { continue };
         let push = d.hit.push_dir();
         bursts.write(slime_burst(tf.translation, slime.size));
         commands.entity(d.entity).despawn();
@@ -424,6 +424,10 @@ pub(crate) fn burst_dead(
                 kid.driven = true;
                 kid.knock = (side * sign * 2.5 + push * 1.5).with_y(0.0);
                 commands.entity(e).insert(kid);
+                // As strong as its parent, for its size.
+                if let Some(&l) = level {
+                    commands.entity(e).insert(crate::bestiary::Level { size: child, ..l });
+                }
             }
         }
     }
@@ -561,7 +565,8 @@ fn ooze(
         slime.hurt = (slime.hurt - dt * 3.0).max(0.0);
         let h = slime.hurt * slime.hurt;
         tf.scale = Vec3::new(1.0 + 0.3 * h, 1.0 - 0.4 * h, 1.0 + 0.3 * h);
-        slime.t += dt / slime.stage.duration();
+        // (`Creature::speed` hurries the whole creep: 1 is its own pace.)
+        slime.t += dt * c.speed / slime.stage.duration();
         c.velocity = Vec3::ZERO;
 
         // Attacking: it holds still (its body is the attack).

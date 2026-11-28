@@ -1,1 +1,5 @@
 .tools/
+
+# Blender working files and automatic backups stay local.
+*.blend
+*.blend[0-9]*

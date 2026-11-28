@@ -1,0 +1,76 @@
+12:24:01 | INFO: Data are loaded, start creating Blender stuff
+12:24:01 | INFO: Blender create Mesh node geometry_0
+12:24:01 | INFO: glTF import finished in 0.02s
+025mm_sdf {'cell_m': 0.025, 'mode': 'sdf', 'grid_samples': (42, 85, 78), 'sample_count': 278460, 'unique_vertices': 7622, 'triangles': 15209, 'odd_ray_lines': 0, 'degenerate_triangles_skipped_as_engine': 31, 'seconds_including_field': 3.041611671447754}
+035mm_sdf {'cell_m': 0.035, 'mode': 'sdf', 'grid_samples': (32, 63, 57), 'sample_count': 114912, 'unique_vertices': 3850, 'triangles': 7670, 'odd_ray_lines': 0, 'degenerate_triangles_skipped_as_engine': 26, 'seconds_including_field': 1.3230113983154297}
+050mm_sdf {'cell_m': 0.05, 'mode': 'sdf', 'grid_samples': (24, 45, 42), 'sample_count': 45360, 'unique_vertices': 1846, 'triangles': 3672, 'odd_ray_lines': 0, 'degenerate_triangles_skipped_as_engine': 8, 'seconds_including_field': 0.5535404682159424}
+050mm_binary {'cell_m': 0.05, 'mode': 'binary', 'grid_samples': (24, 45, 42), 'sample_count': 45360, 'unique_vertices': 1846, 'triangles': 3680, 'odd_ray_lines': 0, 'degenerate_triangles_skipped_as_engine': 0, 'seconds_including_field': 0.6710443496704102}
+070mm_sdf {'cell_m': 0.07, 'mode': 'sdf', 'grid_samples': (19, 35, 31), 'sample_count': 20615, 'unique_vertices': 900, 'triangles': 1786, 'odd_ray_lines': 0, 'degenerate_triangles_skipped_as_engine': 2, 'seconds_including_field': 0.25859689712524414}
+00:13.937  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_front_v01.png'
+00:14.015  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_three-quarter_v01.png'
+00:14.062  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_side_v01.png'
+00:14.125  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_face_v01.png'
+00:14.172  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_torso_v01.png'
+00:14.218  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-raw_leg_v01.png'
+00:14.281  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-025mm_sdf_front_v01.png'
+00:14.343  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-025mm_sdf_three-quarter_v01.png'
+00:14.390  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-025mm_sdf_side_v01.png'
+00:14.453  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-025mm_sdf_face_v01.png'
+00:14.500  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-025mm_sdf_torso_v01.png'
+00:14.547  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-025mm_sdf_leg_v01.png'
+INFO Draco is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_meshopt_bridge.dll
+12:24:09 | INFO: Starting glTF 2.0 export
+12:24:09 | INFO: Extracting primitive: 025mm_sdf
+12:24:09 | INFO: Primitives created: 1
+12:24:09 | INFO: Finished glTF 2.0 export in 0.016936779022216797 s
+00:15.297  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-035mm_sdf_front_v01.png'
+00:15.343  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-035mm_sdf_three-quarter_v01.png'
+00:15.422  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-035mm_sdf_side_v01.png'
+00:15.500  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-035mm_sdf_face_v01.png'
+00:15.562  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-035mm_sdf_torso_v01.png'
+00:15.609  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-035mm_sdf_leg_v01.png'
+
+12:24:10 | INFO: Starting glTF 2.0 export
+12:24:10 | INFO: Extracting primitive: 035mm_sdf
+12:24:10 | INFO: Primitives created: 1
+12:24:10 | INFO: Finished glTF 2.0 export in 0.009711742401123047 s
+00:15.672  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_sdf_front_v01.png'
+00:15.734  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_sdf_three-quarter_v01.png'
+00:15.781  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_sdf_side_v01.png'
+00:15.828  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_sdf_face_v01.png'
+00:15.875  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_sdf_torso_v01.png'
+00:15.922  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_sdf_leg_v01.png'
+
+12:24:10 | INFO: Starting glTF 2.0 export
+12:24:10 | INFO: Extracting primitive: 050mm_sdf
+12:24:10 | INFO: Primitives created: 1
+12:24:10 | INFO: Finished glTF 2.0 export in 0.006030559539794922 s
+00:15.984  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_binary_front_v01.png'
+00:16.047  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_binary_three-quarter_v01.png'
+00:16.109  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_binary_side_v01.png'
+00:16.156  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_binary_face_v01.png'
+00:16.218  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_binary_torso_v01.png'
+00:16.265  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-050mm_binary_leg_v01.png'
+
+12:24:10 | INFO: Starting glTF 2.0 export
+12:24:10 | INFO: Extracting primitive: 050mm_binary
+12:24:10 | INFO: Primitives created: 1
+12:24:10 | INFO: Finished glTF 2.0 export in 0.0059223175048828125 s
+00:16.343  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-070mm_sdf_front_v01.png'
+00:16.390  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-070mm_sdf_three-quarter_v01.png'
+00:16.453  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-070mm_sdf_side_v01.png'
+00:16.515  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-070mm_sdf_face_v01.png'
+00:16.578  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-070mm_sdf_torso_v01.png'
+00:16.672  render           | Saved: 'C:\Users\mchov\code\facet\art\subjects\lizardfolk-local-hunyuan\marching-grid-070mm_sdf_leg_v01.png'
+
+12:24:11 | INFO: Starting glTF 2.0 export
+12:24:11 | INFO: Extracting primitive: 070mm_sdf
+12:24:11 | INFO: Primitives created: 1
+12:24:11 | INFO: Finished glTF 2.0 export in 0.005769968032836914 s
+00:16.703  image.write      | ERROR OpenImageIO write failed: Could not open file "C:\Users\mchov\.thumbnails\large\blender_23272_fdab9615694e2a756de4baaf1cd6707f.png.png"
+
+Info: Saved as "lizardfolk-marching-grid_v01.blend"
+Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-09-15 01:37:04)
+
+Blender quit

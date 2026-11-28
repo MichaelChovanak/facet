@@ -30,7 +30,7 @@
 //!   across the body) or backhand (dot on the fist's side) that sweeps a
 //!   cone toward the dot (hardest, shortest, everything in it, an arc
 //!   scooped out). The reach is short (`FIST_REACH`: you have to be right
-//!   in front of the target) unless STR projects it.
+//!   in front of the target) unless INT projects it.
 //! - **Bow.** Hold LMB to draw, release to loose an arrow whose speed and
 //!   damage scale with the draw; it arcs under gravity.
 //!
@@ -41,7 +41,7 @@
 //! - **Slash force.** While a slash is gripped its force flies from the
 //!   steel out along the aim ray, the line from the eye through the hand
 //!   dot (`Combat::aim_ray`), so it lands where the dot is on screen. It is
-//!   full strength out to `Combat::reach` (longer with STR), then weakens
+//!   full strength out to `Combat::reach` (longer with INT), then weakens
 //!   to nothing over `Combat::fade`. Where the ray meets terrain it ploughs
 //!   a groove (`Stroke`) that follows the dot as you swing: narrow at the
 //!   start, swelling to its full STR width, as deep as the strength there,
@@ -53,13 +53,14 @@
 use std::collections::VecDeque;
 
 use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 
 use crate::human::HumanAssets;
 use crate::lowpoly::{MeshBuilder, Rng, hash};
-use crate::debris::{Gust, Streak};
+use crate::debris::Gust;
 use crate::player::{FirstPerson, FirstPersonCamera};
 use crate::query::{Brush, Shape};
 use crate::slash::Groove;
@@ -85,7 +86,8 @@ const CRIT_CHANCE: f32 = 0.10;
 pub const HAND_MAX_RADIUS: f32 = 0.22;
 /// Hand radius while gripping (the full swing arc).
 pub const HAND_MAX_RADIUS_GRIPPED: f32 = 0.55;
-const SWORD_LENGTH: f32 = 1.0;
+/// The blade's length (m): a slash's reach at average INT.
+pub const SWORD_LENGTH: f32 = 1.0;
 const SWORD_RETURN_TIME: f32 = 0.18;
 const SWING_HIT_RADIUS: f32 = 0.90;
 /// Reach around the blade itself (beyond the target's own radius).
@@ -163,8 +165,8 @@ const SPEAR_STAB: StabSpec = StabSpec {
 };
 
 // ── Fists ──────────────────────────────────────────────────────────────────
-/// How far a punch reaches from the eye (m) at average STR: right up to
-/// the target. STR projects it like a slash (`Combat::reach`).
+/// How far a punch reaches from the eye (m) at average INT: right up to
+/// the target. INT projects it like a slash (`Combat::reach`).
 const FIST_REACH: f32 = 0.9;
 /// How far the fist itself travels out from the eye.
 const FIST_EXTEND: f32 = 0.62;
@@ -433,6 +435,8 @@ pub struct Combat {
     pub power: f32,
     /// Size multiplier on the marks strikes carve (the wielder's STR).
     pub carve: f32,
+    /// How far blows reach and arrows fly, a multiplier (the wielder's INT).
+    pub extent: f32,
     /// The hand's (right, up) offset in camera space, meters.
     pub hand_offset: Vec2,
     pub elbow_angle: f32,
@@ -498,6 +502,8 @@ pub struct Combat {
     /// What the sword / spear is made of (`apply_stats` scales `power` and
     /// `carve` by it; kept across `equip`).
     pub grade: Grade,
+    /// The trail this grip's slash is drawing (`slash_trails`).
+    trail: Option<Entity>,
     rng: Rng,
 }
 
@@ -508,6 +514,7 @@ impl Default for Combat {
             weapon: WeaponKind::Sword,
             power: 1.0,
             carve: 1.0,
+            extent: 1.0,
             hand_offset: Vec2::ZERO,
             elbow_angle: 0.0,
             history: VecDeque::new(),
@@ -547,6 +554,7 @@ impl Default for Combat {
             lmb_prev: false,
             fists: [Fist::default(); 2],
             grade: Grade::Steel,
+            trail: None,
             rng: Rng(0x9e37_79b9),
         }
     }
@@ -559,12 +567,12 @@ impl Combat {
     }
 
     /// Is the weapon in use (gripped / charging / drawing)? The camera slows.
-    /// How far a slash reaches (m): the blade, projected further by STR
-    /// (`carve`), so a strong slash lands where its big mark is.
+    /// How far a slash reaches (m): the blade, projected further by INT
+    /// (`extent`).
     /// (Fists: a punch's reach from the eye.)
     pub fn reach(&self) -> f32 {
         let base = if self.weapon == WeaponKind::Fists { FIST_REACH } else { SWORD_LENGTH };
-        base * self.carve.max(1.0)
+        base * self.extent
     }
 
     /// How far past `reach` a slash's force carries on, weakening to nothing
@@ -588,7 +596,7 @@ impl Combat {
     /// and stored strength carries either a little further still.
     fn punch_reach(&self, kind: PunchKind, wind: f32) -> (f32, f32) {
         let k = if kind == PunchKind::Jab { JAB_REACH } else { HOOK_REACH };
-        let reach = FIST_REACH * k * (1.0 + FIST_CHARGE_REACH * wind) * self.carve.max(1.0);
+        let reach = FIST_REACH * k * (1.0 + FIST_CHARGE_REACH * wind) * self.extent;
         (reach, 0.2 + 0.3 * reach)
     }
 
@@ -1026,7 +1034,8 @@ impl Plugin for CombatPlugin {
             .add_message::<CombatHit>()
             .add_systems(Update, (attach_viewmodel, update_combat, aim_marker, pose_viewmodel, fly_arrows).chain().in_set(CombatSet).after(TerrainSet))
             // After every wielder has stepped (armed humans, in Update).
-            .add_systems(PostUpdate, (slash_trails, send_gusts));
+            .add_systems(Startup, trail_assets)
+            .add_systems(PostUpdate, ((slash_trails, draw_trails).chain(), send_gusts));
     }
 }
 
@@ -1307,6 +1316,7 @@ impl Combat {
                     c.prev_reach = None;
                     c.swing_velocity = Vec3::ZERO;
                     c.spent = false;
+                    c.trail = None;
                 }
                 if !lmb_held && c.swing == SwingPhase::Active {
                     c.finish_stroke(world.terrain);
@@ -1344,7 +1354,8 @@ impl Combat {
                     c.charge = bow_charge(c.hand_offset);
                     if !lmb_held {
                         if c.charge >= BOW_MIN_CHARGE {
-                            let speed = ARROW_SPEED_MIN + (ARROW_SPEED_MAX - ARROW_SPEED_MIN) * c.charge;
+                            // (INT: faster, so further.)
+                            let speed = (ARROW_SPEED_MIN + (ARROW_SPEED_MAX - ARROW_SPEED_MIN) * c.charge) * c.extent;
                             let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
                             // A hand still moving at release throws the shot off along that motion.
                             let wobble = (hand_velocity(&c.history, c.time) * BOW_WOBBLE).clamp_length_max(BOW_MAX_WOBBLE);
@@ -1494,7 +1505,7 @@ fn fists_step(c: &mut Combat, held: [bool; 2], dt: f32, world: &mut Strikes, vie
     }
 }
 
-/// A jab lands: along the crosshair line out to its (STR-projected) reach
+/// A jab lands: along the crosshair line out to its (INT-projected) reach
 /// it hits the first thing it meets, weaker with distance, and knocks a
 /// small round crater into terrain.
 fn jab(c: &mut Combat, f: Fist, world: &mut Strikes, view: &GlobalTransform) {
@@ -1820,7 +1831,7 @@ fn might(c: &Combat) -> f32 {
     (c.carve - 1.0).max(0.0)
 }
 
-/// The air a punch throws as it's let go, out along its (STR-projected)
+/// The air a punch throws as it's let go, out along its (INT-projected)
 /// reach. A jab drives a narrow cone of air straight down the crosshair,
 /// with shock rings spreading round it at intervals along the way (more,
 /// wider rings the stronger it is: at high STR a tunnel of them out to
@@ -1907,37 +1918,192 @@ fn send_gusts(mut combat: ResMut<Combat>, mut armed: Query<&mut crate::armed::Ar
     }
 }
 
-/// Send every gripped slash's force flying: motes from the steel's tip out
-/// along the aim ray to where it meets a surface (or dies away at range).
-/// Bigger with STR.
-fn slash_trails(time: Res<Time>, combat: Res<Combat>, armed: Query<&crate::armed::Armed, Without<crate::human::PlayerBody>>, mut streaks: MessageWriter<Streak>) {
+/// A slash's trail is sampled about this often along the way its force's
+/// far end sweeps (m), so a fast swing still draws a smooth line...
+const TRAIL_SPACING: f32 = 0.12;
+/// ...each point shows once the force gets there, swelling to full
+/// thickness over this long (s)...
+const TRAIL_SWELL: f32 = 0.05;
+/// ...and stays while the slash goes on (but no longer than this, s, so a
+/// long wild swing doesn't paint the whole sky).
+const TRAIL_HOLD: f32 = 0.5;
+/// Once the slash ends (no new point for this long, s)...
+const TRAIL_CLOSE: f32 = 0.04;
+/// ...the whole line thins away over this long (s)...
+const TRAIL_FADE: f32 = 0.14;
+/// ...oldest first: the newest end goes this much later (s), so the line
+/// draws off the way it was drawn.
+const TRAIL_STAGGER: f32 = 0.1;
+/// The line's half-thickness at average STR (m).
+const TRAIL_HALF_WIDTH: f32 = 0.03;
+
+/// One point of a slash's trail: where the force lands as the slash
+/// passes (out along the aim ray from the steel's tip).
+#[derive(Clone, Copy, Debug)]
+struct TrailPoint {
+    at: Vec3,
+    /// Seconds until the force gets there (negative once it has).
+    flight: f32,
+    age: f32,
+}
+
+impl TrailPoint {
+    /// Has the force got there yet?
+    fn arrived(&self) -> bool {
+        self.age >= self.flight
+    }
+
+    /// How far it has thinned away (0..1), `s` of the way from the line's
+    /// oldest end to its newest, its slash ended `idle` s ago.
+    fn faded(&self, s: f32, idle: f32) -> f32 {
+        let held = self.age - self.flight - TRAIL_SWELL - TRAIL_HOLD;
+        let closed = idle - TRAIL_CLOSE - TRAIL_STAGGER * s;
+        (held.max(closed) / TRAIL_FADE).clamp(0.0, 1.0)
+    }
+
+    /// How thick it is now (0..1).
+    fn thickness(&self, s: f32, idle: f32) -> f32 {
+        let swell = ((self.age - self.flight) / TRAIL_SWELL).clamp(0.0, 1.0);
+        (0.3 + 0.7 * swell) * (1.0 - self.faded(s, idle))
+    }
+}
+
+/// A slash's force flying out: one thin white line a slash (a grip),
+/// running the whole way it sweeps, drawn where the force lands.
+#[derive(Component, Debug)]
+pub struct SlashTrail {
+    points: Vec<TrailPoint>,
+    /// Its half-thickness at full size (m).
+    width: f32,
+    /// Seconds since its slash last added to it.
+    idle: f32,
+    /// Its mesh, once there's a line to draw.
+    mesh: Option<Handle<Mesh>>,
+}
+
+#[derive(Resource)]
+struct TrailAssets {
+    material: Handle<StandardMaterial>,
+}
+
+/// The trails' glow.
+fn trail_assets(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let material = materials.add(StandardMaterial { base_color: Color::linear_rgb(2.6, 3.4, 4.0), unlit: true, cull_mode: None, ..default() });
+    commands.insert_resource(TrailAssets { material });
+}
+
+/// Send every moving slash's force flying: its trail gains points where the
+/// aim ray meets a surface (or the force dies away at range: so it shows
+/// how far INT reaches), all the way along the sweep, each showing once
+/// the force has flown there from the steel's tip. One trail a grip.
+/// Thicker with STR.
+fn slash_trails(
+    mut commands: Commands,
+    time: Res<Time>,
+    assets: Res<TrailAssets>,
+    mut combat: ResMut<Combat>,
+    mut armed: Query<&mut crate::armed::Armed, Without<crate::human::PlayerBody>>,
+    mut trails: Query<&mut SlashTrail>,
+) {
     let _t = crate::profile::scope("combat: slash_trails");
     let dt = time.delta_secs().max(1e-4);
-    for c in std::iter::once(&*combat).chain(armed.iter().map(|a| &a.combat)) {
+    for c in std::iter::once(&mut *combat).chain(armed.iter_mut().map(|a| &mut a.into_inner().combat)) {
         let (Some((tip1, end1)), Some((tip0, end0))) = (c.swept, c.prev_swept) else { continue };
-        if c.pace() == 0.0 {
-            continue;
-        }
-        let carve = c.carve.max(1.0);
         // Only a moving slash throws its force.
         let speed = (tip1.distance(tip0) / dt).max(end1.distance(end0) / dt);
-        if speed < 2.0 {
+        if c.pace() == 0.0 || speed < 2.0 {
             continue;
         }
-        let length = tip1.distance(end1);
-        let spacing = 0.06 + 0.06 * carve;
-        let along = (length / spacing).ceil().clamp(1.0, 60.0) as usize;
-        let points = (0..along)
-            .map(|i| {
-                let s = (i as f32 + 0.5) / along as f32;
-                let at = tip0.lerp(end0, s).lerp(tip1.lerp(end1, s), 0.5);
-                (at, (length * (1.0 - s) + 0.1) / WAVE_SPEED)
-            })
-            .collect();
-        let out = (end1 - tip1).normalize_or_zero();
-        let fade = (c.fade() / WAVE_SPEED).min(0.5 * (length + 0.1) / WAVE_SPEED);
-        // Faint sparks at average STR; a broad wave when strong.
-        streaks.write(Streak { points, velocity: out * WAVE_SPEED, fade, size: 0.015 + 0.022 * (carve - 1.0) });
+        // From last frame's sample to this one, spread over the frame (so
+        // `draw_trails` brings each to the age it would have been).
+        let steps = (end1.distance(end0) / TRAIL_SPACING).ceil().clamp(1.0, 24.0) as usize;
+        let sample = |k: usize| {
+            let s = k as f32 / steps as f32;
+            let (from, at) = (tip0.lerp(tip1, s), end0.lerp(end1, s));
+            TrailPoint { at, flight: from.distance(at) / WAVE_SPEED, age: -dt * s }
+        };
+        match c.trail.and_then(|e| trails.get_mut(e).ok()) {
+            Some(mut trail) => {
+                trail.points.extend((1..=steps).map(sample));
+                trail.idle = 0.0;
+            }
+            None => {
+                let trail = SlashTrail { points: (0..=steps).map(sample).collect(), width: TRAIL_HALF_WIDTH * (0.6 + 0.4 * c.carve.max(1.0)), idle: 0.0, mesh: None };
+                let e = commands.spawn((trail, MeshMaterial3d(assets.material.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NoFrustumCulling)).id();
+                c.trail = Some(e);
+            }
+        }
+    }
+}
+
+/// Trails show their points as the force reaches them, and thin away once
+/// their slash ends; each is drawn as a ribbon facing the camera, pointed
+/// at both ends.
+fn draw_trails(
+    mut commands: Commands,
+    time: Res<Time>,
+    cams: Query<&GlobalTransform, With<FirstPersonCamera>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut trails: Query<(Entity, &mut SlashTrail, &mut Visibility)>,
+) {
+    let dt = time.delta_secs();
+    let cam = cams.iter().next().map_or(Vec3::ZERO, |g| g.translation());
+    for (e, mut trail, mut vis) in &mut trails {
+        trail.idle += dt;
+        for p in &mut trail.points {
+            p.age += dt;
+        }
+        // Drop what's thinned away (keeping the last gone point, so the
+        // line still tapers off from there).
+        let (count, idle) = (trail.points.len(), trail.idle);
+        let along = |i: usize| i as f32 / (count - 1).max(1) as f32;
+        let gone = trail.points.iter().enumerate().take_while(|(i, p)| p.faded(along(*i), idle) >= 1.0).count();
+        if gone == count {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let line: Vec<(Vec3, f32)> = trail.points.iter().enumerate().skip(gone.saturating_sub(1)).filter(|(_, p)| p.arrived()).map(|(i, p)| (p.at, p.thickness(along(i), idle))).collect();
+        trail.points.drain(..gone.saturating_sub(1));
+        let n = line.len();
+        let mut b = MeshBuilder::new();
+        let edge = |i: usize| {
+            let (at, k) = line[i];
+            let along = line[(i + 1).min(n - 1)].0 - line[i.saturating_sub(1)].0;
+            let side = along.cross(at - cam).normalize_or_zero();
+            // Pointed at both ends.
+            let s = i as f32 / (n - 1) as f32;
+            let taper = (4.0 * s * (1.0 - s)).sqrt();
+            let h = trail.width * k * taper;
+            (at + side * h, at - side * h)
+        };
+        if n >= 2 {
+            let mut last = edge(0);
+            for i in 1..n {
+                let next = edge(i);
+                b.tri(last.0, next.0, next.1, cam, Color::WHITE);
+                b.tri(last.0, next.1, last.1, cam, Color::WHITE);
+                last = next;
+            }
+        }
+        // (Nothing to draw yet, or thinned to nothing: an empty mesh can't
+        // be uploaded.)
+        if b.is_empty() {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        match &trail.mesh {
+            Some(mesh) => {
+                if let Some(mut m) = meshes.get_mut(mesh) {
+                    *m = b.build();
+                }
+            }
+            None => {
+                let mesh = meshes.add(b.build());
+                commands.entity(e).insert(Mesh3d(mesh.clone()));
+                trail.mesh = Some(mesh);
+            }
+        }
+        *vis = Visibility::Inherited;
     }
 }
 
@@ -1984,7 +2150,8 @@ fn stab_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
     let (_, _, hand) = arm_positions(c.elbow_angle, c.hand_offset);
     let hand_w = view.transform_point(hand + Vec3::NEG_Z * c.spear_z);
     let dir = view.rotation() * tip_dir(c.hand_offset, spec.length);
-    let tip = hand_w + dir * spec.length;
+    // The thrust strikes out past the point with INT.
+    let tip = hand_w + dir * spec.length * c.extent.max(1.0);
     // Deep pull = technique; near full extension = crit.
     let technique = -c.thrust_start_z / spec.max_pullback >= 0.80;
     let crit = c.spear_z >= spec.thrust_dist * 0.80;
@@ -2197,7 +2364,9 @@ mod tests {
             terrain.sculpt(Shape::Box { center: Vec3::new(0.0, 0.0, -1.6), half: Vec3::new(3.0, 1.5, 0.4), rotation: Quat::IDENTITY }, Brush::Add(m));
             terrain.carved.clear();
         }
-        let mut c = Combat { enabled: true, carve, grade, ..default() };
+        // (A wielder as clever as strong: INT carries the slash as far as
+        // STR makes it carve.)
+        let mut c = Combat { enabled: true, carve, extent: carve, grade, ..default() };
         let (dt, mut yaw) = (1.0 / 60.0, 0.0f32);
         let look = 0.0022 * ENGAGED_LOOK_SCALE;
         for frame in 0..frames {
@@ -2249,9 +2418,10 @@ mod tests {
         let mut world_ids = World::new();
         let targets: Vec<Target> = targets.iter().map(|p| Target { entity: world_ids.spawn_empty().id(), feet: Vec3::new(p.x, -hittable.height * 0.43, p.y), hittable }).collect();
         let view = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(-pitch)));
-        let mut c = Combat { enabled: true, carve, ..default() };
+        let mut c = Combat { enabled: true, ..default() };
         c.equip(WeaponKind::Fists);
         c.carve = carve;
+        c.extent = carve;
         let (mut hits, mut furthest, mut kind) = (Vec::new(), [0.0f32; 2], PunchKind::Jab);
         for frame in 0..hold + 40 {
             let held = frame < hold;
@@ -2386,13 +2556,13 @@ mod tests {
     }
 
     #[test]
-    fn a_punch_reaches_only_what_is_right_in_front_unless_strong() {
+    fn a_punch_reaches_only_what_is_right_in_front_unless_projected() {
         let (close, ..) = throw_punch(1.0, 1, 0.9, false);
         assert!(close > 0.0, "missed a target right in front");
         let (far, ..) = throw_punch(1.0, 1, 2.0, false);
         assert_eq!(far, 0.0, "an average punch reached 2 m");
         let (strong, ..) = throw_punch(4.6, 1, 2.0, false);
-        assert!(strong > 0.0, "a STR 100 punch didn't project to 2 m");
+        assert!(strong > 0.0, "an INT 100 punch didn't project to 2 m");
     }
 
     #[test]
