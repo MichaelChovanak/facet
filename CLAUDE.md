@@ -15,7 +15,8 @@ cargo clippy --workspace --all-targets
 ```
 
 - The first build takes several minutes (Bevy); later ones are incremental.
-- Tests need no window or GPU. Seven are `#[ignore]`d on purpose: they are
+- Tests need no window or GPU. `crates/demo/tests/headless.rs` runs the
+  real game windowless and fails if the same run twice ends differently. Seven are `#[ignore]`d on purpose: they are
   censuses and timing reports, or need a live model (`FACET_LLM_MODEL`).
 - Clippy currently reports about 75 warnings and no errors. Don't add new
   ones; `type_complexity` and `too_many_arguments` are normal for Bevy
