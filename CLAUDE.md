@@ -39,9 +39,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## Seeing a change
 
-The demo is driven by flags, read ad hoc with `std::env::args` (`arg` /
-`arg_f32` helpers). The README's "Dev flags" paragraph and each game's
-"Demo flags" list them. The most useful:
+The demo is driven by flags, read where they're wanted with `flag("--x")`
+and `arg::<T>("--x")` (`crates/demo/src/args.rs`). A new flag needs no
+registration, but a test fails until a README mentions it, and an
+unknown flag on the command line prints a warning. The README's "Dev
+flags" paragraph and each game's "Demo flags" list them. The most useful:
 
 - `--shot out.png` takes a screenshot after load and quits; `--burst N`
   takes N frames. Write screenshots outside the repo or delete them after.

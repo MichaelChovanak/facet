@@ -12,6 +12,7 @@
 //!
 //! `--gear`: start with one of every piece of gear, a few of them worn.
 
+use crate::args::{flag};
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
@@ -27,7 +28,7 @@ pub struct InventoryUiPlugin;
 impl Plugin for InventoryUiPlugin {
     fn build(&self, app: &mut App) {
         // --inventory: start with the panel open (for screenshots).
-        let open = std::env::args().any(|a| a == "--inventory");
+        let open = flag("--inventory");
         app.insert_resource(Panel { open, picked: None })
             .init_resource::<Notices>()
             .add_systems(Startup, spawn_ui)
@@ -263,7 +264,7 @@ fn click_worn(slots: Query<(&Interaction, &WornButton), Changed<Interaction>>, m
 /// player's there.
 fn give_gear(mut players: Query<(&mut Inventory, &mut Equipment), With<FirstPerson>>, mut done: Local<bool>) {
     use facet::equipment::{Charm, Gear, Piece, Tier};
-    if *done || !std::env::args().any(|a| a == "--gear") {
+    if *done || !flag("--gear") {
         return;
     }
     let Ok((mut inv, mut worn)) = players.single_mut() else { return };

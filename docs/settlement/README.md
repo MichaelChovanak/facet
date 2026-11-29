@@ -42,6 +42,9 @@ cargo run --release -p demo -- --settlement --settlement-provider replay --settl
 
 # Headless logical-population benchmark (same reducer and scheduler, no window)
 cargo run --release -p demo -- --settlement-headless --settlement-population 2400 --settlement-provider mock --settlement-bench-seconds 300 --seed 7
+# (--settlement-bench-fast: steps as fast as possible instead of at the configured rate;
+#  --settlement-bench-out FILE: also write the report as JSON;
+#  --settlement-bench-warmup S: seconds to run before measuring, in the rendered --settlement-bench)
 
 # Checks
 cargo check --workspace

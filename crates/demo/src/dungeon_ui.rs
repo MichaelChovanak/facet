@@ -24,6 +24,7 @@
 //!   with `--brood N`, slimes imprinted and N mob slimes grown; with
 //!   `--raid [N]`, N (3) heroes on their way.
 
+use crate::args::{arg, flag};
 use bevy::prelude::*;
 use bevy::window::CursorOptions;
 use facet::dungeon::{self, Absorbed, Brood, Core, CoreShattered, Essence, Overseer, Species};
@@ -51,7 +52,7 @@ impl Plugin for DungeonUiPlugin {
             .add_systems(Update, (overseer_hands, show_core_bar).chain().after(oversee_input))
             .add_systems(PostStartup, spawn_spike_post)
             .add_systems(Update, (spawn_zoo, pummel))
-            .add_systems(Last, bench_horde.run_if(|| arg_f32("--bench-horde").is_some()))
+            .add_systems(Last, bench_horde.run_if(|| arg::<f32>("--bench-horde").is_some()))
             .add_systems(Update, (seat_at_start, core_input, oversee_input, shatter, notices, core_hud).chain().after(TerrainSet));
     }
 }
@@ -107,11 +108,11 @@ fn spawn_zoo(
     players: Query<&FirstPerson>,
     mut done: Local<bool>,
 ) {
-    let goblins = std::env::args().any(|a| a == "--goblins");
-    if *done || !(std::env::args().any(|a| a == "--zoo") || goblins) || !players.iter().any(|p| p.placed) {
+    let goblins = flag("--goblins");
+    if *done || !(flag("--zoo") || goblins) || !players.iter().any(|p| p.placed) {
         return;
     }
-    let (x0, z0) = (arg_f32("--x").unwrap_or(0.0), arg_f32("--z").unwrap_or(0.0));
+    let (x0, z0) = (arg::<f32>("--x").unwrap_or(0.0), arg::<f32>("--z").unwrap_or(0.0));
     let ground = |x: f32, z: f32| terrain.raycast(Vec3::new(x, 120.0, z), Vec3::NEG_Y, 300.0).map(|h| h.point);
     // --goblins: three goblins in a row facing the camera, and a human for
     // scale (all standing still).
@@ -140,7 +141,7 @@ fn spawn_zoo(
     }
     let (Some(w), Some(b), Some(g)) = (ground(x0 - 0.9, z0 - 3.2), ground(x0 + 1.1, z0 - 3.0), ground(x0 + 0.1, z0 - 4.6)) else { return };
     *done = true;
-    let hunting = std::env::args().any(|a| a == "--spike");
+    let hunting = flag("--spike");
     let wolf = facet::beast::spawn_wolf(&mut commands, &mut meshes, &beasts, w, 1.0, 3, false);
     let bat = facet::beast::spawn_bat(&mut commands, &mut meshes, &beasts, b + Vec3::Y * 1.3, 1.4, 5, false);
     // The goblin as one of the Core's (it stands still, facing the camera).
@@ -175,7 +176,7 @@ fn pummel(
     targets: Query<(Entity, &GlobalTransform, &facet::combat::Hittable), (With<Health>, Without<Core>)>,
     mut hits: MessageWriter<facet::combat::CombatHit>,
 ) {
-    if !std::env::args().any(|a| a == "--pummel") {
+    if !flag("--pummel") {
         return;
     }
     *every += time.delta_secs();
@@ -196,14 +197,14 @@ fn pummel(
 /// --spike (with --duel): a training post beside the duel slime, on the
 /// Core's side, so the slime shakes and spikes at it side-on to the camera.
 fn spawn_spike_post(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, humans: Res<facet::human::HumanAssets>, mut players: Query<&mut FirstPerson>) {
-    if !std::env::args().any(|a| a == "--spike") {
+    if !flag("--spike") {
         return;
     }
     // (Flying: the slime leaves you be and goes for the post.)
     for mut fp in &mut players {
         fp.flying = true;
     }
-    let (x0, z0) = (arg_f32("--x").unwrap_or(0.0), arg_f32("--z").unwrap_or(0.0));
+    let (x0, z0) = (arg::<f32>("--x").unwrap_or(0.0), arg::<f32>("--z").unwrap_or(0.0));
     let mut b = facet::lowpoly::MeshBuilder::new();
     let wood = Color::srgb(0.5, 0.36, 0.22);
     b.prism(Vec3::ZERO, Vec3::Y * 1.55, 0.09, 0.08, 7, 1.0, wood);
@@ -227,7 +228,7 @@ fn spawn_spike_post(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, hu
 /// horde fill up for 20 s, then time SECS of frames and print the stats and
 /// the costliest profile scopes.
 fn bench_horde(time: Res<Time>, waves: Res<Waves>, horde: Query<(), With<Horde>>, mut frames: Local<Vec<f32>>, mut counts: Local<Vec<usize>>, mut exit: MessageWriter<AppExit>, mut started: Local<Option<f32>>) {
-    let secs = arg_f32("--bench-horde").unwrap_or(10.0);
+    let secs = arg::<f32>("--bench-horde").unwrap_or(10.0);
     if !waves.running {
         return;
     }
@@ -262,9 +263,6 @@ fn bench_horde(time: Res<Time>, waves: Res<Waves>, horde: Query<(), With<Horde>>
     exit.write(AppExit::Success);
 }
 
-fn arg_f32(name: &str) -> Option<f32> {
-    std::env::args().skip_while(|a| a != name).nth(1).and_then(|s| s.parse().ok())
-}
 
 /// --seat: the Core starts seated a few meters ahead of the spawn.
 fn seat_at_start(
@@ -276,17 +274,17 @@ fn seat_at_start(
     mut brood: ResMut<Brood>,
     mut raids: MessageWriter<CallRaid>,
 ) {
-    if *done || !std::env::args().any(|a| a == "--seat") {
+    if *done || !flag("--seat") {
         return;
     }
     let (Ok((fp, body, mut inv)), Ok((mut core, mut tf))) = (players.single_mut(), cores.single_mut()) else { return };
-    let ahead = body.translation + fp.look_dir().with_y(0.0).normalize_or(Vec3::NEG_Z) * arg_f32("--seat").unwrap_or(5.0);
+    let ahead = body.translation + fp.look_dir().with_y(0.0).normalize_or(Vec3::NEG_Z) * arg::<f32>("--seat").unwrap_or(5.0);
     let Some(hit) = terrain.raycast(ahead.with_y(100.0), Vec3::NEG_Y, 200.0) else { return };
     inv.take(Item::Core, 1);
     dungeon::seat(&mut core, &mut tf, hit.point);
     *done = true;
     // --brood N: slimes imprinted, with the Essence for N, grown.
-    if let Some(n) = arg_f32("--brood") {
+    if let Some(n) = arg::<f32>("--brood") {
         let s = Species::Slime;
         for _ in 0..s.imprint_after() {
             essence.absorb(s, s.cost() * n / s.imprint_after() as f32);
@@ -295,8 +293,8 @@ fn seat_at_start(
             dungeon::grow(s, &core, &mut essence, &mut brood);
         }
     }
-    if std::env::args().any(|a| a == "--raid") {
-        raids.write(CallRaid { heroes: arg_f32("--raid").map_or(3, |n| n as usize) });
+    if flag("--raid") {
+        raids.write(CallRaid { heroes: arg::<f32>("--raid").map_or(3, |n| n as usize) });
     }
 }
 
@@ -387,7 +385,7 @@ fn oversee_input(
     mut started: Local<bool>,
 ) {
     let (Ok((core, ctf)), Ok((mut fp, body))) = (cores.single(), players.single_mut()) else { return };
-    let auto = !*started && core.seated && core.bloom >= 1.0 && std::env::args().any(|a| a == "--oversee");
+    let auto = !*started && core.seated && core.bloom >= 1.0 && flag("--oversee");
     if !keys.just_pressed(KeyCode::KeyC) && !auto {
         return;
     }
@@ -615,7 +613,7 @@ fn notices(
     // --time S: the run's clock starts S seconds in.
     if !*skipped && clock.running {
         *skipped = true;
-        let skip = arg_f32("--time").unwrap_or(0.0);
+        let skip = arg::<f32>("--time").unwrap_or(0.0);
         clock.time += skip;
         clock.specials = (clock.time / facet::waves::SPECIAL_EVERY) as u32;
     }

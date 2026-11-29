@@ -11,7 +11,8 @@
 //!   as fast as the machine goes. `--secs S` (60) is how many game seconds
 //!   to run. It prints a line every 10 game seconds and a summary at the
 //!   end with a `digest` of where everything ended up: two runs that went
-//!   the same way print the same digest.
+//!   the same way print the same digest. `--profile` adds where the time
+//!   went, by the engine's `profile` scopes.
 //!
 //! Made for `--survivors --bot --march --autopick`; the other games start
 //! too, with nothing at the controls.
@@ -30,10 +31,10 @@ use facet::FirstPerson;
 use facet::stats::Health;
 use facet::survivors::Run;
 
-use super::arg;
+use crate::args::{arg, flag};
 
 pub fn enabled() -> bool {
-    std::env::args().any(|a| a == "--headless")
+    flag("--headless")
 }
 
 /// The fixed step's rate, if steps are fixed: `--fixed HZ`, or 60 with
@@ -70,11 +71,19 @@ pub fn run(mut app: App, hz: f32) {
     let every = (10.0 * hz) as u64;
     app.finish();
     app.cleanup();
+    // --profile: where the time went (the engine's `profile` scopes).
+    let profile = flag("--profile");
+    if profile {
+        facet::profile::enable();
+    }
     let start = Instant::now();
     let mut done = 0;
     for step in 1..=steps {
         app.update();
         done = step;
+        if profile {
+            facet::profile::end_frame();
+        }
         if app.should_exit().is_some() {
             break;
         }
@@ -88,6 +97,9 @@ pub fn run(mut app: App, hz: f32) {
     println!("HEADLESS done: {done} steps at {hz} Hz = {game:.1} game s in {wall:.1} real s ({:.1}x real time)", game / wall.max(1e-6));
     println!("HEADLESS end: {line}");
     println!("HEADLESS digest: {digest:016x}");
+    if profile {
+        print!("{}", facet::profile::report(done as usize));
+    }
 }
 
 /// Where things stand, in words, and a digest of it all (FNV-1a over the

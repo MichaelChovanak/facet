@@ -15,6 +15,7 @@
 //! - `--settlement-fps N`: cap the frame rate (default 60 with a local
 //!   model, so the game leaves it GPU time; 0 for uncapped)
 
+use crate::args::{arg, flag};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -52,13 +53,7 @@ mod tests_council;
 
 pub use scenario::Case;
 
-fn arg<T: std::str::FromStr>(name: &str) -> Option<T> {
-    std::env::args().skip_while(|a| a != name).nth(1).and_then(|s| s.parse().ok())
-}
 
-fn flag(name: &str) -> bool {
-    std::env::args().any(|a| a == name)
-}
 
 /// Settlement options from the command line.
 #[derive(Clone, Debug)]

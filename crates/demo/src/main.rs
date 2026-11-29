@@ -31,6 +31,7 @@
 
 // (The settlement benchmark reports are large `json!` literals.)
 #![recursion_limit = "256"]
+use crate::args::{arg, flag};
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PresentMode};
@@ -41,6 +42,7 @@ use facet::stats::{Died, Health, Stats};
 use facet::inventory::{HOTBAR, Inventory, Item};
 use facet::{Brush, FacetPlugin, Forest, TreeConfig, RayHit, Slash, SlashKind, FirstPerson, FirstPersonCamera, Shape, Terrain, TerrainSet, mat};
 
+mod args;
 mod dungeon_ui;
 mod headless;
 mod inventory_ui;
@@ -50,13 +52,10 @@ mod survivors_ui;
 const SEA_LEVEL: f32 = 1.2;
 const REACH: f32 = 10.0;
 
-fn arg<T: std::str::FromStr>(name: &str) -> Option<T> {
-    std::env::args().skip_while(|a| a != name).nth(1).and_then(|s| s.parse().ok())
-}
 
 /// --survivors: the survivors game (`facet::survivors`).
 fn survivors() -> bool {
-    std::env::args().any(|a| a == "--survivors")
+    flag("--survivors")
 }
 
 /// Where the player starts (and comes back to): --x / --z, or the origin.
@@ -68,12 +67,13 @@ fn spawn_xz() -> Vec2 {
 }
 
 fn main() {
+    args::warn_unknown();
     let seed = arg("--seed").unwrap_or(7);
     // --settlement: the settlement prototype instead of the Dungeon Core
     // game (see `settlement`); without it nothing below changes.
     let settlement = settlement::Options::from_args();
     // --settlement-headless: no window at all (benchmarks, recordings).
-    if std::env::args().any(|a| a == "--settlement-headless") {
+    if flag("--settlement-headless") {
         settlement::headless::run(&settlement);
         return;
     }
@@ -195,7 +195,7 @@ fn terrain_plugin(seed: u32) -> FacetPlugin {
         let mut p = FacetPlugin::new(Forest::new(facet::generate::Valley::new(seed), trees));
         p.gameplay = facet::Gameplay::Survivors;
         p
-    } else if std::env::args().any(|a| a == "--flat") || arg::<String>("--model").is_some() {
+    } else if flag("--flat") || arg::<String>("--model").is_some() {
         FacetPlugin::new(facet::generate::Flat { height: 2.2 })
     } else {
         // Trees everywhere but a clearing around the spawn (where the demos'
@@ -435,7 +435,7 @@ fn auto_shot(
     // (Real time: a paused game, a level's cards up, still gets its shot.)
     shot.timer += real.delta_secs();
     // --stamp: build a few cubes ahead of the camera to eyeball the brush.
-    if !*stamped && shot.timer > 1.0 && std::env::args().any(|a| a == "--stamp") {
+    if !*stamped && shot.timer > 1.0 && flag("--stamp") {
         let eye = body.translation + Vec3::Y * fp.eye_height();
         let fwd = Quat::from_rotation_y(fp.yaw) * Vec3::NEG_Z;
         let mut n = 0;
@@ -476,7 +476,7 @@ fn auto_shot(
     }
     // --fell: just before the screenshots, chop clean through whatever tree
     // the crosshair is on (to watch it burst).
-    if !*felled && shot.timer > 5.9 && std::env::args().any(|a| a == "--fell") {
+    if !*felled && shot.timer > 5.9 && flag("--fell") {
         let eye = body.translation + Vec3::Y * fp.eye_height();
         if let Some(hit) = terrain.raycast(eye, fp.look_dir(), 40.0) {
             let cut = Shape::Box { center: hit.point - hit.normal * 0.3, half: Vec3::new(0.9, 0.3, 0.9), rotation: Quat::IDENTITY };
@@ -486,7 +486,7 @@ fn auto_shot(
     }
     // --swing / --thrust / --draw / --punch / --hook / --backhand: scripted
     // sword / spear / bow / fists use, for screenshots.
-    let scripted = |flag: &str| std::env::args().any(|a| a == flag);
+    let scripted = flag;
     if ["--swing", "--sweep", "--thrust", "--draw", "--punch", "--hook", "--backhand"].iter().any(|f| scripted(f)) {
         use facet::combat::{ScriptedInput, WeaponKind};
         let weapon = if scripted("--thrust") {
@@ -563,7 +563,7 @@ fn respawn(mut died: MessageReader<Died>, mut players: Query<(&mut FirstPerson, 
 /// plenty of each material.
 fn starting_kit() -> Inventory {
     let mut inv = Inventory::default();
-    if std::env::args().any(|a| a == "--kit") {
+    if flag("--kit") {
         for item in [Item::WoodenSword, Item::WoodenSpear, Item::Sword, Item::Spear, Item::Bow] {
             inv.add(item, 1);
         }
@@ -595,7 +595,7 @@ fn spawn_player(mut commands: Commands) {
         yaw: arg("--yaw").unwrap_or(0.0),
         pitch: arg("--pitch").unwrap_or(-0.15),
         // --third: start with the camera over the shoulder (V toggles).
-        third_person: std::env::args().any(|a| a == "--third"),
+        third_person: flag("--third"),
         ..default()
     };
     let Vec2 { x, y: z } = spawn_xz();
@@ -638,7 +638,7 @@ fn spawn_models(mut commands: Commands, assets: Res<AssetServer>) {
 
 /// --wave: swing the models' arms out and back from their rest pose.
 fn wave_models(time: Res<Time>, models: Query<&facet::model::ModelJoints>, mut joints: Query<(&facet::model::Joint, &mut Transform)>) {
-    if !std::env::args().any(|a| a == "--wave") {
+    if !flag("--wave") {
         return;
     }
     let swing = 0.9 * (time.elapsed_secs() * 2.0).sin().max(0.0);
@@ -664,19 +664,19 @@ fn spawn_creatures(
     let z0 = arg("--z").unwrap_or(0.0);
     let mut rng = facet::lowpoly::Rng(arg("--seed").unwrap_or(7u32) * 7919 + 13);
     // --empty: nobody about (for portraits).
-    if std::env::args().any(|a| a == "--empty") {
+    if flag("--empty") {
         return;
     }
     // --duel: one big slime right in front of the player (for testing combat).
-    if std::env::args().any(|a| a == "--duel") {
+    if flag("--duel") {
         facet::slime::spawn_slime(&mut commands, &mut meshes, &slimes, Vec3::new(x0, 60.0, z0 - 2.2), 1.3, 101);
         return;
     }
     // --spar: an armed human drilling its pre-designed strikes (forward, up,
     // down) on a training dummy, side-on to the camera (--weapon spear for a
     // spear).
-    if std::env::args().any(|a| a == "--spar") {
-        let weapon = match std::env::args().skip_while(|a| a != "--weapon").nth(1).as_deref() {
+    if flag("--spar") {
+        let weapon = match arg::<String>("--weapon").as_deref() {
             Some("spear") => facet::combat::WeaponKind::Spear,
             Some("fists") => facet::combat::WeaponKind::Fists,
             _ => facet::combat::WeaponKind::Sword,
@@ -703,7 +703,7 @@ fn spawn_creatures(
             if let Some(mut armed) = world.get_mut::<facet::armed::Armed>(e) {
                 armed.drill = true;
                 // --strike NAME starts the drill at that strike (e.g. stab).
-                if let Some(name) = std::env::args().skip_while(|a| a != "--strike").nth(1) {
+                if let Some(name) = arg::<String>("--strike") {
                     armed.drill_from(&name);
                 }
             }
@@ -729,8 +729,8 @@ fn spawn_creatures(
         return;
     }
     // --styles: five villagers in a row facing the camera (for comparing looks).
-    if std::env::args().any(|a| a == "--styles") {
-        let headgear = std::env::args().skip_while(|a| a != "--headgear").nth(1).and_then(|n| facet::human::Headgear::from_name(&n));
+    if flag("--styles") {
+        let headgear = arg::<String>("--headgear").and_then(|n| facet::human::Headgear::from_name(&n));
         for i in 0..5 {
             let x = (i as f32 - 2.0) * 1.15;
             let mut look = facet::human::HumanLook::random(&mut rng);
@@ -753,9 +753,9 @@ fn spawn_creatures(
     }
     // --beasts: the beasts in a row facing the camera, standing still (for
     // screenshots; --face R turns them; --hunt: and coming for you).
-    if std::env::args().any(|a| a == "--beasts") {
+    if flag("--beasts") {
         use facet::beast::{Beast, spawn_boar, spawn_rat, spawn_toad, spawn_wolf};
-        let hunt = std::env::args().any(|a| a == "--hunt");
+        let hunt = flag("--hunt");
         let dist = arg("--dist").unwrap_or(4.5);
         // (--face R turns them, radians.)
         let face = arg("--face").unwrap_or(0.0);
@@ -783,7 +783,7 @@ fn spawn_creatures(
     }
     // --lineup: three villagers standing still facing the camera, and a
     // slime close by (for screenshots).
-    if std::env::args().any(|a| a == "--lineup") {
+    if flag("--lineup") {
         for (i, x) in [-1.3f32, 0.0, 1.3].into_iter().enumerate() {
             let look = facet::human::HumanLook::random(&mut rng);
             let e = facet::human::spawn_human(&mut commands, &mut meshes, &humans, Vec3::new(x0 + x, 60.0, z0 - 4.0), look, 0.0, i as u32 + 1);

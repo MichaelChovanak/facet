@@ -25,6 +25,7 @@
 //!   middle of the valley, turning on whatever comes close. With
 //!   `--headless` (see `headless`) that is a whole run with no window.
 
+use crate::args::{arg, flag};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use facet::combat::CombatHit;
@@ -54,7 +55,7 @@ impl Plugin for SurvivorsUiPlugin {
             .init_resource::<Blows>()
             .add_systems(Startup, (spawn_hud, spawn_marks, spawn_cards))
             .add_systems(Update, (start_late, hud, notices, cards, click_cards, summary, give_up, marks, aimed).chain())
-            .add_systems(Update, bot.before(facet::combat::CombatSet).run_if(|| std::env::args().any(|a| a == "--bot")));
+            .add_systems(Update, bot.before(facet::combat::CombatSet).run_if(|| flag("--bot")));
     }
 }
 
@@ -182,11 +183,11 @@ fn start_late(mut waves: ResMut<Waves>, mut run: ResMut<Run>, mut done: Local<bo
         return;
     }
     *done = true;
-    if let Some(t) = arg_f32("--time") {
+    if let Some(t) = arg::<f32>("--time") {
         waves.time = t;
         run.time = t;
     }
-    if let Some(n) = arg_f32("--level") {
+    if let Some(n) = arg::<f32>("--level") {
         for _ in 0..n as u32 {
             let next = need(run.level);
             run.gain(next);
@@ -298,7 +299,7 @@ fn cards(
 }
 
 fn click_cards(run: Res<Run>, cards: Query<(&Card, &Interaction), Changed<Interaction>>, mut choose: MessageWriter<Choose>, mut restart: MessageWriter<Restart>) {
-    if std::env::args().any(|a| a == "--autopick") {
+    if flag("--autopick") {
         if run.offer.is_some() {
             choose.write(Choose(0));
         } else if run.over {
@@ -410,9 +411,6 @@ fn marks(
     }
 }
 
-fn arg_f32(name: &str) -> Option<f32> {
-    std::env::args().skip_while(|a| a != name).nth(1).and_then(|s| s.parse().ok())
-}
 
 /// --bot: stand and fight. Face the nearest foe and slash across it, over
 /// and over (wind the hand out right, grip, sweep through to the left: a
@@ -469,7 +467,7 @@ fn bot(
     let foe = foes.iter().map(|f| f.translation()).min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
     // --march: it walks too. Up the middle of the valley while nothing is
     // close, at whatever comes within MARCH_NOTICE, and it stands to fight.
-    let march = std::env::args().any(|a| a == "--march");
+    let march = flag("--march");
     // A fight where no blow lands either way for MARCH_PATIENCE s (the foe
     // is down a pit, up a ledge, behind a trunk) is left behind: it walks
     // on for a few seconds before it looks at anything again.

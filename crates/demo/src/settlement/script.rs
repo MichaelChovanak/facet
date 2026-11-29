@@ -13,6 +13,7 @@
 //! - `--settlement-say TEXT`: a second after opening the panel, type TEXT
 //!   and press Enter (a reasoning-backed reply).
 
+use crate::args::arg;
 use bevy::prelude::*;
 use facet::FirstPerson;
 use facet::settlement::events::{Action, Dev, Input, Source};
@@ -20,9 +21,6 @@ use facet::settlement::plugin::Settlement;
 
 use super::ui::{SettlementUi, View};
 
-fn arg<T: std::str::FromStr>(name: &str) -> Option<T> {
-    std::env::args().skip_while(|a| a != name).nth(1).and_then(|s| s.parse().ok())
-}
 
 #[derive(Resource, Default)]
 pub struct Script {
