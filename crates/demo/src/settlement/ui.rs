@@ -433,7 +433,7 @@ fn render_panel(mut commands: Commands, mut ui: ResMut<SettlementUi>, s: Res<Set
     *vis = Visibility::Inherited;
     // Refresh on change, or a few times a second (state moves under it).
     *last += 1;
-    if !ui.dirty && *last % 15 != 0 {
+    if !ui.dirty && !(*last).is_multiple_of(15) {
         return;
     }
     ui.dirty = false;

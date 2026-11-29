@@ -1,6 +1,5 @@
 //! Phase 4: collective decisions and their consequences (A04, A06, A07).
 
-use facet::settlement::economy::*;
 use facet::settlement::events::*;
 use facet::settlement::groups::*;
 use facet::settlement::ids::*;

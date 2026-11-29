@@ -130,7 +130,7 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     let (b, c) = (edge_pts[eb], edge_pts[ec]);
                     let n = n.normalize();
                     let owners = [edge_stones[ea], edge_stones[eb], edge_stones[ec]];
-                    let seam_with_ground = owners.iter().any(|&s| s == NO_STONE) && owners.iter().any(|&s| s != NO_STONE);
+                    let seam_with_ground = owners.contains(&NO_STONE) && owners.iter().any(|&s| s != NO_STONE);
                     let look = match ground_look {
                         Some(g) if seam_with_ground => g,
                         _ => look,

@@ -246,10 +246,11 @@ impl Provider for ScriptedProvider {
             };
             match delay {
                 Some(d) if now >= at + d => {
-                    let usage = Some(Usage { input: mock_tokens(&req.system) + mock_tokens(&req.user), output: 20, reasoning: 0 });
+                    let input = mock_tokens(&req.system) + mock_tokens(&req.user);
+                    let usage = Some(Usage { input, output: 20, reasoning: 0 });
                     let (result, usage) = match b {
                         Behaviour::Answer(_) => (Ok(respond(&req)), usage),
-                        Behaviour::Transient(_) => (Err(ProviderError::Transient("503 overloaded".into())), Some(Usage { input: usage.unwrap().input, output: 0, reasoning: 0 })),
+                        Behaviour::Transient(_) => (Err(ProviderError::Transient("503 overloaded".into())), Some(Usage { input, output: 0, reasoning: 0 })),
                         Behaviour::Permanent(_) => (Err(ProviderError::Permanent("400 bad request".into())), None),
                         Behaviour::Overcount(_) => (Ok(respond(&req)), Some(Usage { input: req.reserved_input + 50, output: 20, reasoning: 0 })),
                         Behaviour::Raw(_, t) => (Ok(t), usage),

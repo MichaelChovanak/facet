@@ -99,7 +99,7 @@ fn dialogue_eval() {
                 let p = sim.agent(npc).pos;
                 sim.agents.get_mut(&me).unwrap().pos = [p[0] + 0.5, p[1]];
                 sim.apply(Input::Act { actor: me, action: Action::Speak { to: npc, words: line.to_string() }, source: Source::Player, key: None });
-                let job = sim.jobs.values().filter(|j| j.actor == npc && !sim.jobs_done.contains(&j.id)).last().cloned().expect("a dialogue job");
+                let job = sim.jobs.values().rfind(|j| j.actor == npc && !sim.jobs_done.contains(&j.id)).cloned().expect("a dialogue job");
                 let c = context::build(&sim, &job, &budget).expect("a context");
                 if std::env::var("FACET_EVAL_SHOW_CONTEXT").is_ok() {
                     println!("  [context] {}", c.user);

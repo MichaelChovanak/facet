@@ -6,6 +6,20 @@ default-members = ["crates/demo"]
 [workspace.dependencies]
 bevy = "0.19.0"
 
+[workspace.lints.clippy]
+# Bevy systems take what they need as arguments, and queries are long types.
+too_many_arguments = "allow"
+type_complexity = "allow"
+# Module docs line their lists up in columns.
+doc_overindented_list_items = "allow"
+# `Rng::next`, `Valley::into_wall`: named for what they do.
+should_implement_trait = "allow"
+wrong_self_convention = "allow"
+# Index loops over the eight cube corners read as the tables they follow.
+needless_range_loop = "allow"
+# Settlement refusals carry the whole reason.
+result_large_err = "allow"
+
 [profile.dev]
 opt-level = 1
 

@@ -262,7 +262,7 @@ impl Plugin for SurvivorsPlugin {
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let glow = |c: Color| StandardMaterial { base_color: c, unlit: true, ..default() };
     commands.insert_resource(SurvivorsAssets {
-        mote: meshes.add(Mesh::from(Sphere::new(1.0).mesh().ico(0).unwrap())),
+        mote: meshes.add(Sphere::new(1.0).mesh().ico(0).unwrap()),
         glow: [
             materials.add(glow(Color::linear_rgb(0.6, 2.2, 4.0))),
             materials.add(glow(Color::linear_rgb(0.8, 4.0, 1.2))),

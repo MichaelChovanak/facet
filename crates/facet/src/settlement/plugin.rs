@@ -208,7 +208,7 @@ impl Settlement {
         self.committed += 1;
         let tx = Committed { n: self.committed, seq: applied.seq, tick, input, changes: applied.changes.clone() };
         self.offer(tx);
-        if is_tick && self.sim.tick % self.checkpoint_every == 0 {
+        if is_tick && self.sim.tick.is_multiple_of(self.checkpoint_every) {
             self.checkpoint();
         }
         applied
@@ -402,6 +402,9 @@ fn sync_bodies(mut commands: Commands, mut s: ResMut<Settlement>, mut meshes: Re
 
 /// Run the social clock: queued inputs first, then as many steps as real
 /// time owes, inside the work slice.
+// (The replay feed is taken up afresh at each use: `s` is borrowed whole
+// in between.)
+#[allow(clippy::unnecessary_unwrap)]
 fn drive(time: Res<Time>, mut s: ResMut<Settlement>, bodies: Query<(&SettlementBody, &GlobalTransform)>, mut out: MessageWriter<SettlementChange>) {
     let _cpu = cpu_scope();
     let start = Instant::now();

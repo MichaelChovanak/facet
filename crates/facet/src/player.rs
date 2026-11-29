@@ -244,14 +244,13 @@ fn place_on_ground(time: Res<Time>, terrain: Res<Terrain>, mut players: Query<(&
         let top = Vec3::new(tf.translation.x, tf.translation.y + 64.0, tf.translation.z);
         let column = terrain.chunk_at(tf.translation);
         let ready = terrain.colliders.keys().any(|c| c.x == column.x && c.z == column.z);
-        if ready {
-            if let Some(hit) = terrain.raycast(top, Vec3::NEG_Y, 200.0) {
+        if ready
+            && let Some(hit) = terrain.raycast(top, Vec3::NEG_Y, 200.0) {
                 tf.translation = hit.point + Vec3::Y * 0.2;
                 fp.placed = true;
                 fp.velocity = Vec3::ZERO;
                 continue;
             }
-        }
         tf.translation.y = (tf.translation.y - 40.0 * time.delta_secs()).max(-90.0);
     }
 }

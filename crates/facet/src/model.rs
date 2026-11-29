@@ -279,11 +279,10 @@ mod tests {
                     }
                     let blob = gltf.blob.as_deref();
                     let reader = prim.reader(|buffer| if buffer.index() == 0 { blob } else { None });
-                    if let Some(weights) = reader.read_weights(0) {
-                        if weights.into_f32().any(|w| w.iter().filter(|&&x| x > 0.001).count() != 1) {
+                    if let Some(weights) = reader.read_weights(0)
+                        && weights.into_f32().any(|w| w.iter().filter(|&&x| x > 0.001).count() != 1) {
                             problems.push(format!("{}: bends between bones (rigid parts: each vertex on one bone)", mesh.name().unwrap_or("?")));
                         }
-                    }
                 }
             }
             stack.extend(node.children().map(|c| (c, world)));

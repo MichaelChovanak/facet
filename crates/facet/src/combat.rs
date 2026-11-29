@@ -784,13 +784,12 @@ fn history_min_dist(history: &VecDeque<(f32, Vec2)>, now: f32, window: f32) -> f
     let mut best = f32::MAX;
     let mut prev: Option<Vec2> = None;
     for &(t, p) in history {
-        if let Some(a) = prev {
-            if t >= cutoff {
+        if let Some(a) = prev
+            && t >= cutoff {
                 let seg = p - a;
                 let u = if seg.length_squared() > 0.0 { (-a.dot(seg) / seg.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
                 best = best.min((a + seg * u).length()).min(p.length());
             }
-        }
         prev = Some(p);
     }
     best
@@ -2171,12 +2170,11 @@ fn stab_strike(c: &mut Combat, world: &mut Strikes, view: &GlobalTransform) {
             world.hits.push(CombatHit { target: e, dir, point: h.center(t.feet), from: cam_pos, damage: BASE_ATTACK * mult * c.power, crit: crit || technique, technique, by: world.owner });
         }
     }
-    if !c.struck_terrain {
-        if let Some(hit) = world.terrain.raycast(hand_w, dir, spec.length) {
+    if !c.struck_terrain
+        && let Some(hit) = world.terrain.raycast(hand_w, dir, spec.length) {
             world.terrain.sculpt(Shape::Sphere { center: hit.point - hit.normal * 0.04, radius: 0.15 * c.carve }, Brush::Remove);
             c.struck_terrain = true;
         }
-    }
 }
 
 // ── Viewmodel ──────────────────────────────────────────────────────────────

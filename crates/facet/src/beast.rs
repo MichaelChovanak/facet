@@ -739,11 +739,10 @@ fn pounce(
         let i = p.beat as usize;
         p.t += dt / beats[i];
         // Track it through most of the tell.
-        if p.beat == Beat::Tell && p.t < AIM_LOCK {
-            if let Ok((ptf, hittable, _)) = prey.get(p.target) {
+        if p.beat == Beat::Tell && p.t < AIM_LOCK
+            && let Ok((ptf, hittable, _)) = prey.get(p.target) {
                 p.aim = aim_point(ptf.translation(), hittable);
             }
-        }
         // A toad spits as its strike begins, at where it last saw its prey.
         if p.beat == Beat::Strike && !p.landed && kind == BeastKind::Toad {
             p.landed = true;
@@ -761,8 +760,7 @@ fn pounce(
         // The jaws find it during the strike.
         if p.beat == Beat::Strike && !p.landed
             && let Some(jaws) = kind.jaws(here, tf.rotation, b.size, p.t)
-        {
-            if let Ok((ptf, hittable, fp)) = prey.get(p.target) {
+            && let Ok((ptf, hittable, fp)) = prey.get(p.target) {
                 let center = aim_point(ptf.translation(), hittable);
                 let reach = hittable.map_or(0.4, |h| h.radius) + 0.35 * b.size.max(1.0);
                 if jaws.distance(center) <= reach && !fp.is_some_and(|f| f.flying) {
@@ -771,7 +769,6 @@ fn pounce(
                     hits.write(CombatHit { target: p.target, dir, point: center, from: here, damage: kind.bite() * stats.might(), crit: false, technique: false, by: None });
                 }
             }
-        }
         // A walker: stand and crouch, leap (or charge) along the line, land
         // (a toad stays put).
         if let Some(c) = c.as_mut() {

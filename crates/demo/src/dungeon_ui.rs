@@ -147,25 +147,22 @@ fn spawn_zoo(
     let goblin = facet::goblin::spawn_goblin(&mut commands, &mut meshes, &humans, &beasts.material, g, 7, !hunting);
     commands.queue(move |world: &mut World| {
         for e in [wolf, bat] {
-            if let Some(mut beast) = world.get_mut::<facet::beast::Beast>(e) {
-                if !hunting {
+            if let Some(mut beast) = world.get_mut::<facet::beast::Beast>(e)
+                && !hunting {
                     beast.aggro = 0.0;
                 }
-            }
         }
-        if let Some(mut c) = world.get_mut::<facet::creature::Creature>(wolf) {
-            if !hunting {
+        if let Some(mut c) = world.get_mut::<facet::creature::Creature>(wolf)
+            && !hunting {
                 c.pause = 1e9;
                 // Side-on to the camera.
                 c.yaw = -std::f32::consts::FRAC_PI_2;
             }
-        }
-        if let Some(mut c) = world.get_mut::<facet::creature::Creature>(goblin) {
-            if !hunting {
+        if let Some(mut c) = world.get_mut::<facet::creature::Creature>(goblin)
+            && !hunting {
                 c.home = g;
                 c.yaw = std::f32::consts::PI;
             }
-        }
     });
 }
 
@@ -547,13 +544,12 @@ fn overseer_hands(
         }
     }
     let locked = cursor_locked(&cursors);
-    if locked && mouse.just_pressed(MouseButton::Left) {
-        if let Some(i) = hovered.filter(|&i| dungeon::stash(&mut brood, i)) {
+    if locked && mouse.just_pressed(MouseButton::Left)
+        && let Some(i) = hovered.filter(|&i| dungeon::stash(&mut brood, i)) {
             let place = brood.places[i];
             let fate = if place.mob.is_some() { "it lives on, but won't regrow until you set the point down" } else { "it won't regrow until you set the point down" };
             notices.lines.push((format!("{} respawn point picked up: {fate}.", place.species.name()), NOTICE_TIME * 1.5));
         }
-    }
     // Where the selected kind would go.
     let Some(&species) = Species::ALL.get(hand.selected) else { return };
     if brood.stored(species) == 0 {

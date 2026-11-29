@@ -789,7 +789,7 @@ impl Sim {
             self.close_talks();
         }
         // Reasoning nobody answered for four simulated hours is dropped.
-        if self.tick % 360 == 0 {
+        if self.tick.is_multiple_of(360) {
             let old: Vec<JobId> = self.jobs.values().filter(|j| self.now.since(j.created) > 4 * HOUR).map(|j| j.id).collect();
             for j in old {
                 self.jobs.remove(&j);

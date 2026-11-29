@@ -11,16 +11,16 @@ is the Dungeon Core game design.
 cargo run --release            # play the demo (default member: crates/demo)
 cargo test --workspace         # all tests (about 1 min after the first build)
 cargo test -p facet            # engine tests only
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 - The first build takes several minutes (Bevy); later ones are incremental.
 - Tests need no window or GPU. `crates/demo/tests/headless.rs` runs the
   real game windowless and fails if the same run twice ends differently. Seven are `#[ignore]`d on purpose: they are
   censuses and timing reports, or need a live model (`FACET_LLM_MODEL`).
-- Clippy currently reports about 75 warnings and no errors. Don't add new
-  ones; `type_complexity` and `too_many_arguments` are normal for Bevy
-  systems and can be left.
+- Clippy is clean and CI fails on any warning (`-- -D warnings`). The
+  lints the project sets aside (Bevy's long argument lists and query
+  types, a few style ones) are in the root `Cargo.toml`.
 - There is no rustfmt config and the code is not rustfmt-clean (long
   lines are the house style). Do not run `cargo fmt` over existing files.
 

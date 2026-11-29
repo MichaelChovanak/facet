@@ -451,7 +451,7 @@ impl Rng {
 
     pub fn pick<T: Copy>(&mut self, items: &[T]) -> T {
         // High bits: xorshift's low bits are poorly mixed.
-        items[((self.next() >> 8) as u64 * items.len() as u64 >> 24) as usize]
+        items[(((self.next() >> 8) as u64 * items.len() as u64) >> 24) as usize]
     }
 }
 

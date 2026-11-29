@@ -485,7 +485,7 @@ fn spawn_core(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     // Brighter than white, so they glow against a bright sky.
     let mote = materials.add(StandardMaterial { base_color: Color::linear_rgb(4.0, 4.0, 4.2), unlit: true, ..default() });
     let wisp = materials.add(StandardMaterial { base_color: Color::linear_rgb(2.5, 4.0, 5.0), unlit: true, ..default() });
-    let mote_mesh = meshes.add(Mesh::from(Sphere::new(1.0).mesh().ico(0).unwrap()));
+    let mote_mesh = meshes.add(Sphere::new(1.0).mesh().ico(0).unwrap());
     let mut rng = Rng(0x5eed_c0de);
     for i in 0..MOTES {
         // Half hang on its edge so the boundary reads; half drift in.
@@ -729,13 +729,12 @@ fn regrow(
     for place in &mut brood.places {
         // A living mob guards round its point (wherever that's been moved).
         if let Some(mob) = place.mob {
-            if let (Some(post), Ok(mut c)) = (place.post, guards.get_mut(mob)) {
-                if c.home != post {
+            if let (Some(post), Ok(mut c)) = (place.post, guards.get_mut(mob))
+                && c.home != post {
                     c.home = post;
                     c.wander_radius = 0.0;
                     c.target = None;
                 }
-            }
             // (A flier hangs about over its point.)
             if let (Some(post), Ok(mut b)) = (place.post, fliers.get_mut(mob)) {
                 b.home = post;

@@ -1021,7 +1021,7 @@ fn tool_input(scroll: Res<AccumulatedMouseScroll>, combat: Res<facet::combat::Co
 /// Swing direction for strike number `n`, in the camera's screen plane:
 /// sword swings alternate diagonals; claws rake steeply downward.
 fn swing_dir(kind: SlashKind, n: u32, cam: &GlobalTransform) -> Vec3 {
-    let side = if n % 2 == 0 { 1.0 } else { -1.0 };
+    let side = if n.is_multiple_of(2) { 1.0 } else { -1.0 };
     let angle: f32 = match kind {
         SlashKind::Sword => 30f32.to_radians() * side,
         SlashKind::Claws { .. } => 70f32.to_radians() + 10f32.to_radians() * side,
