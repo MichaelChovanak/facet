@@ -31,6 +31,7 @@
 //! - `trees`      procedural trees grown into the density field (`Forest` generator)
 //! - `debris`     loose pieces of the world (felled treetops) burst into particles
 //! - `flash`      struck bodies flash white
+//! - `impact`     hitstop and screen shake when blows land
 //! - `stats`      STR / DEX / VIT and health
 //! - `inventory`  materials gathered from what you break, weapons, hotbar
 //! - `equipment`  armour and charms worn: armour soaks blows, gear adds stats
@@ -55,6 +56,7 @@ pub mod flash;
 pub mod generate;
 pub mod goblin;
 pub mod human;
+pub mod impact;
 pub mod hunt;
 pub mod inventory;
 pub mod lowpoly;
@@ -159,7 +161,7 @@ impl Plugin for FacetPlugin {
             stats::StatsPlugin,
             inventory::InventoryPlugin,
         ))
-        .add_plugins((flash::FlashPlugin, model::ModelPlugin, bestiary::BestiaryPlugin))
+        .add_plugins((flash::FlashPlugin, impact::ImpactPlugin, model::ModelPlugin, bestiary::BestiaryPlugin))
         .insert_resource(self.gameplay);
         match self.gameplay {
             Gameplay::DungeonCore => {

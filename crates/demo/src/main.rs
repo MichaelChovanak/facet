@@ -100,6 +100,10 @@ fn main() {
         app.add_systems(Update, bench_slash);
         app.add_systems(Last, |_: Option<Res<SlashBench>>| facet::profile::end_frame());
     }
+    // --calm: no hitstop and no screen shake.
+    if flag("--calm") {
+        app.insert_resource(facet::impact::Feel::calm());
+    }
     if let Some(path) = arg::<String>("--shot") {
         app.insert_resource(AutoShot { path, timer: 0.0, taken: false, count: 0 });
         app.add_systems(Update, auto_shot);
@@ -1139,7 +1143,7 @@ fn sculpt(
 }
 
 fn update_hud(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     tool: Res<Tool>,
     terrain: Res<Terrain>,
     players: Query<(&FirstPerson, &Transform, Option<&Stats>, Option<&Health>, Option<&Inventory>)>,
