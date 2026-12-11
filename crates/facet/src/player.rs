@@ -1,6 +1,14 @@
 //! Kinematic first-person controller: a capsule that walks on the terrain's
 //! render triangles. The player entity's Transform is the FEET position and
 //! carries the yaw; the `FirstPersonCamera` child carries the pitch.
+//!
+//! **Dodge roll** (Left Alt, or a mouse side button; `Moves::dodge`): on the
+//! ground, a quick burst along the way you're moving (straight back if you
+//! aren't), [`ROLL_TIME`] long, fastest at the start, with the camera
+//! dipping through it. For its first [`ROLL_IFRAMES`] s nothing can hurt
+//! you (`Health::immune`) or knock you about. You can roll again
+//! [`ROLL_COOLDOWN`] s after one ends. DEX makes it faster, so it goes
+//! further.
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
@@ -41,7 +49,46 @@ pub struct FirstPerson {
     /// driver's to set too. The body's counterpart of `Combat::script`.
     pub script: Option<Moves>,
     pub tuning: Tuning,
+    /// The dodge roll under way, if any, and when the next may start.
+    pub roll: Roll,
 }
+
+/// A dodge roll: see the module docs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Roll {
+    /// Seconds of the roll still to go (0: not rolling).
+    pub left: f32,
+    /// Which way (world, horizontal, unit).
+    pub dir: Vec3,
+    /// Seconds until another roll may start.
+    pub cooldown: f32,
+    /// A roll started this step (for whoever grants its i-frames).
+    pub started: bool,
+}
+
+impl Roll {
+    pub fn rolling(&self) -> bool {
+        self.left > 0.0
+    }
+
+    /// How far through the roll (0 at the start, 1 at the end).
+    pub fn progress(&self) -> f32 {
+        if self.rolling() { 1.0 - self.left / ROLL_TIME } else { 0.0 }
+    }
+}
+
+/// How long a dodge roll lasts (s).
+pub const ROLL_TIME: f32 = 0.38;
+/// How long into a roll nothing can hurt you (s).
+pub const ROLL_IFRAMES: f32 = 0.28;
+/// Seconds after a roll ends before the next may start.
+pub const ROLL_COOLDOWN: f32 = 0.35;
+/// A roll's speed at the start (m/s, times DEX's speed); it eases to
+/// [`ROLL_END_SPEED`] of that by the end.
+pub const ROLL_SPEED: f32 = 14.0;
+const ROLL_END_SPEED: f32 = 0.5;
+/// How far the camera dips mid-roll (m).
+const ROLL_DIP: f32 = 0.55;
 
 #[derive(Clone)]
 pub struct Tuning {
@@ -104,6 +151,7 @@ impl Default for FirstPerson {
             jump_scale: 1.0,
             script: None,
             tuning: Tuning::default(),
+            roll: Roll::default(),
         }
     }
 }
@@ -217,7 +265,8 @@ fn look(
             fp.pitch = (fp.pitch - motion.delta.y * k).clamp(-1.54, 1.54);
         }
         tf.rotation = Quat::from_rotation_y(fp.yaw);
-        let target = fp.eye_height();
+        // (Mid-roll the head ducks: deepest halfway through.)
+        let target = fp.eye_height() - ROLL_DIP * (fp.roll.progress() * std::f32::consts::PI).sin();
         fp.view_eye = if fp.view_eye.is_finite() {
             fp.view_eye + (target - fp.view_eye) * (1.0 - (-CROUCH_EASE * time.delta_secs()).exp())
         } else {
@@ -256,10 +305,11 @@ fn place_on_ground(time: Res<Time>, terrain: Res<Terrain>, mut players: Query<(&
 }
 
 /// Blows (a slime's bite) knock the player back and off their feet a little.
-fn knocked_back(mut hits: MessageReader<crate::combat::CombatHit>, mut players: Query<&mut FirstPerson>) {
+fn knocked_back(mut hits: MessageReader<crate::combat::CombatHit>, mut players: Query<(&mut FirstPerson, Option<&crate::stats::Health>)>) {
     for hit in hits.read() {
-        let Ok(mut fp) = players.get_mut(hit.target) else { continue };
-        if fp.flying {
+        let Ok((mut fp, health)) = players.get_mut(hit.target) else { continue };
+        // (Rolled clear: the blow never landed.)
+        if fp.flying || health.is_some_and(|h| h.immune > 0.0) {
             continue;
         }
         fp.velocity += hit.push_dir() * 4.0 + Vec3::Y * 2.5;
@@ -284,16 +334,18 @@ fn toggle_fly(keys: Res<ButtonInput<KeyCode>>, mut players: Query<&mut FirstPers
 fn walk(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
     terrain: Res<Terrain>,
-    mut players: Query<(&mut FirstPerson, &mut Transform)>,
+    mut players: Query<(&mut FirstPerson, &mut Transform, Option<&mut crate::stats::Health>)>,
     mut contacts: Local<Vec<Contact>>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
     let input = Vec2::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::KeyW, KeyCode::KeyS));
     let sprint = keys.pressed(KeyCode::ShiftLeft);
+    let dodge = keys.just_pressed(KeyCode::AltLeft) || mouse.just_pressed(MouseButton::Back) || mouse.just_pressed(MouseButton::Forward);
 
-    for (mut fp, mut tf) in &mut players {
+    for (mut fp, mut tf, health) in &mut players {
         if !fp.placed {
             continue;
         }
@@ -310,9 +362,13 @@ fn walk(
 
         let mut feet = tf.translation;
         let crouch = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-        let moves = if fp.idle { Moves::default() } else { fp.script.unwrap_or(Moves { input, jump: keys.just_pressed(KeyCode::Space), sprint, crouch }) };
+        let moves = if fp.idle { Moves::default() } else { fp.script.unwrap_or(Moves { input, jump: keys.just_pressed(KeyCode::Space), sprint, crouch, dodge }) };
         step_walking(&mut fp, &mut feet, moves, dt, &terrain, &mut contacts);
         tf.translation = feet;
+        if fp.roll.started
+            && let Some(mut h) = health {
+                h.immune = h.immune.max(ROLL_IFRAMES);
+            }
 
         // Fell out of the world (e.g. dug through the bottom): try again.
         if tf.translation.y < -500.0 {
@@ -332,11 +388,13 @@ pub struct Moves {
     pub sprint: bool,
     /// Crouch held: on the ground, crouch; in the air, tuck the legs up.
     pub crouch: bool,
+    /// Dodge roll pressed this frame.
+    pub dodge: bool,
 }
 
 /// One frame of walking physics (no input devices, no ECS: testable).
 pub fn step_walking(fp: &mut FirstPerson, feet: &mut Vec3, moves: Moves, dt: f32, terrain: &Terrain, contacts: &mut Vec<Contact>) {
-    let Moves { input, jump, sprint, crouch } = moves;
+    let Moves { input, jump, sprint, crouch, dodge } = moves;
     let t = fp.tuning.clone();
     unstick(terrain, feet, fp);
 
@@ -378,8 +436,31 @@ pub fn step_walking(fp: &mut FirstPerson, feet: &mut Vec3, moves: Moves, dt: f32
     fp.velocity.x = horiz.x;
     fp.velocity.z = horiz.y;
 
+    // Dodge roll: overrides walking while it lasts.
+    let roll = &mut fp.roll;
+    roll.started = false;
+    roll.cooldown = (roll.cooldown - dt).max(0.0);
+    if dodge && !roll.rolling() && roll.cooldown <= 0.0 && fp.grounded && !fp.crouched {
+        // Along the way you're moving, else straight back.
+        roll.dir = if wish_dir == Vec3::ZERO { rot * Vec3::Z } else { wish_dir };
+        roll.left = ROLL_TIME;
+        roll.started = true;
+    }
+    let rolling = roll.rolling();
+    if rolling {
+        let t_in = 1.0 - roll.left / ROLL_TIME;
+        let v = roll.dir * ROLL_SPEED * fp.speed_scale * (1.0 + (ROLL_END_SPEED - 1.0) * t_in);
+        fp.velocity.x = v.x;
+        fp.velocity.z = v.z;
+        let roll = &mut fp.roll;
+        roll.left = (roll.left - dt).max(0.0);
+        if !roll.rolling() {
+            roll.cooldown = ROLL_COOLDOWN;
+        }
+    }
+
     // Vertical.
-    if fp.grounded && jump {
+    if fp.grounded && jump && !rolling {
         fp.velocity.y = t.jump_speed * fp.jump_scale;
         fp.grounded = false;
     }
@@ -520,6 +601,57 @@ mod tests {
         let (nimble_walked, nimble_jumped) = trial(nimble.speed(), nimble.jump());
         assert!(nimble_walked > walked * 1.2, "walked {walked} -> {nimble_walked}");
         assert!(nimble_jumped > jumped * 1.3, "jumped {jumped} -> {nimble_jumped}");
+    }
+
+    /// Settle a player on the flat world, then give it `moves` on the first
+    /// frame and `then` for the rest of `frames`; where it ended up.
+    fn after(moves: Moves, then: Moves, frames: usize) -> (FirstPerson, Vec3, Vec3) {
+        let (terrain, _) = flat_world();
+        let mut fp = FirstPerson { placed: true, ..default() };
+        let mut feet = Vec3::new(-8.0, GROUND + 0.5, 0.0);
+        run(&mut fp, &mut feet, &terrain, Vec2::ZERO, 60);
+        let start = feet;
+        let mut contacts = Vec::new();
+        for i in 0..frames {
+            step_walking(&mut fp, &mut feet, if i == 0 { moves } else { then }, 1.0 / 60.0, &terrain, &mut contacts);
+        }
+        (fp, start, feet)
+    }
+
+    #[test]
+    fn a_roll_carries_you_further_than_running() {
+        let ahead = Moves { input: Vec2::Y, ..default() };
+        let frames = (ROLL_TIME * 60.0).ceil() as usize + 1;
+        let (_, s, ran) = after(Moves { sprint: true, ..ahead }, Moves { sprint: true, ..ahead }, frames);
+        let (fp, r, rolled) = after(Moves { dodge: true, ..ahead }, ahead, frames);
+        let (ran, rolled) = (s.distance(ran), r.distance(rolled));
+        assert!(rolled > ran * 1.3, "rolled {rolled} m, sprinted {ran} m");
+        assert!(rolled > 3.0 && rolled < 5.0, "a roll goes about 4 m, not {rolled}");
+        assert!(!fp.roll.rolling() && fp.roll.cooldown > 0.0, "it ends, and the next has to wait");
+    }
+
+    #[test]
+    fn a_roll_with_no_direction_goes_backward() {
+        let (_, start, end) = after(Moves { dodge: true, ..default() }, Moves::default(), 20);
+        assert!(end.z - start.z > 1.5, "facing -z, a standing roll goes +z ({start} -> {end})");
+    }
+
+    #[test]
+    fn no_roll_in_the_air_or_twice_at_once() {
+        let (fp, ..) = after(Moves { jump: true, ..default() }, Moves { dodge: true, ..default() }, 10);
+        assert!(!fp.roll.rolling(), "no rolling mid-jump");
+        let (terrain, _) = flat_world();
+        let mut fp = FirstPerson { placed: true, ..default() };
+        let mut feet = Vec3::new(-8.0, GROUND + 0.5, 0.0);
+        run(&mut fp, &mut feet, &terrain, Vec2::ZERO, 60);
+        let mut contacts = Vec::new();
+        let dodge = Moves { dodge: true, ..default() };
+        let mut starts = 0;
+        for _ in 0..((ROLL_TIME + ROLL_COOLDOWN) * 60.0) as usize - 2 {
+            step_walking(&mut fp, &mut feet, dodge, 1.0 / 60.0, &terrain, &mut contacts);
+            starts += fp.roll.started as usize;
+        }
+        assert_eq!(starts, 1, "mashing the key rolls once, then waits out the cooldown");
     }
 
     #[test]

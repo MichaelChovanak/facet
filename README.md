@@ -9,13 +9,13 @@ cargo test -p facet            # engine tests
 ```
 
 **Controls:** click to capture the mouse, Esc to release · WASD / Space / Shift
-to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · F to fly · **V** third person · **Q** sword slash (swings alternate) · **E** claw rake · **1–4** the hotbar slot in hand · **Tab** inventory (click a recipe on the left to craft it; click an item, then a hotbar slot, or hover it and press 1–4; click a slot to empty it). The dot in the crosshair ring is your hand. Empty slot: bare fists, **LMB** left / **RMB** right, hold to wind up and release to punch. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or flick to draw the bow. A material in hand builds: **RMB** places a block of it (one face toward you), wheel for size.
+to move, jump and sprint · Ctrl crouch (in the air: tuck your legs, so a crouch-jump clears ~1.25 blocks) · **Left Alt** (or a mouse side button) dodge roll · F to fly · **V** third person · **Q** sword slash (swings alternate) · **E** claw rake · **1–4** the hotbar slot in hand · **Tab** inventory (click a recipe on the left to craft it; click an item, then a hotbar slot, or hover it and press 1–4; click a slot to empty it). The dot in the crosshair ring is your hand. Empty slot: bare fists, **LMB** left / **RMB** right, hold to wind up and release to punch. Hold **LMB** to grip the sword and swing it with the mouse, pull the spear back and release to thrust, or flick to draw the bow. A material in hand builds: **RMB** places a block of it (one face toward you), wheel for size.
 
 **The loop:** you start with nothing but your fists. What your strikes break off goes straight into your inventory (see `inventory` below): punch dirt for dirt, fell a tree for its wood and leaves. Craft weapons from it (or beat an armed villager and take theirs). Building spends what you gathered.
 
 **Dev flags:** `--kit` (start with every weapon and 5000 of stone, dirt, wood and brick; wooden sword and spear in the hotbar), `--slot N` (start holding hotbar slot N), `--inventory` (start with the panel open), `--seed N`, `--voxel SIZE` (facet scale in meters, default 0.25), `--interp 0..1`
 (0 = chunkier facets), `--x/--z` spawn, `--yaw/--pitch`, `--shot out.png`
-(screenshot after load, then quit; runs without vsync), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--specimens N` (N trees of one `--species broadleaf|pine|palm`, seeds 1..N, `--age A` years old (default 40), in a row on flat ground `--dist D` m ahead: for judging a tree design against its reference in `art/`; `--ages 5,15,40,90` instead grows tree N at each age), `--model NAME[,NAME..]` (Blender models from `assets/models` in a row on flat ground `--dist D` m ahead, facing you; `--face R` turns them, `--wave` swings their arms), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit/--end/--int/--wis N` (player stats, 10 = average).
+(screenshot after load, then quit; runs without vsync), `--stamp` (with --shot: build two test walls and slash them and the ground), `--flat` (flat test world), `--lineup` (villagers + a slime crawling across, for screenshots), `--burst N` (with --shot: N frames 0.2 s apart), `--duel` (a big slime in front of you), `--swing` / `--sweep` (a level cut, the camera turning with it) / `--thrust` / `--draw` / `--punch` / `--hook` / `--backhand` (scripted sword swing, spear thrust, bow shot, a charged left jab, a right hook, a right backhand), `--trees D` (tree density, 0 = none), `--specimens N` (N trees of one `--species broadleaf|pine|palm`, seeds 1..N, `--age A` years old (default 40), in a row on flat ground `--dist D` m ahead: for judging a tree design against its reference in `art/`; `--ages 5,15,40,90` instead grows tree N at each age), `--model NAME[,NAME..]` (Blender models from `assets/models` in a row on flat ground `--dist D` m ahead, facing you; `--face R` turns them, `--wave` swings their arms), `--fell` (with --shot: chop through the tree under the crosshair), `--bench SECS` (no vsync: stand 3 s, fly ahead for SECS, print frame-time stats), `--bench-slash SECS` (no vsync: slash back and forth across fresh ground at the `--str` given, then print frame-time stats, the costliest `profile` scopes, and any frame over 25 ms), `--str/--dex/--vit/--end/--int/--wis N` (player stats, 10 = average), `--calm` (no hitstop and no screen shake).
 
 More, for particular looks and measurements: `--shot-delay S` / `--shot-every S` (with --shot: seconds before the first frame, default 6, and between --burst frames, default 0.2), `--bench-speed V` (with --bench: flying speed, default 15 m/s), `--bench-horde SECS` (with --seat, and --time to pick the stage: let the horde fill up for 20 s, then time SECS of frames and print the stats and the costliest `profile` scopes), `--empty` (nobody about at the spawn: for portraits), `--goblins` (a lineup of goblins, as `--zoo` is of beasts), `--pummel` (a light side-on blow on every creature each second: hit reactions), `--spike` (with --duel: a training post beside the slime for it to spike at, side-on to the camera), `--spar-str N` (with --spar: the sparring partner's STR), `--gear` (one of every piece of gear, a few of them worn).
 
@@ -470,7 +470,7 @@ How stats reach the game:
   `damage` in `PostUpdate` (`DamageSet`), after every system that strikes
   has run. At zero it sends `Died` once.
 - **Invulnerable things:** anything without `Health` (the training dummy)
-  can't be hurt.
+  can't be hurt, and nor can anything while its `Health::immune` lasts (a dodge roll's i-frames).
 - **Dying:**
   - Slimes burst into green particles and split if they're big enough.
   - Humans burst into particles of their own boots, pants, shirt and skin
@@ -662,6 +662,23 @@ Who has what:
 
 Ported from ABYSS, an earlier first-person prototype (`combat.rs`). You hold
 the weapon in a hand you steer with the mouse.
+- **Impact** (`impact.rs`): blows land with weight.
+  - **Hitstop:** when your blow lands the world all but stops (3% speed,
+    `Time<Virtual>`) for 45 ms, +30 ms for a crit, +20 ms for a technique,
+    85 ms for a kill, and 50-100 ms when you're hurt. Hits close together
+    take the longest stop asked for, not the sum. It's timed in real time,
+    which `--fixed` / `--headless` step exactly, so runs still repeat.
+  - **Screen shake:** blows given and taken add trauma (0-1, fading 1.6 a
+    second); the camera turns by trauma² times a smooth wobble, so a light
+    hit nudges it and a big one rattles it. Only the camera moves: you
+    still wield from the eye, so shake never throws your aim.
+  - `--calm` turns both off (`Feel::calm`).
+- **Dodge roll** (`player::Roll`, Left Alt or a mouse side button): on the
+  ground, a 0.38 s burst along the way you're moving (straight back if
+  you aren't), about 4 m, faster with DEX; the camera dips through it.
+  For its first 0.28 s nothing hurts you or knocks you back
+  (`Health::immune`), so a roll through a lunge or a charge beats it. The
+  next can start 0.35 s after one ends.
 - **Hand:** the dot inside the crosshair ring is the hand's offset in camera
   space (`Combat::hand_offset`). Mouse motion moves it (`HAND_SENSITIVITY`,
   in 6 sub-steps per frame), and a spring pulls it back past the weapon's
