@@ -9,6 +9,9 @@
 //! you (`Health::immune`) or knock you about. You can roll again
 //! [`ROLL_COOLDOWN`] s after one ends. DEX makes it faster, so it goes
 //! further.
+//!
+//! The player moves on [`own_dt`]: game time, but not slowed by a hitstop
+//! (`impact`), so the world catches on a blow while you keep moving.
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
@@ -246,8 +249,16 @@ fn grab_cursor(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCo
 /// How fast the camera glides to a new crouch height (1/s).
 const CROUCH_EASE: f32 = 12.0;
 
+/// The player's step (s): the game's, but unslowed by hitstops (the
+/// world's `Time<Virtual>` relative speed), so a blow that freezes the
+/// world for a moment never stalls your own feet or head. Nothing while
+/// the game is paused.
+pub fn own_dt(time: &Time<Virtual>) -> f32 {
+    if time.is_paused() { 0.0 } else { time.delta_secs() / time.relative_speed().max(1e-3) }
+}
+
 fn look(
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
     motion: Res<AccumulatedMouseMotion>,
     cursors: Query<&CursorOptions>,
     mut players: Query<(&mut FirstPerson, &mut Transform, &Children)>,
@@ -268,7 +279,7 @@ fn look(
         // (Mid-roll the head ducks: deepest halfway through.)
         let target = fp.eye_height() - ROLL_DIP * (fp.roll.progress() * std::f32::consts::PI).sin();
         fp.view_eye = if fp.view_eye.is_finite() {
-            fp.view_eye + (target - fp.view_eye) * (1.0 - (-CROUCH_EASE * time.delta_secs()).exp())
+            fp.view_eye + (target - fp.view_eye) * (1.0 - (-CROUCH_EASE * own_dt(&time)).exp())
         } else {
             target
         };
@@ -332,14 +343,14 @@ fn toggle_fly(keys: Res<ButtonInput<KeyCode>>, mut players: Query<&mut FirstPers
 }
 
 fn walk(
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     terrain: Res<Terrain>,
     mut players: Query<(&mut FirstPerson, &mut Transform, Option<&mut crate::stats::Health>)>,
     mut contacts: Local<Vec<Contact>>,
 ) {
-    let dt = time.delta_secs().min(0.05);
+    let dt = own_dt(&time).min(0.05);
     let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
     let input = Vec2::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::KeyW, KeyCode::KeyS));
     let sprint = keys.pressed(KeyCode::ShiftLeft);

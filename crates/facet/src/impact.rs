@@ -1,12 +1,16 @@
 //! Impact: what makes a blow feel like it landed. Two effects, both driven
 //! by the same [`CombatHit`] and [`Died`] messages everything else reads:
 //!
-//! - **Hitstop**: when the player's blow lands, the world all but stops
+//! - **Hitstop**: when the player's blow lands, the world slows hard
 //!   ([`STOP_SPEED`] of normal, `Time<Virtual>`'s relative speed) for a few
-//!   hundredths of a second, longer for a crit, a technique or a kill, and
-//!   again when the player is hurt. Hits close together don't add up: the
-//!   stop lasts as long as the longest one asked for ([`Feel::stop`]).
-//!   It's timed in real time (`Time<Real>`), which `--fixed` and
+//!   hundredths of a second, longer for a crit, a technique or a kill.
+//!   Only the world: the player walks and looks on its own unslowed step
+//!   (`player::own_dt`), so a stop never reads as a dropped frame. Hits
+//!   close together don't add up: the stop lasts as long as the longest
+//!   one asked for ([`Feel::stop`]), and after one ends the next can't
+//!   start for [`STOP_REST`] s, unless it's a kill, so a horde under your
+//!   blade can't chain them into a stutter. Being hurt shakes, but doesn't
+//!   stop. It's timed in real time (`Time<Real>`), which `--fixed` and
 //!   `--headless` step exactly, so runs still repeat.
 //! - **Screen shake**: blows given and taken add *trauma* (0 to 1) that
 //!   fades away at [`TRAUMA_FADE`] a second; the camera turns by trauma²
@@ -25,16 +29,16 @@ use crate::player::{FirstPerson, FirstPersonCamera, PlayerSet};
 use crate::stats::{DamageSet, Died, Health};
 
 /// How fast the world runs during a hitstop (a fraction of normal).
-pub const STOP_SPEED: f32 = 0.03;
+pub const STOP_SPEED: f32 = 0.1;
 /// A landed blow's hitstop (real s).
-pub const STOP_HIT: f32 = 0.045;
+pub const STOP_HIT: f32 = 0.035;
 /// Added for a crit, and for a technique.
-pub const STOP_CRIT: f32 = 0.03;
-pub const STOP_TECHNIQUE: f32 = 0.02;
+pub const STOP_CRIT: f32 = 0.02;
+pub const STOP_TECHNIQUE: f32 = 0.015;
 /// A killing blow's hitstop.
-pub const STOP_KILL: f32 = 0.085;
-/// Being hurt: at least this, more the bigger the blow.
-pub const STOP_HURT: f32 = 0.05;
+pub const STOP_KILL: f32 = 0.06;
+/// After a hitstop, how long (real s) before another (a kill's excepted).
+pub const STOP_REST: f32 = 0.2;
 /// Trauma fades by this much a second.
 pub const TRAUMA_FADE: f32 = 1.6;
 /// The camera's turn at full trauma (radians): yaw, pitch, roll.
@@ -49,6 +53,8 @@ pub struct Feel {
     pub shake: f32,
     /// Real seconds of hitstop left.
     pub stop_left: f32,
+    /// Real seconds before another hitstop may start.
+    pub rest: f32,
     /// Screen-shake trauma, 0..1.
     pub trauma: f32,
     /// We slowed `Time<Virtual>` and owe it its normal speed back.
@@ -57,7 +63,7 @@ pub struct Feel {
 
 impl Default for Feel {
     fn default() -> Self {
-        Self { hitstop: true, shake: 1.0, stop_left: 0.0, trauma: 0.0, slowed: false }
+        Self { hitstop: true, shake: 1.0, stop_left: 0.0, rest: 0.0, trauma: 0.0, slowed: false }
     }
 }
 
@@ -67,10 +73,18 @@ impl Feel {
         Self { hitstop: false, shake: 0.0, ..default() }
     }
 
-    /// Ask for a hitstop this long: the longest asked for wins (they don't add up).
+    /// Ask for a hitstop this long: the longest asked for wins (they don't
+    /// add up), and none starts while resting from the last.
     pub fn stop(&mut self, secs: f32) {
-        if self.hitstop {
+        if self.hitstop && (self.stop_left > 0.0 || self.rest <= 0.0) {
             self.stop_left = self.stop_left.max(secs);
+        }
+    }
+
+    /// A kill's hitstop: comes even while resting from the last.
+    pub fn stop_for_kill(&mut self) {
+        if self.hitstop {
+            self.stop_left = self.stop_left.max(STOP_KILL);
         }
     }
 
@@ -90,7 +104,14 @@ impl Feel {
 
     /// Run the clocks by `dt` real seconds.
     fn tick(&mut self, dt: f32) {
-        self.stop_left = (self.stop_left - dt).max(0.0);
+        if self.stop_left > 0.0 {
+            self.stop_left = (self.stop_left - dt).max(0.0);
+            if self.stop_left <= 0.0 {
+                self.rest = STOP_REST;
+            }
+        } else {
+            self.rest = (self.rest - dt).max(0.0);
+        }
         self.trauma = (self.trauma - TRAUMA_FADE * dt).max(0.0);
     }
 }
@@ -120,7 +141,6 @@ fn react(mut feel: ResMut<Feel>, mut hits: MessageReader<CombatHit>, mut died: M
             }
             // Bigger blows, a bigger jolt: a fifth of your health is a hard one.
             let share = health.map_or(0.2, |h| hit.damage / h.max.max(1.0));
-            feel.stop(STOP_HURT + 0.1 * share.min(0.5));
             feel.jolt(0.3 + 1.5 * share.min(0.4));
         } else if hit.by == Some(me) {
             feel.stop(STOP_HIT + if hit.crit { STOP_CRIT } else { 0.0 } + if hit.technique { STOP_TECHNIQUE } else { 0.0 });
@@ -129,7 +149,7 @@ fn react(mut feel: ResMut<Feel>, mut hits: MessageReader<CombatHit>, mut died: M
     }
     for d in died.read() {
         if d.hit.by == Some(me) && d.entity != me {
-            feel.stop(STOP_KILL);
+            feel.stop_for_kill();
             feel.jolt(0.12);
         }
     }
@@ -179,6 +199,21 @@ mod tests {
         assert!((f.stop_left - 0.03).abs() < 1e-6);
         f.tick(0.05);
         assert_eq!(f.stop_left, 0.0);
+    }
+
+    #[test]
+    fn hitstops_rest_between_except_for_kills() {
+        let mut f = Feel::default();
+        f.stop(STOP_HIT);
+        f.tick(STOP_HIT + 0.001);
+        f.stop(STOP_HIT);
+        assert_eq!(f.stop_left, 0.0, "too soon after the last");
+        f.stop_for_kill();
+        assert_eq!(f.stop_left, STOP_KILL, "a kill always lands");
+        f.tick(STOP_KILL + 0.001);
+        f.tick(STOP_REST);
+        f.stop(STOP_HIT);
+        assert_eq!(f.stop_left, STOP_HIT, "rested: the next one comes");
     }
 
     #[test]

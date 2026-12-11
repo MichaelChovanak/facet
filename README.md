@@ -663,11 +663,15 @@ Who has what:
 Ported from ABYSS, an earlier first-person prototype (`combat.rs`). You hold
 the weapon in a hand you steer with the mouse.
 - **Impact** (`impact.rs`): blows land with weight.
-  - **Hitstop:** when your blow lands the world all but stops (3% speed,
-    `Time<Virtual>`) for 45 ms, +30 ms for a crit, +20 ms for a technique,
-    85 ms for a kill, and 50-100 ms when you're hurt. Hits close together
-    take the longest stop asked for, not the sum. It's timed in real time,
-    which `--fixed` / `--headless` step exactly, so runs still repeat.
+  - **Hitstop:** when your blow lands the world slows to 10%
+    (`Time<Virtual>`) for 35 ms, +20 ms for a crit, +15 ms for a technique,
+    60 ms for a kill. Only the world: you keep walking and looking at full
+    speed (`player::own_dt`), so a stop never feels like a dropped frame.
+    Hits close together take the longest stop asked for, not the sum, and
+    after one the next waits 0.2 s (kills excepted), so a crowd can't chain
+    them into a stutter. Being hurt shakes but doesn't stop. It's timed in
+    real time, which `--fixed` / `--headless` step exactly, so runs still
+    repeat. The HUD's fps counter is real frames, not game time.
   - **Screen shake:** blows given and taken add trauma (0-1, fading 1.6 a
     second); the camera turns by trauma² times a smooth wobble, so a light
     hit nudges it and a big one rattles it. Only the camera moves: you

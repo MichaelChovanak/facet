@@ -1143,7 +1143,7 @@ fn sculpt(
 }
 
 fn update_hud(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     tool: Res<Tool>,
     terrain: Res<Terrain>,
     players: Query<(&FirstPerson, &Transform, Option<&Stats>, Option<&Health>, Option<&Inventory>)>,
