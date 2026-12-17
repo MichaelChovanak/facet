@@ -67,7 +67,7 @@
 | `wilding_step` | 1 | Season | 1 Season to 1 Year | coarser, faster Wilding | Epochs R1, F12 |
 | `wilding_years_max` | 500 | Years | 100 to 5000 | more time to diversify | Epochs R1 |
 | `range_size` | 32 | m | 16 to 128 | coarser herds, faster | Fauna R4 |
-| Dial ranges | Grazer Size 10 to 400 kg, Reach 0.3 to 2.5 m, Legs 0.5 to 1.5, Brood 1 to 4, Flocking 0 to 1; Hunter Size 5 to 120 kg, Legs 0.5 to 1.5, Brood 1 to 6; Coat any color | | | | Fauna R2 |
+| Dial ranges | Grazer Size 10 to 400 kg, Reach 0.5 m to `graze_height` (O33), Legs 0.5 to 1.5, Brood 1 to 4, Flocking 0 to 1; Hunter Size 5 to 120 kg, Legs 0.5 to 1.5, Brood 1 to 6; Coat any color | | | | Fauna R2 |
 | `size_ref` | 50 | kg | 10 to 200 | | Fauna R9, R10, R11 |
 | `food_need` | Grazer 30, Hunter 55 | kg per Year per kg^0.75 | ×0.5 to ×2 | hungrier animals, fewer of them | Fauna R6 |
 | `dial_upkeep` | 0.15 | × need at the top of a Dial's range | 0 to 0.5 | long legs and necks cost more | Fauna R6 |
@@ -93,7 +93,7 @@
 | `hunter_delay` | 30 | Years | 0 to 200 | Grazers spread further first | Fauna R15 |
 | `dung_share` | 0.3 | of food eaten | 0 to 0.6 | richer soil where herds feed | Fauna R16 |
 | `litter_density` | 100 | kg per m³ | 30 to 300 | thinner Litter per kg | Fauna R16 (shared with Flora if it defines one) |
-| `animal_mutation` | 0.02 | × Dial range per birth | 0.005 to 0.1 | faster drift | Fauna R18 |
+| `animal_mutation` | 0.02 | Dial units (0..1) per birth, before the √births scaling | 0.005 to 0.1 | faster drift | Fauna R18, O32 |
 | `animal_species_distance` | 0.3 | Dial distance | 0.1 to 1 | fewer animal species | Fauna R3 |
 | `animal_draw_range` | 150 | m | 50 to 400 | more animals drawn, slower | Fauna R20 |
 | `hunter_ratio_target` | 20 | Grazers per Hunter | 5 to 100 | | Feel target |

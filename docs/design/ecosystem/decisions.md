@@ -42,6 +42,8 @@
 | F9 | Do animals trample (paths, less Cover)? | A: no. B: yes, Cover drops with traffic | A | Ground heights are frozen in the Wilding and the Present (D10); paths are a nice later touch |
 | F10 | A Form dies out in the Wilding | A: flag the run. B: reseed founders | A | Like `min_species_target` for flora: a dead world is a bug in the rules (vision) |
 | F11 | Seasons for animals: winter hunger, migration? | A: only the birth Season; food follows Flora's seasons. B: seasonal migration | A | Seasonal rain is still open in Ground |
+| O32 | The Genome (genome R1, R4, R8) is per organism, but fauna keeps Herds, not animals (F1). How do mating, Mutation and splitting apply? | Treat each Herd as an organism weighted by its count; keep a Dial spread per Herd as well | Herd as organism | Mates are same-species Herds within `mate_range`, weighted by adults; Mutation moves a birth cohort's mean by `animal_mutation` / √births; two-means splitting runs over Herds weighted by count (fauna R18) |
+| O33 | Flora's Patch splits leaf only at `graze_height` (2 m), so Reach can't see above it | Reach capped at `graze_height`; Patch gives more height bins | Capped | Reach runs 0.5 m to `graze_height` and reaches that share of woody leaf under it; Swards always in reach (fauna R2, R7) |
 | F12 | How long is the Wilding's Step? | A: 1 Season. B: 1 Year | A | Grazing and regrowth swing within a Year; a Year averages crashes away |
 
 ## Provisional calls by Claude

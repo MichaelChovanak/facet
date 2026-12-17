@@ -29,13 +29,13 @@
 | Dial | Forms | Shows as | Gives | Costs |
 |---|---|---|---|---|
 | Size | both | body scale, `size_min` to `size_max` | more food per bite, longer life, beats smaller Hunters' prey choice (R12) | eats more (R6), fewer young (R9) |
-| Reach | Grazer | leg and neck length | eats plant mass up to Reach height, so taller shrubs and low tree crowns | slower to grow up, more food per body |
+| Reach | Grazer | leg and neck length, 0.5 m to `graze_height` | reaches more of the woody leaf under `graze_height` (a share Reach / `graze_height` of it; Swards are always in reach) | more food per body (R6) |
 | Legs | both | leg length and stance | Speed: escapes (Grazer) or catches (Hunter) more often (R12) | more food per body |
 | Coat | both | coat color, a point in the same color space as the ground and plant colors | Camouflage: a Coat close to the color of where it lives is seen less often (R12) | none: its cost is that the best color differs by place |
 | Brood | both | how many young follow the adults | more young per birth (R9) | each young is smaller and dies more often in its first Year (R10) |
 | Flocking | Grazer | how tight and how big a group walks together when drawn | safety in numbers (R12) | the Herd strips its Range faster (R7) |
 
-3. Dials vary, mutate and split species by the [Genome](genome.md) rules shared with plants: an animal species splits off once its Herds' mean Dials drift past `animal_species_distance` from their parent species and they no longer interbreed with it (D2 read for animals, F5). A new species gets a generated name and a stable look.
+3. Dials vary, mutate and split species by the [Genome](genome.md) rules shared with plants (genome R1 to R10, with each Dial stored 0 to 1 across the range in the table above): an animal species splits off once its Herds' mean Dials drift past `animal_species_distance` from their parent species and they no longer interbreed with it (D2 read for animals, F5). A new species gets a generated name and a stable look. Because the simulation keeps Herds, not animals (F1), the Genome's organism is a Herd here: see R18 and decisions O32.
 
 ### Where animals live
 
@@ -45,7 +45,7 @@
 ### Eating
 
 6. Size is body mass in kg. Each Step, an animal of Size *s* needs its Form's `food_need` × *s*^0.75 kg of food per Year, scaled by the Step (bigger animals need more, but less per kg). Reach and Legs add `dial_upkeep` each to that need at their top of range. It eats in its own Range first.
-7. **Grazers** eat edible plant mass within their Reach, through `Flora::graze`, which removes it from the plants (Flora decides what that does to a plant: see [Interactions](#interactions)). A Grazer prefers the Form with the most edible mass in reach. What a Herd can't find in its Range it seeks in neighboring Ranges (R13). Grazed plants regrow at Flora's pace, so a Range's carrying capacity is its plants' regrowth, not a number (F7).
+7. **Grazers** eat leaf within their Reach from a Column's Patch ([flora R25](flora.md#the-patch-summary)): a Sward's leaf and the reachable share of woody leaf under `graze_height`. Eating removes it through Flora's grazing rule ([flora R24](flora.md)), which decides what that does to a plant. A Grazer prefers the Form with the most edible mass in reach. What a Herd can't find in its Range it seeks in neighboring Ranges (R13). Grazed plants regrow at Flora's pace, so a Range's carrying capacity is its plants' regrowth, not a number (F7).
 8. **Hunters** eat Grazers (R12). A kill gives `meat_yield` × the prey's Size of food; what one Hunter doesn't eat in its Step is left as a Carcass (R16).
 
 ### Birth, growth and death
@@ -68,7 +68,7 @@
 
 ### Evolution, in the Wilding only
 
-18. **Inheritance:** young carry their Herd's mean Dials plus a Mutation of `animal_mutation` × the Dial's range in a random direction; a Herd's mean Dials are its animals' mean, so Herds that eat, hide and breed better shift the mean their way (selection), and migrants mix neighboring Herds (gene flow).
+18. **Inheritance (genome R4 to R8 for Herds, O32):** a Herd's young take its mean Dials, mated with every same-species Herd within `mate_range` weighted by their adults; Mutation (genome R6, with `animal_mutation` as the spread) moves each newborn cohort's mean by a normal amount shrinking with the square root of its births. A Herd's mean is the weighted mean of its survivors and newcomers, so Herds that eat, hide and breed better shift the mean their way (selection), and migrants mix neighbouring Herds (gene flow). Splitting (genome R8) runs its two-means over Herds weighted by their counts.
 19. **No evolution in the Present** ([epochs R6](epochs.md#rules)): the Present runs R4 to R17 with no Mutation and no splitting. Herds keep their species' Dials.
 
 ### Seeing them
@@ -110,7 +110,7 @@
 
 ## Interactions
 
-- **Flora:** reads each Column's Patch (edible plant mass per Form, the edible part apart from wood, and canopy height) and calls `Flora::graze(column, form, kg)`, which returns what was eaten. Flora owns what grazing does to a plant (fallback until its spec says: leaves lost regrow, a Sprout grazed to nothing dies). Plants don't evolve against animals (F4).
+- **Flora:** reads each Column's Patch (flora R25: leaf per Form under and over `graze_height`, wood, tallest crown, dominant Species, Cover, Shade) and removes leaf by flora R24 (`Flora::graze(column, form, kg)` returns what was eaten). Flora owns what grazing does to a plant. Plants don't evolve against animals (F4).
 - **Genome:** owns Dials, Mutation, species distance, splitting and naming for both plants and animals (R3, R18); this spec only lists the animal Forms and Dials.
 - **Ground:** reads Moisture, Warmth, water (Rivers, Lakes, Sea) and Slope; adds Litter (R16). Animals never move the ground.
 - **Epochs:** the Wilding runs R4 to R18 at `wilding_step`, until Settled (the animal species count and each one's share of Ranges, `species_settle`) or `wilding_years_max`; it freezes the animal species list. The Present runs R4 to R17.
