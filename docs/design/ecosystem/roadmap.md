@@ -29,7 +29,23 @@
 - **Acceptance checks (outline):** at least `min_species_target` species alive after 300 Years on 3 seeds; no species covers more than half the land; the run meets `headless_target`.
 - **Playtest question:** Flying over it, does it feel like a real, varied forest, and can you tell why each place grew what it did?
 
+## Slice 2: the Wilding (draft, not ready to build)
+
+*Riskiest question: do herds and hunters settle into a living balance on the plants slice 1 grows, and split into species you can see?* Spec: [Fauna](systems/fauna.md), on Claude's picks F1 to F12 until Michael answers them. Needs slice 1 built and its playtest answered (D9).
+
+- **Playable goal:** after the Greening, the Wilding starts a few founder Herds of Grazers, then Hunters, runs until Settled, and the Present opens with herds grazing by water, hunters near them, and animal species that split off along the way.
+- **Builds:** Fauna R1 to R21; the Wilding Epoch and its Snapshot; animal Dials in the Genome; Herds drawn as animals near the observer; animal overlays and inspect; the `--living-shape` viewer gains a `wilding/` page.
+- **Acceptance checks (draft):**
+  - Same seed, same Herds, byte for byte.
+  - After the Wilding on 3 seeds, both Forms are alive, and at least `min_animal_species_target` animal species.
+  - Grazers and Hunters both rise and fall at least once in the Wilding (no flat line, no runaway).
+  - Every Herd's Range is Drinkable, and herd density is higher where edible plant mass is.
+  - In Ranges with dark ground and plants, Grazers' mean Coat is darker than in pale Ranges, by a clear margin after the Wilding.
+  - The Wilding runs within `wilding_target` headless.
+  - In the Present, no species dies out on its own over 100 Years.
+  - A run with only a Present value changed reuses the Wilding Snapshot.
+- **Playtest question (Michael):** flying over it, do the animals feel like they belong where they are, and can you tell two related species apart and guess why they split?
+
 ## Later slices
 
-- **Slice 2:** grazers, then predators (parked fauna ideas).
 - **Slice 3:** interaction: the observer becomes a player (parked).

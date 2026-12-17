@@ -39,6 +39,16 @@
 | Stop tree and most creature evolution once a variety exists | Michael | Merged: the Present has no evolution | [Epochs R6](systems/epochs.md#rules) |
 | Continuous tectonic plates | Michael | Parked: the Landform Epoch uses `Hills` for now | Parking lot |
 
+## Triaged 2026-12-17 (fauna draft)
+
+| Idea | Source | Outcome | Where |
+|---|---|---|---|
+| Fauna: grazers on the plants, then predators | Parking lot | Drafted as slice 2, after flora | [Fauna](systems/fauna.md) |
+| Camouflage as the first evolving trait | Claude (parked earlier) | Merged as the Coat Dial | [Fauna R2, R12](systems/fauna.md#rules) |
+| Plants that evolve defences where grazing is heavy | Parking lot | Kept parked: the Wilding runs on frozen flora (F4) | Parking lot |
+| Animals walk to water: game trails to rivers and lakes | Claude | Merged | [Fauna R5](systems/fauna.md#where-animals-live) |
+| Rivers and ridges split herds, so species split by place | Claude | Merged | [Fauna R13](systems/fauna.md#moving) |
+
 ## Parking lot
 
 - Tectonic plates as the Landform Epoch, replacing `Hills`.

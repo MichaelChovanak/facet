@@ -58,6 +58,48 @@
 | Layer colors (Subsoil, Humus, Litter, Gravel) | top and side sRGB | 0..1 | | | Placeholders |
 | `sun_azimuth`, `sun_elevation` | 180, 45 | degrees | | | `sun_direction` split in two; north is -Z |
 
+## Fauna (draft, for slice 2)
+
+*Starting values for the [Fauna](systems/fauna.md) draft, on Claude's picks F1 to F12. Not in `assets/ecosystem/tuning.ron` until the slice is built.*
+
+| Name | Value | Unit | Range | Raising it... | Used by |
+|---|---|---|---|---|---|
+| `wilding_step` | 1 | Season | 1 Season to 1 Year | coarser, faster Wilding | Epochs R1, F12 |
+| `wilding_years_max` | 500 | Years | 100 to 5000 | more time to diversify | Epochs R1 |
+| `range_size` | 32 | m | 16 to 128 | coarser herds, faster | Fauna R4 |
+| Dial ranges | Grazer Size 10 to 400 kg, Reach 0.3 to 2.5 m, Legs 0.5 to 1.5, Brood 1 to 4, Flocking 0 to 1; Hunter Size 5 to 120 kg, Legs 0.5 to 1.5, Brood 1 to 6; Coat any color | | | | Fauna R2 |
+| `size_ref` | 50 | kg | 10 to 200 | | Fauna R9, R10, R11 |
+| `food_need` | Grazer 30, Hunter 55 | kg per Year per kg^0.75 | ×0.5 to ×2 | hungrier animals, fewer of them | Fauna R6 |
+| `dial_upkeep` | 0.15 | × need at the top of a Dial's range | 0 to 0.5 | long legs and necks cost more | Fauna R6 |
+| `drink_range` | 200 | m | 50 to 1000 | wider dry land lived in | Fauna R5 |
+| `forage_moisture` | 0.6 | 0..1 | 0.3 to 1 | fewer Ranges drinkable without water | Fauna R5 |
+| `meat_yield` | 0.6 | of prey mass | 0.3 to 0.9 | Hunters fed by fewer kills | Fauna R8 |
+| `birth_season` | spring | Season | | | Fauna R9 |
+| `breed_fed` | 0.7 | of need | 0.3 to 1 | fewer births in lean years | Fauna R9 |
+| `brood_size_cost` | 0.5 | exponent | 0 to 1 | big animals breed slower | Fauna R9 |
+| `adult_age` | 2 | Years at `size_ref` | 0.5 to 6 | slower generations | Fauna R10 |
+| `young_mortality` | 0.1 | per Season | 0 to 0.4 | fewer young survive | Fauna R10 |
+| `lifespan` | 12 | Years at `size_ref` | 4 to 40 | older herds | Fauna R11 |
+| `starve_fed`, `starve_seasons` | 0.5, 2 | of need, Seasons | 0.2 to 0.8, 1 to 4 | harsher hunger | Fauna R11 |
+| `hunts_per_season` | 6 | per Hunter | 1 to 30 | more predation | Fauna R12 |
+| `hunt_base` | 0.3 | chance | 0.05 to 0.8 | easier kills | Fauna R12 |
+| `camo_weight` | 1 | × | 0 to 3 | Coat color matters more | Fauna R12 |
+| `flock_safety` | 0.5 | 0..1 | 0 to 0.9 | herds protect better | Fauna R12 |
+| `prey_size_max` | 3 | × Hunter Size | 1 to 10 | Hunters take bigger prey | Fauna R12 |
+| `move_rate` | 0.5 | of short-fed share per Step | 0.1 to 1 | herds move sooner | Fauna R13 |
+| `climb_angle` | 40 | degrees | 25 to 60 | ridges split herds less | Fauna R13 |
+| `disperse_share` | 0.3 | of young per Year | 0 to 1 | empty land filled faster | Fauna R14 |
+| `founder_herds`, `founder_count` | 6, 10 | per Form, animals | 1 to 30, 2 to 50 | faster start | Fauna R15 |
+| `hunter_delay` | 30 | Years | 0 to 200 | Grazers spread further first | Fauna R15 |
+| `dung_share` | 0.3 | of food eaten | 0 to 0.6 | richer soil where herds feed | Fauna R16 |
+| `litter_density` | 100 | kg per m³ | 30 to 300 | thinner Litter per kg | Fauna R16 (shared with Flora if it defines one) |
+| `animal_mutation` | 0.02 | × Dial range per birth | 0.005 to 0.1 | faster drift | Fauna R18 |
+| `animal_species_distance` | 0.3 | Dial distance | 0.1 to 1 | fewer animal species | Fauna R3 |
+| `animal_draw_range` | 150 | m | 50 to 400 | more animals drawn, slower | Fauna R20 |
+| `hunter_ratio_target` | 20 | Grazers per Hunter | 5 to 100 | | Feel target |
+| `min_animal_species_target` | 3 | species | 2 to 20 | | Slice 2 check |
+| `wilding_target` | 30 | s for 300 Years of Wilding on the Living map, headless | 5 to 300 | | Slice 2 check |
+
 ## Change log
 
 | Date | Name | From → to | Why |

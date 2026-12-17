@@ -25,6 +25,25 @@
 | O17 | The Shaping takes about 100 s on the 2 km map on a 4-core machine, against `shaping_target` 60 s | Faster code; `shaping_step` 20; a smaller map | | Left as is: it runs once per seed and tuning (Snapshots) | Slice 0 check |
 | O18 | Can caves form naturally, as the Ground evolves, now that the noise caves are gone (D12)? | Dissolution caves: water soaking down through a soluble Bedrock kind (limestone) widens cracks into passages over the Shaping, and a Lake or River that drains into one leaves a sinkhole; sea caves: waves cut the foot of coastal cliffs; lava tubes from a volcanic Landform; none | | None: the Ground is solid to its Bedrock. Needs a 3D Bedrock store (the Columns are 2D) and groundwater, still open in Ground; worth a slice of its own after flora | Nothing yet |
 
+## Fauna questions for Michael
+
+*Raised 2026-12-17 while drafting [Fauna](systems/fauna.md). Answer by letter; until then the spec is written on Claude's pick, which is provisional. None blocks slice 1.*
+
+| # | Question | Options | Pick | Why the pick |
+|---|---|---|---|---|
+| F1 | How are animals simulated over centuries? | A: Herds (a count and mean Dials per species per Range, `range_size`); individuals drawn only near the observer. B: every animal an agent everywhere | A | Headless speed (D4): millions of agents over centuries are too slow; the same trade as Columns (C8). Animal-level detail exists where you can see it |
+| F2 | Which Forms in the first fauna slice? | A: Grazer (boar body) and Hunter (wolf body). B: also the rat, toad and bat bodies | A | The fewest that make a food chain; each extra Form is a niche to tune |
+| F3 | Is diet fixed by Form, or a Dial that can evolve (omnivores)? | A: fixed. B: a Diet Dial | A | Keeps trophic levels readable; a Diet Dial is the obvious next Dial |
+| F4 | Do plants evolve against grazing (thorns, poison)? | A: no, flora stays frozen in the Wilding (epochs R2). B: the Wilding also mutates plants (co-evolution). C: the Greening fakes a grazing pressure | A | Keeps D11's freezing; plant defences stay in the parking lot |
+| F5 | Does D2 (species split by drift past a distance) apply to animals? | A: yes, with its own `animal_species_distance`. B: animals don't split | A | Pillar 2, and Rivers and ridges splitting Herds makes splits you can explain |
+| F6 | How does the Wilding start? | A: `founder_herds` Herds of each Form with middle Dials, Hunters after `hunter_delay`. B: animals walk in from the map edge | A | Mirrors flora's founders |
+| F7 | Is there a carrying capacity number? | A: no, it is the plants' regrowth. B: a cap per Range | A | Lotka-Volterra cycles emerge from eating and starving; a cap hides crashes |
+| F8 | Sexes and mates? | A: half of every Herd is female, no pairing. B: individual mates | A | No individuals in the sim (F1) |
+| F9 | Do animals trample (paths, less Cover)? | A: no. B: yes, Cover drops with traffic | A | Ground heights are frozen in the Wilding and the Present (D10); paths are a nice later touch |
+| F10 | A Form dies out in the Wilding | A: flag the run. B: reseed founders | A | Like `min_species_target` for flora: a dead world is a bug in the rules (vision) |
+| F11 | Seasons for animals: winter hunger, migration? | A: only the birth Season; food follows Flora's seasons. B: seasonal migration | A | Seasonal rain is still open in Ground |
+| F12 | How long is the Wilding's Step? | A: 1 Season. B: 1 Year | A | Grazing and regrowth swing within a Year; a Year averages crashes away |
+
 ## Provisional calls by Claude
 
 | # | Call | Why |

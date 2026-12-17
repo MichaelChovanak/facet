@@ -8,6 +8,6 @@
 | Genome | Forms and Dials, inheritance with Mutation, cross-pollination range, species splitting (D2) | 1 | Scoped |
 | Regions | Full simulation near the observer, coarse counts and Dial averages elsewhere (D5) | 1 | Scoped |
 | Persistence | What of the living world is saved; pristine areas regenerate from the seed | 1 | Scoped |
-| Fauna | Grazers, then predators | after 1 | Parked |
+| [Fauna](fauna.md) | Herds of Grazers and Hunters per Range: eating, drinking, birth, death, the hunt, migration, Camouflage, evolution in the Wilding | 2 | Drafted 2026-12-17 for review; picks F1 to F12 provisional |
 
 Facet code this touches: `generate` (a new `Living` generator writes voxels from the Ground's Columns), `palette` (new materials: Humus, Litter, Subsoil, Gravel), the demo's water (rivers and lakes need surfaces at their own heights), `trees` (growers become Forms; placement by noise is replaced inside the living map), `terrain` (re-rasterizing a chunk when a tree steps Age).
