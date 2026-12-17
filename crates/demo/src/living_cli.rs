@@ -186,7 +186,7 @@ fn shape(dir: &Path) {
     maps::write_flora(&dir.join("present"), &ground, &flora).expect("present plant maps");
     let _ = writeln!(report, "\nPresent after {years} Years (ecology only: no Mutation, heights frozen):");
     let pf = flora.per_form();
-    let _ = writeln!(report, "  {} Species alive; plants: {} Swards, {} Shrubs, {} Broadleaves, {} Pines, {} Palms", flora.book.alive().count(), pf[0], pf[1], pf[2], pf[3], pf[4]);
+    let _ = writeln!(report, "  {} Species alive; plants: {} Swards, {} Flowers, {} Bushes, {} Trees, {} Vines", flora.book.alive().count(), pf[0], pf[1], pf[2], pf[3], pf[4]);
     stats::summarize(&ground, Some(&w.landform)).text(&mut report);
 
     let _ = writeln!(report, "\nNot yet simulated: Wilding (slice 2).");
@@ -351,14 +351,22 @@ fn check_flora() -> bool {
         let name = f.book.get(top as u32).map_or("none".into(), |s| s.name.clone());
         c.say(share <= 0.5, "no Species covers more than half the land", format!("the widest, {name}, covers {:.0}%", share * 100.0));
         let pf = f.per_form();
-        c.say(pf.iter().all(|n| *n > 0), "every Form is alive", format!("{} Swards, {} Shrubs, {} Broadleaves, {} Pines, {} Palms", pf[0], pf[1], pf[2], pf[3], pf[4]));
+        c.say(pf.iter().all(|n| *n > 0), "every Form is alive", format!("{} Swards, {} Flowers, {} Bushes, {} Trees, {} Vines", pf[0], pf[1], pf[2], pf[3], pf[4]));
         let fr = &f;
-        let under = |form: Form| move |i: usize| fr.plant_at(i).is_some_and(|p| p.form == form);
-        let (bs, ps) = (mean_where(&g, under(Form::Broadleaf), |i| g.soil_depth(i)), mean_where(&g, under(Form::Pine), |i| g.soil_depth(i)));
-        let (bm, pm) = (mean_where(&g, under(Form::Broadleaf), |i| g.moisture[i]), mean_where(&g, under(Form::Pine), |i| g.moisture[i]));
-        c.say(bs > ps && bm > pm, "Broadleaf stands on deeper, wetter soil than Pine", format!("soil {bs:.2} m vs {ps:.2} m, Moisture {bm:.2} vs {pm:.2}"));
-        let (aw, pw) = (mean_where(&g, under(Form::Palm), |i| g.warmth[i]), mean_where(&g, under(Form::Pine), |i| g.warmth[i]));
-        c.say(aw > pw, "Palm stands on warmer ground than Pine", format!("Warmth {aw:.2} C vs {pw:.2} C"));
+        // Tree Species sorted by the water where they stand (flora R7).
+        let mut water: std::collections::HashMap<u32, (f64, u32)> = Default::default();
+        for p in f.plants.iter().filter(|p| p.form == Form::Tree) {
+            let e = water.entry(p.species).or_default();
+            e.0 += ecosystem::flora::wetness(&g, p.col as usize, &t) as f64;
+            e.1 += 1;
+        }
+        let means: Vec<f32> = water.values().filter(|(_, n)| *n >= t.greening.genome.min_species_pop).map(|(w, n)| (*w / *n as f64) as f32).collect();
+        let (dry, wet) = means.iter().fold((f32::MAX, f32::MIN), |(lo, hi), m| (lo.min(*m), hi.max(*m)));
+        c.say(means.len() >= 2 && wet - dry >= 0.05, "Tree Species sort by water: wettest and driest differ by 0.05 or more", format!("{} Tree Species, mean water {dry:.2} to {wet:.2}", means.len()));
+        let creeper = t.greening.form(Form::Vine).max_height;
+        let climbing: Vec<_> = f.plants.iter().filter(|p| p.form == Form::Vine && p.height > creeper).collect();
+        let hosted = climbing.iter().filter(|p| f.host(&g, p.col as usize).is_some()).count();
+        c.say(!climbing.is_empty() && hosted * 2 > climbing.len(), "Vines climb: most Vines taller than a creeper stand next to a Tree", format!("{hosted} of {} climbing Vines", climbing.len()));
         let wooded = |i: usize| fr.patches[i].canopy >= 3.0;
         let (hw, ho) = (mean_where(&g, wooded, |i| g.stack[i].amount(Kind::Humus)), mean_where(&g, |i| !wooded(i), |i| g.stack[i].amount(Kind::Humus)));
         c.say(hw > ho, "more Humus under woods than in the open", format!("{:.1} mm under crowns 3 m and taller, {:.1} mm elsewhere", hw * 1000.0, ho * 1000.0));

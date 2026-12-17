@@ -10,8 +10,8 @@
 
 ### Plants and Forms
 
-1. Every plant is one of five **Forms**: Grass, Shrub, Broadleaf, Pine and Palm. Each Form's numbers are a row of the Forms table in tuning (`max_height`, `crown_ratio`, `crown_density`, `max_age`, `mature_years`, `growth`, `light_need`, `water_need`, `fertility_need`, `root_depth`, `warmth_opt`, `warmth_width`, `seed_count`, `seed_range`). Nothing else about a Form is special-cased: a palm is on the beach because its row suits the beach.
-2. Shrubs and trees (the **woody** Forms) are single **Plants** rooted at one Column. At most one woody Plant roots in a Column; crowding beyond that is settled by Light and water (R6 to R9).
+1. Every plant is one of five **Forms**, the archetypes Species evolve from (D16): **Grass**, **Flower**, **Bush**, **Tree** and **Vine**. Each Form's numbers are a row of the Forms table in tuning (`max_height`, `crown_ratio`, `crown_density`, `max_age`, `mature_years`, `growth`, `light_need`, `water_need`, `fertility_need`, `root_depth`, `warmth_opt`, `warmth_width`, `seed_count`, `seed_range`). Nothing else about a Form is special-cased except how a Vine climbs (R29) and how each Form is drawn (R26): which kinds of tree, bush or flower exist is grown by Species, not listed.
+2. Flowers, Bushes, Trees and Vines are single **Plants** rooted at one Column. At most one Plant roots in a Column; crowding beyond that is settled by Light and water (R6 to R9).
 3. Grass is a **Sward**: at most one per Column, holding its Species, its Genome and how much of the Column it covers (0 to 1). (A plant per tuft would be millions of plants.)
 4. A woody Plant has a Species, a Genome ([Genome](genome.md)), an Age in Years, a height, and a count of hard Years. Its crown is a disc of radius `crown_ratio` × height around its root, covering every Column whose centre is inside it (always at least its own).
 
@@ -56,9 +56,9 @@
 
 ### Looks (pillar 4)
 
-26. A woody Plant is drawn by its Form's grower (C3): Broadleaf and Shrub as a broadleaf of its height, Pine as a conifer, Palm as a palm, all scaled to its height. Its Dials show as the genome table says: `stature` as height, `leaf` as the size of leaf clumps, needles and fronds, `wax` as one of `tones` leaf colours, `seed` as the size and number of fruits, `bloom` as their colour.
+26. Every Form has its own **grower** (D16), and every Plant Dial changes what it grows ([Genome](genome.md) Plant Dials): a Tree grows a trunk and a crown whose shape runs from a spire of cones through a round dome and a flat umbrella to a tall bare column topped with fronds (`crown`), with more or fewer limbs (`branching`), up-swept or weeping (`droop`), buttress roots on the tallest; a Bush grows several stems from the ground into a mound, a spiky rosette or arching fronds (`crown`); a Flower grows stalks with flat, round or spiked bloom heads (`crown`), nodding when `droop` is high; a Vine winds up the trunk of the Tree it climbs and hangs strands from its crown, or creeps along the ground with none; Grass grows tufts of blades, tall and upright or short and arching. Leaf colour is one of `leaf_hues` (the `hue` Dial) in one of four shades (`wax`), bark one of `bark_tones` (`bark`), flowers and fruit one of `bloom_hues` (`bloom`); `leaf` scales leaf clumps, `seed` sets fruit size and number, `stature` the height.
 27. A Plant is re-grown (its chunks rebuilt) only when its drawn height moves to a new one of `drawn_sizes` steps between `seedling_height` and its maximum, when it starts bearing fruit, or when it dies (C3, Ground R21). A Plant under `seedling_height` isn't drawn.
-28. A Sward is drawn as the colour of its Column's surface: a grass material in its `wax` tone, so meadows show their Species' tone, once its cover reaches `grass_shown`. Land Topsoil with no Sward shown is drawn as bare soil. Its other Dials don't show yet (decisions O27).
+28. A Sward is drawn as tufts of its Grass (R26), one per Column, shown where a hash of the Column is under its cover once that cover reaches `grass_shown`; the ground under it takes the tint of its `hue`. Land Topsoil with no Sward shown is drawn as bare soil.
 
 ## State
 
@@ -98,9 +98,14 @@
 - **Fauna (later):** reads Patches; removes leaf by R24; drops dung and carcasses as Litter.
 - **Rendering (facet):** grows each Plant with the existing growers (R26 to R28).
 
+### Vines and Flowers (D16)
+
+29. **Vines climb:** a Vine's **host** is the tallest Tree rooted in its own Column or one of its 8 neighbours. With a host it grows toward `vine_reach` × the host's height (whatever its own `max_height`), so it reads Light at the host's top stratum, and its crown is a small disc at its root. With no host it is a creeper no taller than its row's `max_height`. When its host dies it falls back to a creeper.
+30. **Flowers** are short-lived Plants (their row: a few Years, maturing in one), so meadows turn over and colour shifts Year to Year; they bear their bloom as their fruit (R26).
+
 ## Feel targets
 
-- After 300 Years, valleys and slopes read differently from the air: dark broadleaf woods on deep wet valley soil, pines on thin dry ridges, palms on the coast, meadows and scrub where trees haven't closed in or fire passed.
+- After 300 Years, valleys and slopes read differently from the air: woods on deep wet valley soil, different Tree Species on thin dry ridges and on the coast, Vines hanging in the wettest woods, flowering meadows and scrub where trees haven't closed in or fire passed. Close up, a wood holds trees of several shapes and colours side by side, like a rainforest.
 - Inside a wood, old trees stand apart over a shaded floor with seedlings waiting in gaps.
 - Flying over the Present for a few Years, trees visibly step up in size, some die, gaps fill.
 

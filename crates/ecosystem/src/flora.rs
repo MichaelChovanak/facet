@@ -1,8 +1,10 @@
 //! Flora (`docs/design/ecosystem/systems/flora.md`): every plant on the
 //! Living map, stepped once a Year.
 //!
-//! - Shrubs and trees are [`Plant`]s, at most one rooted per Column (R2);
-//!   grass is a Sward per Column, kept as per-Column arrays (R3).
+//! - The Forms are archetypes (D16): Grass, Flower, Bush, Tree, Vine.
+//!   Flowers, Bushes, Trees and Vines are [`Plant`]s, at most one rooted per
+//!   Column (R2); grass is a Sward per Column, kept as per-Column arrays (R3).
+//!   A Vine climbs the tallest Tree next to it (R29).
 //! - The canopy is four strata per Column, each the sum over the crowns in
 //!   it of −ln(1 − density), so the Light let through is e^−sum and a
 //!   plant's own crown can be taken out exactly (R6).
@@ -24,22 +26,21 @@ use crate::ground::{Ground, Kind, Stack};
 use crate::rng::Rng;
 use crate::tuning::{FormRow, Tuning};
 
-/// The five Forms (flora R1).
+/// The five Forms, the archetypes Species evolve from (flora R1, D16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Form {
     Grass = 0,
-    Shrub,
-    Broadleaf,
-    Pine,
-    Palm,
+    Flower,
+    Bush,
+    Tree,
+    Vine,
 }
 
 pub const FORMS: usize = 5;
 
 impl Form {
-    pub const ALL: [Form; FORMS] = [Form::Grass, Form::Shrub, Form::Broadleaf, Form::Pine, Form::Palm];
-    pub const WOODY: [Form; 4] = [Form::Shrub, Form::Broadleaf, Form::Pine, Form::Palm];
+    pub const ALL: [Form; FORMS] = [Form::Grass, Form::Flower, Form::Bush, Form::Tree, Form::Vine];
 
     pub fn from_u8(v: u8) -> Form {
         Self::ALL.get(v as usize).copied().unwrap_or(Form::Grass)
@@ -48,10 +49,10 @@ impl Form {
     pub fn name(self) -> &'static str {
         match self {
             Form::Grass => "Grass",
-            Form::Shrub => "Shrub",
-            Form::Broadleaf => "Broadleaf",
-            Form::Pine => "Pine",
-            Form::Palm => "Palm",
+            Form::Flower => "Flower",
+            Form::Bush => "Bush",
+            Form::Tree => "Tree",
+            Form::Vine => "Vine",
         }
     }
 
@@ -59,14 +60,15 @@ impl Form {
     pub fn word(self) -> &'static str {
         match self {
             Form::Grass => "grass",
-            Form::Shrub => "shrub",
-            Form::Broadleaf => "tree",
-            Form::Pine => "pine",
-            Form::Palm => "palm",
+            Form::Flower => "flower",
+            Form::Bush => "bush",
+            Form::Tree => "tree",
+            Form::Vine => "vine",
         }
     }
 
-    pub fn woody(self) -> bool {
+    /// A single rooted Plant (every Form but Grass, which is a Sward).
+    pub fn single(self) -> bool {
         self != Form::Grass
     }
 }
@@ -194,6 +196,13 @@ pub fn wetness(g: &Ground, c: usize, t: &Tuning) -> f32 {
     g.moisture[c].max(rain)
 }
 
+/// A Plant's crown radius (flora R4); a Vine's stays a small disc at its
+/// root however high it climbs (R29).
+pub fn crown_radius(row: &FormRow, p: &Plant) -> f32 {
+    let h = if p.form == Form::Vine { p.height.min(row.max_height) } else { p.height };
+    row.crown_ratio * h
+}
+
 pub fn warmth_factor(warmth: f32, row: &FormRow, tr: &Traits) -> f32 {
     let x = (warmth - row.warmth_opt) / tr.warmth_width;
     (-x * x).exp()
@@ -303,7 +312,7 @@ impl Flora {
                     let tr = traits(&row, &dials, t);
                     for _ in 0..f.founder_tries.max(1) {
                         let c = self.rng.below(g.len());
-                        if !habitable(g, c) || (form.woody() && self.root[c] != NONE) || (!form.woody() && self.sward_species[c] != NONE) {
+                        if !habitable(g, c) || (form.single() && self.root[c] != NONE) || (!form.single() && self.sward_species[c] != NONE) {
                             continue;
                         }
                         let v = self.seedling_vigor(g, c, form, &row, &tr, t).0;
@@ -320,7 +329,7 @@ impl Flora {
     }
 
     fn sprout(&mut self, c: usize, form: Form, species: u32, dials: PlantGenome, v: f32, t: &Tuning) {
-        if form.woody() {
+        if form.single() {
             self.root[c] = self.plants.len() as u32;
             self.plants.push(Plant { id: self.next_id, form, col: c as u32, species, dials, age: 0.0, height: t.greening.flora.sprout_height, hard: 0, vigor: v, factors: [v; 4], grazed: 0.0 });
             self.next_id += 1;
@@ -349,9 +358,9 @@ impl Flora {
         if !habitable(g, c) {
             return (0.0, [0.0; 4]);
         }
-        let light = (self.ground_light(g, c) / tr.light_need + if form.woody() { tr.reserve } else { 0.0 }).min(1.0);
+        let light = (self.ground_light(g, c) / tr.light_need + if form.single() { tr.reserve } else { 0.0 }).min(1.0);
         let water = self.water_at(g, c, tr.water_need, t.greening.flora.water_supply, t);
-        let soil = (soil_factor(g, c, row, t) + if form.woody() { tr.reserve } else { 0.0 }).min(1.0);
+        let soil = (soil_factor(g, c, row, t) + if form.single() { tr.reserve } else { 0.0 }).min(1.0);
         let warmth = warmth_factor(g.warmth[c], row, tr);
         let f = [light, water, soil, warmth];
         (f.iter().copied().fold(1.0, f32::min), f)
@@ -382,7 +391,7 @@ impl Flora {
         for p in &self.plants {
             let row = t.greening.form(p.form);
             let litter = &mut self.litter;
-            Self::crown(g, p.col as usize, row.crown_ratio * p.height, |c| litter[c] += f.leaf_litter);
+            Self::crown(g, p.col as usize, crown_radius(row, p), |c| litter[c] += f.leaf_litter);
         }
         for c in 0..g.len() {
             if self.sward_species[c] != NONE {
@@ -422,7 +431,7 @@ impl Flora {
             let leaf = leaf_per_column(row, cell) * (1.0 - p.grazed).max(0.0);
             let low = p.height <= f.graze_height;
             let (strata, demand, patches) = (&mut self.strata, &mut self.demand, &mut self.patches);
-            Self::crown(g, p.col as usize, row.crown_ratio * p.height, |c| {
+            Self::crown(g, p.col as usize, crown_radius(row, p), |c| {
                 strata[c][s] += o;
                 demand[c] += tr.water_need;
                 let pa = &mut patches[c];
@@ -478,7 +487,7 @@ impl Flora {
             let same = (st[s] - own).max(0.0);
             let light = (g.light[c] * (-above - 0.5 * same).exp() / tr.light_need).min(1.0);
             let (mut water, mut n) = (0.0, 0);
-            Self::crown(g, c, row.crown_ratio * p.height, |k| {
+            Self::crown(g, c, crown_radius(row, &p), |k| {
                 water += me.water_at(g, k, tr.water_need, supply, t);
                 n += 1;
             });
@@ -513,19 +522,24 @@ impl Flora {
         let row = t.greening.form(p.form);
         let wood = t.greening.flora.deadwood_litter * p.height;
         let litter = &mut self.litter;
-        Self::crown(g, p.col as usize, row.crown_ratio * p.height, |c| litter[c] += wood);
+        Self::crown(g, p.col as usize, crown_radius(row, &p), |c| litter[c] += wood);
     }
 
     /// Grow, age and die (flora R10 to R12).
     fn grow_and_die(&mut self, g: &Ground, t: &Tuning, dead: &mut [bool]) {
         let f = &t.greening.flora;
         for i in 0..self.plants.len() {
+            // A Vine's height is its host's to give (R29).
+            let cap = if self.plants[i].form == Form::Vine { Some(self.vine_cap(g, self.plants[i].col as usize, t)) } else { None };
             let p = &mut self.plants[i];
             let row = t.greening.form(p.form);
             let tr = traits(row, &p.dials, t);
             p.age += 1.0;
             p.hard = if p.vigor < f.hard_vigor { p.hard.saturating_add(1) } else { 0 };
-            p.height = (p.height + tr.growth * p.vigor).min(tr.max_height.max(p.height));
+            p.height = match cap {
+                Some(cap) => (p.height + tr.growth * p.vigor).min(cap),
+                None => (p.height + tr.growth * p.vigor).min(tr.max_height.max(p.height)),
+            };
             let seedling = p.height < f.seedling_height;
             let (age, hard, vigor, grazed) = (p.age, p.hard, p.vigor, p.grazed);
             p.grazed = 0.0;
@@ -553,6 +567,35 @@ impl Flora {
                 self.sward_cover[c] = 0.0;
             }
         }
+    }
+
+    /// The tallest Tree rooted in Column `c` or one of its 8 neighbours,
+    /// if any (a Vine's host, R29).
+    pub fn host(&self, g: &Ground, c: usize) -> Option<&Plant> {
+        let (x, z) = g.xz(c);
+        let mut best: Option<&Plant> = None;
+        for dz in -1..=1isize {
+            for dx in -1..=1isize {
+                let (nx, nz) = (x as isize + dx, z as isize + dz);
+                if nx < 0 || nz < 0 || nx >= g.n as isize || nz >= g.n as isize {
+                    continue;
+                }
+                if let Some(p) = self.plant_at(nx as usize + nz as usize * g.n)
+                    && p.form == Form::Tree
+                    && best.is_none_or(|b| p.height > b.height)
+                {
+                    best = Some(p);
+                }
+            }
+        }
+        best
+    }
+
+    /// How tall a Vine rooted at `c` may be (R29): `vine_reach` of its
+    /// host's height, or its row's `max_height` as a creeper.
+    fn vine_cap(&self, g: &Ground, c: usize, t: &Tuning) -> f32 {
+        let creeper = t.greening.form(Form::Vine).max_height;
+        self.host(g, c).map_or(creeper, |h| (h.height * t.greening.flora.vine_reach).max(creeper))
     }
 
     /// Fire (flora R20).
@@ -863,12 +906,12 @@ impl Flora {
                 continue;
             }
             let form = Form::from_u8(self.book.species[id as usize].kind);
-            let idx: Vec<usize> = if form.woody() {
+            let idx: Vec<usize> = if form.single() {
                 (0..self.plants.len()).filter(|&i| self.plants[i].species == id).collect()
             } else {
                 (0..self.sward_species.len()).filter(|&c| self.sward_species[c] == id).collect()
             };
-            let genomes: Vec<PlantGenome> = idx.iter().map(|&i| if form.woody() { self.plants[i].dials } else { self.sward_dials[i] }).collect();
+            let genomes: Vec<PlantGenome> = idx.iter().map(|&i| if form.single() { self.plants[i].dials } else { self.sward_dials[i] }).collect();
             self.book.species[id as usize].centre = genome::centre(genomes.iter().copied()).to_vec();
             self.book.species[id as usize].gap = genome::two_means(&genomes, gt.split_rounds).1;
             if !self.evolve {
@@ -879,7 +922,7 @@ impl Flora {
             let new = self.book.add(self.seed, form as u8, form.word(), Some(id), self.year, look);
             for (&i, &s) in idx.iter().zip(&side) {
                 if s {
-                    if form.woody() {
+                    if form.single() {
                         self.plants[i].species = new;
                     } else {
                         self.sward_species[i] = new;
@@ -943,7 +986,7 @@ impl Flora {
         }
         let row = *t.greening.form(form);
         let per = leaf_per_column(&row, g.cell);
-        if !form.woody() {
+        if !form.single() {
             if self.sward_species[c] == NONE || per <= 0.0 {
                 return 0.0;
             }
@@ -970,7 +1013,7 @@ impl Flora {
                 return;
             }
             let (px, pz) = g.world(k);
-            let cr = (row.crown_ratio * p.height).max(g.cell * 0.5);
+            let cr = crown_radius(&row, p).max(g.cell * 0.5);
             if (px - x).powi(2) + (pz - z).powi(2) <= cr * cr || k == c {
                 under.push(r as usize);
             }
@@ -1146,9 +1189,9 @@ mod tests {
         (t, g)
     }
 
-    fn broadleaf(f: &mut Flora, g: &Ground, t: &Tuning, c: usize, height: f32) -> u32 {
-        let sp = if f.book.species.is_empty() { f.book.add(1, Form::Broadleaf as u8, "tree", None, 0, vec![0.5; 5]) } else { 0 };
-        f.sprout(c, Form::Broadleaf, sp, [0.5; 5], 1.0, t);
+    fn tree(f: &mut Flora, g: &Ground, t: &Tuning, c: usize, height: f32) -> u32 {
+        let sp = if f.book.species.is_empty() { f.book.add(1, Form::Tree as u8, "tree", None, 0, vec![0.5; PLANT_DIALS]) } else { 0 };
+        f.sprout(c, Form::Tree, sp, [0.5; PLANT_DIALS], 1.0, t);
         let i = f.root[c] as usize;
         f.plants[i].height = height;
         f.plants[i].age = 50.0;
@@ -1161,10 +1204,10 @@ mod tests {
         let (t, mut g) = flat(64.0);
         let mut f = Flora::new(&g, 1);
         let c = g.index(16, 16);
-        broadleaf(&mut f, &g, &t, c, 12.0);
+        tree(&mut f, &g, &t, c, 12.0);
         f.canopy(&mut g, &t);
         assert!(g.shade[c] > 0.5, "shade {}", g.shade[c]);
-        assert!(g.shade[g.index(16, 18)] > 0.5, "4 m off, inside a 4.2 m crown");
+        assert!(g.shade[g.index(16, 17)] > 0.5, "2 m off, inside a 3.6 m crown");
         assert_eq!(g.shade[g.index(16, 24)], 0.0);
         assert!(g.cover[c] >= t.greening.flora.root_cover);
     }
@@ -1174,14 +1217,14 @@ mod tests {
         let (t, mut g) = flat(64.0);
         let mut f = Flora::new(&g, 1);
         let c = g.index(16, 16);
-        broadleaf(&mut f, &g, &t, c, 12.0);
+        tree(&mut f, &g, &t, c, 12.0);
         f.canopy(&mut g, &t);
-        let row = *t.greening.form(Form::Pine);
-        let tr = traits(&row, &[0.5; 5], &t);
-        let under = f.seedling_vigor(&g, g.index(17, 16), Form::Pine, &row, &tr, &t).1[0];
-        let open = f.seedling_vigor(&g, g.index(5, 5), Form::Pine, &row, &tr, &t).1[0];
+        let row = *t.greening.form(Form::Bush);
+        let tr = traits(&row, &[0.5; PLANT_DIALS], &t);
+        let under = f.seedling_vigor(&g, g.index(17, 16), Form::Bush, &row, &tr, &t).1[0];
+        let open = f.seedling_vigor(&g, g.index(5, 5), Form::Bush, &row, &tr, &t).1[0];
         // (A seed's reserve lifts the seedling's Light factor.)
-        assert!(under < open * 0.75, "under {under}, open {open}");
+        assert!(under < open * 0.85, "under {under}, open {open}");
     }
 
     #[test]
@@ -1189,14 +1232,14 @@ mod tests {
         let (t, mut g) = flat(64.0);
         let mut f = Flora::new(&g, 1);
         let c = g.index(16, 16);
-        broadleaf(&mut f, &g, &t, c, 12.0);
+        tree(&mut f, &g, &t, c, 12.0);
         f.canopy(&mut g, &t);
         f.measure(&g, &t);
         assert_eq!(f.plants[0].factors[0], 1.0);
     }
 
     #[test]
-    fn thin_soil_suits_a_pine_better_than_a_broadleaf() {
+    fn thin_soil_suits_a_bush_better_than_a_tree() {
         let (t, mut g) = flat(16.0);
         let c = g.index(3, 3);
         let s = &mut g.stack[c];
@@ -1204,8 +1247,8 @@ mod tests {
         s.push(Kind::Subsoil, 0.2);
         s.push(Kind::Topsoil, 0.15);
         g.restack(c);
-        let (bl, pine) = (t.greening.form(Form::Broadleaf), t.greening.form(Form::Pine));
-        assert!(soil_factor(&g, c, pine, &t) > soil_factor(&g, c, bl, &t) + 0.2);
+        let (tree, bush) = (t.greening.form(Form::Tree), t.greening.form(Form::Bush));
+        assert!(soil_factor(&g, c, bush, &t) > soil_factor(&g, c, tree, &t) + 0.2);
     }
 
     #[test]
@@ -1229,7 +1272,7 @@ mod tests {
         f.found(&mut g, &t);
         let start = f.per_form();
         assert!(start.iter().all(|n| *n > 0), "every Form has founders: {start:?}");
-        let h0: f32 = f.plants.iter().filter(|p| p.form == Form::Broadleaf).map(|p| p.height).fold(0.0, f32::max);
+        let h0: f32 = f.plants.iter().filter(|p| p.form == Form::Tree).map(|p| p.height).fold(0.0, f32::max);
         for _ in 0..30 {
             f.year(&mut g, &t);
         }
@@ -1258,8 +1301,8 @@ mod tests {
         let (t, mut g) = flat(16.0);
         let mut f = Flora::new(&g, 1);
         let c = g.index(3, 3);
-        let sp = f.book.add(1, 0, "grass", None, 0, vec![0.5; 5]);
-        f.sprout(c, Form::Grass, sp, [0.5; 5], 1.0, &t);
+        let sp = f.book.add(1, 0, "grass", None, 0, vec![0.5; PLANT_DIALS]);
+        f.sprout(c, Form::Grass, sp, [0.5; PLANT_DIALS], 1.0, &t);
         f.sward_cover[c] = 1.0;
         let all = t.greening.form(Form::Grass).leaf_mass * g.cell * g.cell;
         let eaten = f.graze(&g, &t, c, Form::Grass, all * 0.25);
@@ -1275,9 +1318,9 @@ mod tests {
         let (mut t, mut g) = flat(64.0);
         t.greening.flora.fire_rate = 2000.0;
         let mut f = Flora::new(&g, 1);
-        let sp = f.book.add(1, 0, "grass", None, 0, vec![0.5; 5]);
+        let sp = f.book.add(1, 0, "grass", None, 0, vec![0.5; PLANT_DIALS]);
         for c in 0..g.len() {
-            f.sprout(c, Form::Grass, sp, [0.5; 5], 1.0, &t);
+            f.sprout(c, Form::Grass, sp, [0.5; PLANT_DIALS], 1.0, &t);
             f.sward_cover[c] = 1.0;
         }
         f.canopy(&mut g, &t);
@@ -1290,5 +1333,30 @@ mod tests {
         f.fire(&mut g, &t, &mut dead);
         assert!(f.last.burned > 50, "burned {}", f.last.burned);
         assert!(f.sward_cover.iter().any(|c| *c <= t.greening.flora.grass_start));
+    }
+
+    #[test]
+    fn a_vine_climbs_the_tree_beside_it_and_creeps_without_one() {
+        let (t, mut g) = flat(64.0);
+        let mut f = Flora::new(&g, 1);
+        tree(&mut f, &g, &t, g.index(16, 16), 15.0);
+        let vs = f.book.add(1, Form::Vine as u8, "vine", None, 0, vec![0.5; PLANT_DIALS]);
+        let (climber, creeper) = (g.index(17, 16), g.index(28, 28));
+        for c in [climber, creeper] {
+            f.sprout(c, Form::Vine, vs, [0.5; PLANT_DIALS], 1.0, &t);
+        }
+        for _ in 0..30 {
+            f.canopy(&mut g, &t);
+            f.measure(&g, &t);
+            for p in &mut f.plants {
+                p.vigor = 1.0;
+            }
+            let mut dead = vec![false; f.plants.len()];
+            f.rng = Rng::new(5);
+            f.grow_and_die(&g, &t, &mut dead);
+        }
+        let h = |c: usize| f.plant_at(c).map_or(0.0, |p| p.height);
+        assert!(h(climber) > 10.0, "climbed to {}", h(climber));
+        assert!(h(creeper) <= t.greening.form(Form::Vine).max_height + 1e-4, "crept at {}", h(creeper));
     }
 }

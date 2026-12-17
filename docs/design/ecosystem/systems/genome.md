@@ -29,7 +29,7 @@
 
 ## Plant Dials
 
-*Every Form has the same five Dials; the Form decides what each one looks like and the size of its effects ([Flora](flora.md) Forms table). The scale names are in tuning.*
+*Every Form has the same ten Dials; the Form decides what each one looks like and the size of its effects ([Flora](flora.md) Forms table and R26). The first five have a benefit and a cost; the last five are markers that only change the look (R2), so they drift freely and lineages grow apart visibly (D16). The scale names are in tuning.*
 
 | Dial | 0 means | 1 means | Visible as | Benefit | Cost |
 |---|---|---|---|---|---|
@@ -38,6 +38,11 @@
 | `wax` | bright green | waxy blue-grey | Leaf colour tone (one of `tones` steps) | Needs less water: water need × (1 − `wax_water` × `wax`) | Grows slower: growth × (1 − `wax_growth` × `wax`) |
 | `seed` | many small seeds | few large seeds | Size and number of fruits, cones or nuts on the crown | Large: a seedling has a reserve that lifts its Light and Soil factors by `seed_reserve` × `seed` while it is a seedling | Fewer seeds: count × (1 + `seed_count_spread` × (0.5 − `seed`) × 2) and a shorter throw: range × (1.5 − `seed`) |
 | `bloom` | one hue | another hue | Colour of flowers and fruit (one of `bloom_hues`) | none (a marker, R2) | none |
+| `hue` | one leaf colour | another | Leaf and grass colour (one of `leaf_hues`: yellow-green through deep and blue greens to bronze, red and purple) | none (a marker) | none |
+| `crown` | spire | column | Crown shape: Tree spire, dome, umbrella, fronded column; Bush mound, rosette, fronds; Flower flat, round or spiked heads | none (a marker) | none |
+| `branching` | sparse | dense | How many limbs, stems, stalks or blades | none (a marker) | none |
+| `droop` | up-swept | weeping | Angle of limbs and blades, nodding flowers, hanging Vine strands | none (a marker) | none |
+| `bark` | pale | dark | Bark and stem colour (one of `bark_tones`) | none (a marker) | none |
 
 ## State
 

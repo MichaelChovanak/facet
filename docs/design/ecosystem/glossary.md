@@ -26,11 +26,11 @@
 | Snapshot | A saved Epoch result, reused when the seed and tuning match |
 | Season | The Present's Step; 4 per Year |
 | World history | The headless run of every Epoch before the Present, before the world is opened |
-| Form | How a kind of plant is built: grass, shrub, broadleaf, pine, palm (from facet's growers) |
+| Form | A plant archetype: grass, flower, bush, tree, vine; Species evolve from them (D16) |
 | Dial | One heritable value of a Form with a visible effect and a cost |
 | Species | Plants that can cross-pollinate; a lineage that drifts past `species_distance` splits off (D2) |
 | Region | A patch of the map simulated coarsely when no one is near (D5) |
-| Plant | One shrub or tree: a woody plant rooted in one Column ([Flora](systems/flora.md)) |
+| Plant | One flower, bush, tree or vine rooted in one Column ([Flora](systems/flora.md)) |
 | Sward | The grass of one Column: one Species, its Genome and its cover |
 | Vigor | How well a plant is doing this Year, 0 to 1: the scarcest of its Light, Water, Soil and Warmth factors |
 | Crown | A woody Plant's leafy top: a disc that shades and covers the Columns under it |

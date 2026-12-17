@@ -229,10 +229,10 @@ impl FloraField {
 pub fn form_color(f: Form) -> Rgb {
     match f {
         Form::Grass => [170, 200, 90],
-        Form::Shrub => [150, 140, 60],
-        Form::Broadleaf => [40, 130, 50],
-        Form::Pine => [20, 80, 70],
-        Form::Palm => [210, 170, 60],
+        Form::Flower => [230, 120, 190],
+        Form::Bush => [150, 140, 60],
+        Form::Tree => [30, 110, 50],
+        Form::Vine => [120, 60, 150],
     }
 }
 
@@ -304,7 +304,7 @@ body{font:14px system-ui,sans-serif;margin:16px;background:#1b1d21;color:#ddd}h1
 table{border-collapse:collapse}td,th{padding:4px;vertical-align:top;text-align:center}\
 img{width:300px;image-rendering:pixelated;cursor:zoom-in;border:1px solid #333}img.big{width:900px}\
 pre{background:#111;padding:12px;overflow:auto;max-width:1400px}</style></head><body>\n<h1>Living map: Epochs</h1>\n\
-<p>Each column is one Epoch's result, each row one field (north is up; click a map to enlarge it). The scales are fixed, so maps compare across Epochs and seeds. Plant maps: <b>species</b> colours each Column by the Species with the most leaf over it (relatives near their Form's colour), <b>forms</b> by Form (grass light green, shrub olive, broadleaf green, pine dark teal, palm gold), <b>canopy</b> by the tallest crown (light to dark up to 25 m), <b>vigor</b> red to green.</p>\n",
+<p>Each column is one Epoch's result, each row one field (north is up; click a map to enlarge it). The scales are fixed, so maps compare across Epochs and seeds. Plant maps: <b>species</b> colours each Column by the Species with the most leaf over it (relatives near their Form's colour), <b>forms</b> by Form (grass light green, flower pink, bush olive, tree dark green, vine purple), <b>canopy</b> by the tallest crown (light to dark up to 25 m), <b>vigor</b> red to green.</p>\n",
     );
     for (k, (title, frames)) in timelapses.iter().enumerate() {
         if frames.is_empty() {

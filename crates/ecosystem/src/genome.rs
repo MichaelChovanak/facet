@@ -23,12 +23,18 @@ pub enum Dial {
     Wax,
     Seed,
     Bloom,
+    /// Markers (D16): they only change how a plant looks.
+    Hue,
+    Crown,
+    Branching,
+    Droop,
+    Bark,
 }
 
-pub const PLANT_DIALS: usize = 5;
+pub const PLANT_DIALS: usize = 10;
 
 impl Dial {
-    pub const ALL: [Dial; PLANT_DIALS] = [Dial::Stature, Dial::Leaf, Dial::Wax, Dial::Seed, Dial::Bloom];
+    pub const ALL: [Dial; PLANT_DIALS] = [Dial::Stature, Dial::Leaf, Dial::Wax, Dial::Seed, Dial::Bloom, Dial::Hue, Dial::Crown, Dial::Branching, Dial::Droop, Dial::Bark];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -37,6 +43,11 @@ impl Dial {
             Dial::Wax => "wax",
             Dial::Seed => "seed",
             Dial::Bloom => "bloom",
+            Dial::Hue => "hue",
+            Dial::Crown => "crown",
+            Dial::Branching => "branching",
+            Dial::Droop => "droop",
+            Dial::Bark => "bark",
         }
     }
 
@@ -48,7 +59,11 @@ impl Dial {
             Dial::Leaf => w("small-leaved", "mid-leaved", "broad-leaved"),
             Dial::Wax => w("bright green", "green", "waxy blue-grey"),
             Dial::Seed => w("many small seeds", "middling seeds", "few large seeds"),
-            Dial::Bloom => "",
+            Dial::Crown => w("spired", "domed", "flat-topped"),
+            Dial::Branching => w("sparse", "branching", "dense"),
+            Dial::Droop => w("upswept", "spreading", "weeping"),
+            Dial::Bark => w("pale-barked", "brown-barked", "dark-barked"),
+            Dial::Bloom | Dial::Hue => "",
         }
     }
 }

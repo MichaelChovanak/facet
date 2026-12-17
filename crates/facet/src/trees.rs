@@ -15,6 +15,9 @@
 //!   [`Part`]s: tapered limbs, lumpy leaf clumps and cones of needles
 //! - placement is a pure function of (seed, region), so pristine chunks
 //!   regenerate identically, trees included
+//! - the living world's plants (`TreeConfig::planted`) are drawn instead by
+//!   their archetype's grower (`archetypes`: grass, flower, bush, tree,
+//!   vine), shaped by their Dials; grass and vines never crowd out a plant
 //!
 //! Limbs are kept at least `MIN_LIMB` (and ~half a voxel at coarse levels of
 //! detail) thick so the field can hold them.
@@ -32,7 +35,9 @@ use crate::lowpoly::Rng;
 use crate::palette::mat;
 use crate::query::SLIVER;
 
+mod archetypes;
 mod broadleaf;
+pub use archetypes::Archetype;
 pub use broadleaf::height_at;
 
 #[derive(Clone)]
@@ -88,18 +93,25 @@ pub struct Plant {
     pub look: Option<Look>,
 }
 
-/// A living plant's looks (genome: Plant Dials): the tree is grown by its
-/// species' grower, then scaled to `height`, its foliage scaled by `leaf`
-/// and coloured in tone `tone`, with `fruits` fruits of `fruit_size` m in
-/// hue `bloom` hung on its crown.
+/// A living plant's looks (flora R26, D16): its archetype's grower draws
+/// it at `height`, shaped by its `crown`, `branching` and `droop` Dials
+/// (0..1), its leaf clumps scaled by `leaf`, in its leaf, bark and bloom
+/// materials, with `fruits` fruits of `fruit_size` m. A climbing Vine
+/// carries its `host` tree's root and drawn height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
+    pub archetype: Archetype,
     pub height: f32,
     pub leaf: f32,
-    pub tone: u8,
+    pub crown: f32,
+    pub branching: f32,
+    pub droop: f32,
+    pub leaves: MaterialId,
+    pub bark: MaterialId,
+    pub bloom: MaterialId,
     pub fruits: u32,
     pub fruit_size: f32,
-    pub bloom: u8,
+    pub host: Option<(Vec3, f32)>,
 }
 
 /// One candidate tree per cell this many meters across (jittered within it).
@@ -359,58 +371,12 @@ pub fn grow(parts: &mut Vec<Part>, species: Species, root: Vec3, seed: u32, ligh
     }
 }
 
-/// The age at which a broadleaf reaches `height` m (`height_at`'s inverse),
-/// held to the grower's range.
-fn age_for_height(height: f32) -> f32 {
-    let k = 1.0 - (-40.0f32 / 30.0).exp();
-    let f = (height * k / 9.0).min(0.99);
-    (-30.0 * (1.0 - f).ln()).clamp(3.0, 150.0)
-}
-
-/// Grow one plant: as `grow`, then, for a living plant, its look (flora
-/// R26): scaled to its height about its root, foliage scaled and toned,
-/// fruit hung on the crown.
+/// Grow one plant: a noise-placed tree by its species' grower (`grow`), a
+/// living plant by its archetype's (`archetypes`).
 pub fn grow_plant(parts: &mut Vec<Part>, plant: &Plant) {
-    let Some(look) = plant.look else {
-        grow(parts, plant.species, plant.root, plant.seed, plant.light, plant.age);
-        return;
-    };
-    let start = parts.len();
-    let age = if plant.species == Species::Broadleaf { age_for_height(look.height) } else { plant.age };
-    grow(parts, plant.species, plant.root, plant.seed, plant.light, age);
-    let top = parts[start..].iter().fold(plant.root.y, |t, p| t.max(p.hi.y));
-    let s = (look.height / (top - plant.root.y).max(0.1)).clamp(0.05, 4.0);
-    let tone = (look.tone as usize).min(3);
-    let root = plant.root;
-    let at = |p: Vec3| root + (p - root) * s;
-    for part in &mut parts[start..] {
-        let foliage = mat::is_foliage(part.material);
-        let k = if foliage { s * look.leaf } else { s };
-        let form = match part.form {
-            Form::Limb { a, b, ra, rb } => Form::Limb { a: at(a), b: at(b), ra: ra * k, rb: rb * k },
-            Form::Blob { center, radii } => Form::Blob { center: at(center), radii: radii * k },
-            Form::Cone { base, apex, radius } => Form::Cone { base: at(base), apex: at(apex), radius: radius * k },
-        };
-        let material = match part.material {
-            m if mat::LEAVES.contains(&m) => mat::LEAF_TONES[tone][mat::LEAVES.iter().position(|l| *l == m).unwrap_or(1)],
-            mat::NEEDLES => mat::NEEDLE_TONES[tone],
-            mat::FRONDS => mat::FROND_TONES[tone],
-            m => m,
-        };
-        *part = Part::new(form, material);
-    }
-    // Fruit: on the outside of random foliage parts, toward the sky.
-    let foliage: Vec<(Vec3, f32)> = parts[start..].iter().filter(|p| mat::is_foliage(p.material)).map(Part::bounding_sphere).collect();
-    if foliage.is_empty() || look.fruits == 0 {
-        return;
-    }
-    let mut rng = Rng(plant.seed.wrapping_mul(0x2545_f491) | 1);
-    let bloom = mat::BLOOM[(look.bloom as usize).min(mat::BLOOM.len() - 1)];
-    for _ in 0..look.fruits {
-        let (c, r) = foliage[(rng.next() as usize) % foliage.len()];
-        let a = rng.range(0.0, TAU);
-        let dir = Vec3::new(a.cos(), rng.range(-0.3, 0.6), a.sin()).normalize();
-        parts.push(Part::new(Form::Blob { center: c + dir * (r * 0.85), radii: Vec3::splat(look.fruit_size) }, bloom));
+    match &plant.look {
+        Some(look) => archetypes::grow(parts, plant, look),
+        None => grow(parts, plant.species, plant.root, plant.seed, plant.light, plant.age),
     }
 }
 
@@ -537,6 +503,14 @@ impl Grown {
     }
 }
 
+impl Grown {
+    /// Grass and Vines grow whatever they touch: a tuft under a crown, a
+    /// vine up its host (flora R28, R29). They neither block nor are blocked.
+    fn yields(&self) -> bool {
+        self.plant.look.is_some_and(|l| matches!(l.archetype, Archetype::Grass | Archetype::Vine))
+    }
+}
+
 #[derive(Default)]
 struct Cache {
     /// Every tree that could grow in a region.
@@ -618,13 +592,22 @@ impl<G: Generator> Forest<G> {
     /// higher-ranked candidate. Ranking against all candidates (grown or not)
     /// keeps this local: a region only looks at its neighbours, and every
     /// region agrees.
+    /// A climbing vine grows only while its host tree does (so it never
+    /// coils round empty air); its host may root in the next region over.
     fn growing<T>(&self, region: IVec2, f: impl Fn(&Grown) -> T) -> Vec<T> {
         let near = self.neighbourhood(region);
-        near[4]
-            .iter()
-            .filter(|a| !near.iter().flat_map(|c| c.iter()).any(|b| !std::ptr::eq(*a, b) && b.outranks(a) && b.touches(a)))
-            .map(f)
-            .collect()
+        near[4].iter().filter(|a| Self::clear(a, &near) && self.host_grows(a, &near)).map(f).collect()
+    }
+
+    /// Does no higher-ranked candidate in `near` crowd `a` out?
+    fn clear(a: &Grown, near: &[Arc<Vec<Grown>>]) -> bool {
+        a.yields() || !near.iter().flat_map(|c| c.iter()).any(|b| !std::ptr::eq(a, b) && !b.yields() && b.outranks(a) && b.touches(a))
+    }
+
+    fn host_grows(&self, a: &Grown, near: &[Arc<Vec<Grown>>]) -> bool {
+        let Some((at, _)) = a.plant.look.and_then(|l| l.host) else { return true };
+        let Some(host) = near.iter().flat_map(|c| c.iter()).find(|b| (b.plant.root.xz() - at.xz()).length_squared() < 0.01 && !b.yields()) else { return false };
+        Self::clear(host, &self.neighbourhood(region_of(host.plant.root)))
     }
 
     /// Every part of every tree growing in a region (world space).
@@ -731,6 +714,62 @@ mod tests {
     use crate::palette::Palette;
     use crate::query::{Brush, Shape};
     use crate::terrain::Terrain;
+
+    /// A living plant's look with these shape Dials.
+    fn living(archetype: Archetype, height: f32, crown: f32, branching: f32, droop: f32) -> Look {
+        let (leaves, bark, bloom) = (mat::plant_leaf(3, 0), mat::PLANT_BARK, mat::PLANT_BLOOM);
+        Look { archetype, height, leaf: 1.3, crown, branching, droop, leaves, bark, bloom, fruits: 4, fruit_size: 0.3, host: None }
+    }
+
+    #[test]
+    fn every_archetype_grows_within_reach_of_its_root_and_up_to_its_height() {
+        let root = Vec3::new(5.0, 2.0, -3.0);
+        for (archetype, height) in [(Archetype::Grass, 0.8), (Archetype::Flower, 1.2), (Archetype::Bush, 3.5), (Archetype::Tree, 30.0), (Archetype::Tree, 3.0), (Archetype::Vine, 0.6)] {
+            for crown in [0.0, 0.3, 0.6, 0.9] {
+                for (branching, droop) in [(0.0, 0.0), (1.0, 1.0)] {
+                    let look = living(archetype, height, crown, branching, droop);
+                    let mut parts = Vec::new();
+                    grow_plant(&mut parts, &Plant { species: Species::Broadleaf, root, seed: 7, light: Vec3::Y, age: 40.0, look: Some(look) });
+                    assert!(!parts.is_empty(), "{look:?}");
+                    for p in &parts {
+                        let out = (p.lo - root).abs().max((p.hi - root).abs());
+                        assert!(out.x <= REACH && out.z <= REACH, "{look:?} reaches {out}");
+                    }
+                    let top = parts.iter().fold(f32::MIN, |t, p| t.max(p.hi.y)) - root.y;
+                    assert!(top > height * 0.6 && top < height * 1.6 + 1.0, "{look:?} tops out at {top}");
+                    let lumps = Perlin::new(1);
+                    let above = root + Vec3::new(0.3, top + 1.0, 0.2);
+                    assert!(parts.iter().all(|p| p.distance(above, MIN_LIMB, 1.0, &lumps) > 0.0), "{look:?} is solid above its top");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_vine_coils_up_its_host_and_a_tree_crown_shape_changes_its_outline() {
+        let root = Vec3::ZERO;
+        let mut look = living(Archetype::Vine, 12.0, 0.5, 0.5, 0.5);
+        look.host = Some((Vec3::new(2.0, 0.0, 0.0), 14.0));
+        let mut parts = Vec::new();
+        grow_plant(&mut parts, &Plant { species: Species::Broadleaf, root, seed: 3, light: Vec3::Y, age: 40.0, look: Some(look) });
+        let top = parts.iter().fold(f32::MIN, |t, p| t.max(p.hi.y));
+        assert!(top > 10.0, "climbed to {top}");
+        // Spire, dome, umbrella, column: different widths at mid height.
+        let widths: Vec<f32> = [0.1, 0.4, 0.7, 0.9]
+            .iter()
+            .map(|&crown| {
+                let mut parts = Vec::new();
+                grow_plant(&mut parts, &Plant { species: Species::Broadleaf, root, seed: 3, light: Vec3::Y, age: 40.0, look: Some(living(Archetype::Tree, 15.0, crown, 0.5, 0.3)) });
+                let (lo, hi) = parts.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p.lo), hi.max(p.hi)));
+                (hi.x - lo.x).max(hi.z - lo.z) / (hi.y - lo.y)
+            })
+            .collect();
+        for i in 0..widths.len() {
+            for j in 0..i {
+                assert!((widths[i] - widths[j]).abs() > 0.05, "crowns {j} and {i} have the same outline: {widths:?}");
+            }
+        }
+    }
 
     #[test]
     fn regions_regrow_identically() {

@@ -139,6 +139,9 @@ fn main() {
         .init_resource::<Tool>()
         .add_systems(Startup, (spawn_player, spawn_hud))
         .add_systems(PostStartup, spawn_models);
+    if flag("--plant-gallery") {
+        app.add_systems(Startup, |mut palette: ResMut<facet::palette::Palette>| facet::living::set_colors(&facet::living::ecosystem::Tuning::shipped(), &mut palette));
+    }
     // (The living world is watched, not played: no hotbar or inventory.)
     if !living_ui::enabled() {
         app.add_plugins(inventory_ui::InventoryUiPlugin);
@@ -176,6 +179,14 @@ fn terrain_plugin(seed: u32, living: Option<facet::living::Living>) -> FacetPlug
         let mut p = FacetPlugin::new(Forest::new(generator, trees));
         p.gameplay = facet::Gameplay::Living;
         p
+    } else if flag("--plant-gallery") {
+        // --plant-gallery [--gallery-extra N]: every founder variant of the
+        // living world's plants at full height, one row per Form on flat
+        // ground ahead of the spawn, each with N drifted copies beside it.
+        let t = facet::living::ecosystem::Tuning::shipped();
+        let plants = facet::living::gallery(&t, 2.2, 12.0, arg("--gallery-extra").unwrap_or(1), 0.12);
+        let planted: facet::trees::Planted = std::sync::Arc::new(move |region| plants.iter().filter(|p| facet::trees::region_of(p.root) == region).copied().collect());
+        FacetPlugin::new(Forest::new(facet::generate::Flat { height: 2.2 }, TreeConfig { seed, planted: Some(planted), ..TreeConfig::default() }))
     } else if let Some(n) = arg::<u32>("--specimens") {
         // --specimens N [--species broadleaf|pine|palm] [--age A] [--dist D]:
         // N trees of one species (seeds 1..=N, A years old) in a row on flat
@@ -1214,3 +1225,4 @@ fn update_hud(
         **text = line;
     }
 }
+

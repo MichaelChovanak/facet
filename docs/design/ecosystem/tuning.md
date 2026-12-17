@@ -70,10 +70,10 @@
 | Form | `max_height` m | `crown_ratio` | `crown_density` | `max_age` Years | `mature_years` | `growth` m/Year | `light_need` | `water_need` | `fertility_need` | `root_depth` m | `warmth_opt` °C | `warmth_width` °C | `seed_count` | `seed_range` m | `leaf_mass` kg/m² | `wood_mass` kg/m³ |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Grass | 0.5 | | 0 | | 1 | | 0.6 | 0.3 | 0.2 | 0.1 | 17 | 8 | (`grass_seeds`) | 6 | 0.3 | 0 |
-| Shrub | 2.5 | 0.5 | 0.6 | 40 | 4 | 0.4 | 0.4 | 0.4 | 0.3 | 0.3 | 17 | 6 | 6 | 8 | 0.5 | 3 |
-| Broadleaf | 14 | 0.35 | 0.8 | 220 | 15 | 0.5 | 0.35 | 0.6 | 0.4 | 0.6 | 17 | 6 | 8 | 20 | 0.5 | 0.5 |
-| Pine | 18 | 0.2 | 0.6 | 300 | 20 | 0.45 | 0.5 | 0.35 | 0.15 | 0.4 | 14 | 6 | 10 | 30 | 0.8 | 0.4 |
-| Palm | 9 | 0.35 | 0.5 | 90 | 8 | 0.6 | 0.6 | 0.5 | 0.1 | 0.4 | 20 | 5 | 4 | 12 | 0.4 | 0.6 |
+| Flower | 1.0 | 0.3 | 0.3 | 6 | 1 | 0.6 | 0.3 | 0.35 | 0.3 | 0.15 | 17 | 8 | 20 | 10 | 0.2 | 0.2 |
+| Bush | 2.5 | 0.5 | 0.6 | 30 | 4 | 0.4 | 0.4 | 0.4 | 0.3 | 0.3 | 17 | 6 | 6 | 8 | 0.5 | 3 |
+| Tree | 20 | 0.3 | 0.8 | 250 | 15 | 0.5 | 0.4 | 0.45 | 0.3 | 0.5 | 17 | 7 | 8 | 20 | 0.6 | 0.5 |
+| Vine | 0.6 (as a creeper) | 1.0 | 0.5 | 60 | 3 | 1.0 | 0.6 | 0.45 | 0.3 | 0.3 | 18 | 6 | 8 | 15 | 0.4 | 0.5 |
 
 Raising `max_height` makes that Form taller; `crown_density` darkens what grows under it; `light_need`, `water_need`, `fertility_need` and `root_depth` narrow where it grows; `warmth_width` widens it; `seed_count` and `seed_range` spread it faster.
 
@@ -107,7 +107,8 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `fire_spread` | 0.35 | 0..1 | 0.2 to 1 | bigger fires | Flora R20 |
 | `fire_kill`, `fire_kill_tall`, `fire_tall` | 0.9, 0.2, 6 | chance, chance, m | | | Flora R20 |
 | `graze_height` | 2 | m | 0.5 to 5 | more leaf counts as in reach | Flora R24, R25 |
-| `variants` | 3 per Form (see `tuning.ron`) | Dial vectors | 1 to 6 per Form | more founder Species from Year 0 | Flora R22, D14 |
+| `vine_reach` | 0.9 | share of the host Tree's height | 0.3 to 1 | Vines climb higher | Flora R29, D16 |
+| `variants` | 3 to 6 per Form, 21 in all (see `tuning.ron`) | 10-Dial vectors | 1 to 8 per Form | more founder Species from Year 0 | Flora R22, D14 |
 | `founders_per_variant` | 8 | | 1 to 20 | | Flora R22 |
 | `founder_vigor`, `founder_tries` | 0.3, 200 | 0..1, tries | | founders start in better spots | Flora R22 |
 | `founder_spread` | 0.05 | Dial, around the variant | 0 to 0.5 | founders differ more | Flora R22 |
@@ -124,7 +125,7 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `mutation_size` | 0.08 | Dial | 0.01 to 0.2 | bigger jumps | Genome R6 |
 | `species_check` | 10 | Years | 1 to 50 | | Genome R8 |
 | `split_rounds` | 5 | | 1 to 20 | | Genome R8 |
-| `species_distance` | 0.15 | Dial distance | 0.05 to 0.5 | fewer, broader Species | Genome R8, D2 |
+| `species_distance` | 0.2 | Dial distance | 0.05 to 0.5 | fewer, broader Species | Genome R8, D2 |
 | `min_species_pop` | 30 | members | 5 to 500 | fewer small Species | Genome R8 |
 | `min_species_target` | 10 | Species alive after 300 Years, founders included | 3 to 50 | | Slice 1 check, O44 |
 | `min_born_species` | 3 | Species born by Mutation, alive after 300 Years | 1 to 20 | | Slice 1 check, O44 |
@@ -142,12 +143,15 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 
 | Name | Value | Used by |
 |---|---|---|
-| `tones` | 4 leaf colours per Form, from green to waxy blue-grey (placeholder sRGB in the data file) | Genome Plant Dials, Flora R26, R28 |
-| `bloom_hues` | 6 flower and fruit colours (placeholder sRGB) | Genome Plant Dials |
+| `plant_colors.leaves` | 8 leaf colours spaced along `hue` (yellow to purple), blended into 16 hues (placeholder sRGB) | Genome Plant Dials, Flora R26, R28, D16 |
+| `plant_colors.waxy`, `wax_blend` | grey-blue, 0.55: the `wax` Dial shades leaves toward it in 4 steps | Genome Plant Dials, D16 |
+| `plant_colors.bloom` | 8 flower and fruit colours, blended into 16 | Genome Plant Dials |
+| `plant_colors.bark` | 5 bark colours, pale to near black, blended into 8 | Genome Plant Dials, D16 |
 | `drawn_sizes` | 6 heights a Plant is drawn at, between a seedling and its maximum | Flora R27 |
 | `look_leaf` | 0.7 to 1.3: leaf clump scale at `leaf` 0 and 1 | Flora R26 |
 | `look_fruits`, `look_fruit_size` | 8 to 2 fruits, 0.12 to 0.3 m, at `seed` 0 and 1, on a mature crown only | Flora R26 |
 | `grass_shown` | 0.3: Sward cover from which a Column shows as grass, not bare soil | Flora R28 |
+| `grass_tufts` | 0.6: share of shown grass Columns that also grow a tuft | Flora R28, D16 |
 
 ## Change log
 
@@ -163,3 +167,7 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | 2026-12-17 | `mutation_rate`, `mutation_size` | 0.1, 0.05 → 0.2, 0.08 | Building slice 1, seed 7: at the old values the widest two-means gap after 300 Years was about 0.05, a third of `species_distance`, so no Species was ever born. With these and O45, 7 Species are born by Year 300 and the count levels off at 22 from Year 210. (`species_distance` 0.1 gave 207 born, still climbing; `mutation_rate` 0.1 or 0.15 with smaller steps gave 1) |
 | 2026-12-17 | `greening_ground_years` | 10 → 25 Years | Building slice 1: with channel carving added (O32), the Greening's erosion took about 19 s of 92 on seed 7; life erodes at `life_erosion_scale` (0.05), so 25 Years of it barely moves the ground between updates |
 | 2026-12-17 | `fire_spread` | 0.6 → 0.35 | With D15 nearly all land has fuel, and at 0.6 one fire burned half the map; at 0.35 fires stay a few Columns to a few hundred |
+| 2026-12-17 | Forms, `variants`, plant colours | Grass, Shrub, Broadleaf, Pine, Palm with 3 variants each and 4 tones → Grass, Flower, Bush, Tree, Vine with 21 variants of 10 Dials; 16 hues × 4 wax shades, 16 blooms, 8 barks | D16: Michael wants generic archetypes whose Species evolve visibly apart. The Tree row starts from the old Broadleaf's numbers; Flower and Vine are new |
+| 2026-12-17 | `vine_reach`, `grass_tufts` | new: 0.9, 0.6 | D16: Vines climb Trees (R29); grass is drawn as tufts (R28) |
+| 2026-12-17 | flower `light_need`, `seed_count`; bush `max_age` | 0.55, 12; 40 → 0.3, 20; 30 | D16, seed 7: Flowers peaked near Year 75 and died out by Year 275 as Bushes closed over 74% of the land; with these, 35 000 Flowers live at Year 300 and Trees double |
+| 2026-12-17 | `species_distance` | 0.15 → 0.2 | D16: with 10 Dials, five of them free to drift, 0.15 split off 114 Species by Year 300 (106 of them short-lived Flowers) and the count was still climbing; at 0.2, 27 alive (7 born), level from Year 210 |

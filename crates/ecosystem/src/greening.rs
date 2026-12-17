@@ -135,7 +135,7 @@ pub fn green(g: &mut Ground, t: &Tuning, seed: u32, limit: Option<u32>, mut on_y
 }
 
 /// Bumped whenever the simulation changes what a Greening Snapshot means.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const MAGIC: &[u8; 8] = b"LIVGREN\0";
 
 /// The key of the Greening for these inputs (epochs R4); `limit` is part of
@@ -335,7 +335,7 @@ pub fn describe(report: &GreeningReport, flora: &Flora, out: &mut String) {
         let _ = writeln!(out, "  time: Flora and soil {:.1} s, erosion {:.1} s, relighting {:.1} s", report.flora_seconds, report.ground_seconds, report.light_seconds);
     }
     let pf = flora.per_form();
-    let _ = writeln!(out, "  plants: {} Swards, {} Shrubs, {} Broadleaves, {} Pines, {} Palms", pf[0], pf[1], pf[2], pf[3], pf[4]);
+    let _ = writeln!(out, "  plants: {} Swards, {} Flowers, {} Bushes, {} Trees, {} Vines", pf[0], pf[1], pf[2], pf[3], pf[4]);
     let _ = writeln!(out, "  {} fires burned {} Columns; {} Species split off", report.fires, report.burned, report.splits);
     let every = (report.years as usize / 10).max(1);
     let line: Vec<String> = report.species.iter().enumerate().filter(|(i, _)| (i + 1) % every == 0).map(|(i, n)| format!("{}:{}", i + 1, n)).collect();

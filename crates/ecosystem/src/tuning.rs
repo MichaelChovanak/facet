@@ -168,22 +168,23 @@ pub struct FormRow {
 #[serde(deny_unknown_fields)]
 pub struct Forms {
     pub grass: FormRow,
-    pub shrub: FormRow,
-    pub broadleaf: FormRow,
-    pub pine: FormRow,
-    pub palm: FormRow,
+    pub flower: FormRow,
+    pub bush: FormRow,
+    pub tree: FormRow,
+    pub vine: FormRow,
 }
 
 /// The founder variants of each Form (flora R22, D14): authored Plant Dial
-/// vectors (stature, leaf, wax, seed, bloom), each 0..1.
+/// vectors (stature, leaf, wax, seed, bloom, hue, crown, branching, droop,
+/// bark), each 0..1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variants {
-    pub grass: Vec<[f32; 5]>,
-    pub shrub: Vec<[f32; 5]>,
-    pub broadleaf: Vec<[f32; 5]>,
-    pub pine: Vec<[f32; 5]>,
-    pub palm: Vec<[f32; 5]>,
+    pub grass: Vec<[f32; 10]>,
+    pub flower: Vec<[f32; 10]>,
+    pub bush: Vec<[f32; 10]>,
+    pub tree: Vec<[f32; 10]>,
+    pub vine: Vec<[f32; 10]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -197,6 +198,8 @@ pub struct FloraTuning {
     /// its fertility (flora R8, decision D15).
     pub rock_soil: f32,
     pub rock_fertility: f32,
+    /// A climbing Vine reaches this share of its host's height (flora R29).
+    pub vine_reach: f32,
     /// Tops of the lower three strata (m); above the last is the fourth.
     pub strata: [f32; 3],
     pub water_supply: f32,
@@ -260,11 +263,17 @@ pub struct GenomeTuning {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlantColors {
+    /// Leaf colours along the `hue` Dial, evenly spaced from 0 to 1 and
+    /// blended between (D16).
     pub leaves: Vec<Rgb>,
-    pub needles: Vec<Rgb>,
-    pub fronds: Vec<Rgb>,
-    pub grass: Vec<Rgb>,
+    /// The waxy grey-blue the `wax` Dial shades leaves toward, and how far
+    /// at `wax` 1.
+    pub waxy: Rgb,
+    pub wax_blend: f32,
+    /// Flower and fruit colours along the `bloom` Dial, and bark along
+    /// `bark` (spaced and blended like `leaves`).
     pub bloom: Vec<Rgb>,
+    pub bark: Vec<Rgb>,
 }
 
 pub type Rgb = (f32, f32, f32);
@@ -304,6 +313,8 @@ pub struct Present {
     pub look_fruit_size: (f32, f32),
     /// A Sward shows as grass once its cover reaches this (flora R28).
     pub grass_shown: f32,
+    /// Share of shown grass Columns that also grow a tuft (flora R28).
+    pub grass_tufts: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -330,23 +341,23 @@ impl Greening {
         let f = &self.flora.forms;
         match form {
             Form::Grass => &f.grass,
-            Form::Shrub => &f.shrub,
-            Form::Broadleaf => &f.broadleaf,
-            Form::Pine => &f.pine,
-            Form::Palm => &f.palm,
+            Form::Flower => &f.flower,
+            Form::Bush => &f.bush,
+            Form::Tree => &f.tree,
+            Form::Vine => &f.vine,
         }
     }
 
     /// The authored founder variants of `form` (flora R22, D14).
-    pub fn variants(&self, form: crate::flora::Form) -> &[[f32; 5]] {
+    pub fn variants(&self, form: crate::flora::Form) -> &[[f32; 10]] {
         use crate::flora::Form;
         let v = &self.flora.variants;
         match form {
             Form::Grass => &v.grass,
-            Form::Shrub => &v.shrub,
-            Form::Broadleaf => &v.broadleaf,
-            Form::Pine => &v.pine,
-            Form::Palm => &v.palm,
+            Form::Flower => &v.flower,
+            Form::Bush => &v.bush,
+            Form::Tree => &v.tree,
+            Form::Vine => &v.vine,
         }
     }
 }
@@ -425,9 +436,9 @@ mod tests {
         assert_eq!(t.shaping.shaping_step, 10.0);
         assert_eq!(t.shaping.layers.humus.capacity, 0.6);
         assert_eq!(t.checks.shaping_target, 60.0);
-        assert_eq!(t.greening.flora.forms.broadleaf.max_height, 14.0);
-        assert_eq!(t.greening.genome.species_distance, 0.15);
-        assert_eq!(t.greening.variants(crate::flora::Form::Pine).len(), 3);
+        assert_eq!(t.greening.flora.forms.tree.max_height, 20.0);
+        assert_eq!(t.greening.genome.species_distance, 0.2);
+        assert_eq!(t.greening.variants(crate::flora::Form::Tree).len(), 6);
     }
 
     #[test]

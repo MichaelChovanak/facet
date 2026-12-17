@@ -26,14 +26,15 @@
 
 - **Playable goal:** The Greening starts the shaped Living map bare except for a few founder seeds of each Form at random spots, runs until Settled, and opens in the game: meadows, thickets and forests that differ by slope, height and wetness, with species that split off along the way.
 - **Builds:** [Flora](systems/flora.md) R1 to R28 and [Genome](systems/genome.md) R1 to R10 (drafted 2026-12-17, provisional, C11); the Greening Epoch (epochs R1 to R4) and Flora in the Present; trees re-grown by Age step with facet's growers; Regions and Persistence on their fallbacks (decisions O22, O23); the Patch summary for the Wilding.
-- **Placeholder OK:** leaf, grass and bloom colours; Shrubs drawn as small broadleaves; grass as surface colour only.
+- **Placeholder OK:** the exact leaf, bark and bloom colours; growers are blocky voxel sculptures, not detailed plants.
 - **Acceptance checks** (`--living-check-flora` on seeds 7, 11 and 23):
   - [ ] Same seed, same plants, byte for byte.
   - [ ] At least `min_species_target` Species alive after 300 Years on each seed, and at least `min_born_species` of them born by Mutation (O44).
   - [ ] No Species covers more than half the land.
   - [ ] 300 Years of the Greening run within `headless_target`.
   - [ ] Every Form still has living plants after 300 Years.
-  - [ ] The ground sorts the Forms: Broadleaf stands on deeper, wetter soil on average than Pine, and Palm on warmer ground than Pine.
+  - [ ] The ground sorts the Species: among Tree Species with at least `min_species_pop` members, the wettest-standing and the driest-standing differ in mean water (flora R7) by at least 0.05.
+  - [ ] Vines climb: most Vines taller than a creeper stand next to a Tree.
   - [ ] Under woods the soil gains Humus: Columns under a crown for the whole run have more Humus than bare ones.
   - [ ] In the Present, no Species appears or splits over 100 Years, and plants still grow and die.
 - **Playtest question:** Flying over it, does it feel like a real, varied forest, and can you tell why each place grew what it did?

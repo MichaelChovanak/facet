@@ -412,11 +412,14 @@ and are provisional until reviewed (decisions C11).
   erosion, deposition and slumping in 10-Year Steps until the ground
   Settles, and is saved as a Snapshot (`target/living/`) reused while the
   seed and the Landform and Shaping tuning stay the same; the Greening
-  then grows plants on it for 300 Years or more (Flora: Grass Swards and
-  woody Shrubs, Broadleaves, Pines and Palms, competing for Light, water,
-  soil and Warmth, seeding, burning and dropping Litter; Genome: five Dials
-  per plant, inherited and mutated, so Species split from an authored
-  starting palette of variants, decision D14), saved as its own Snapshot;
+  then grows plants on it for 300 Years or more (Flora: five Forms, Grass
+  Swards and single Flowers, Bushes, Trees and Vines that climb the Trees
+  beside them, decision D16, competing for Light, water, soil and Warmth,
+  seeding, burning and dropping Litter; Genome: ten Dials per plant, five
+  that set how it lives and five markers (hue, crown, branching, droop,
+  bark) that only set how it looks, inherited and mutated, so Species
+  split from an authored starting palette of variants, decision D14),
+  saved as its own Snapshot;
   the Present then runs Seasons of water and soil building on the frozen
   ground, and a Year of plants (no Mutation) after each Year's last Season.
 - Every number is in `assets/ecosystem/tuning.ron`, named as in the
@@ -434,13 +437,20 @@ and are provisional until reviewed (decisions C11).
   distance, and not in the edge band), drapes a field
   overlay over the ground, runs the Present on a worker thread and
   regenerates chunks whose surface Layer changed. The generator is wrapped
-  in a `Forest` whose trees are the Flora's woody plants
-  (`TreeConfig::planted`), each grown by its Form's grower and scaled and
-  coloured by its Dials (`trees::Look`); a plant is regrown only when its
-  drawn height steps to a new one of `drawn_sizes`, and the tree regions
-  that changed are handed back through `TreeConfig::stale`. Grass colours
-  the surface in its Species' tone (`GRASS_TONES`); Topsoil with no grass
-  shows as `BARE_SOIL`.
+  in a `Forest` whose trees are the Flora's plants (`TreeConfig::planted`),
+  each drawn by its archetype's grower (`trees::archetypes`: grass tufts,
+  flowers with a disc, globe or spike head, bushes as spiky rosettes,
+  mounds or ferns, trees as spires, domes, weeping domes, flat-topped
+  umbrellas on buttresses or fronded columns, vines coiling up their host
+  tree and hanging strands from its crown, or creeping), shaped by its
+  crown, branching and droop Dials and coloured by its hue, wax, bloom and
+  bark Dials from 64 leaf, 16 bloom and 8 bark materials (`trees::Look`,
+  colours from `plant_colors` in the tuning); a plant is regrown only when
+  its drawn height steps to a new one of `drawn_sizes`, and the tree
+  regions that changed are handed back through `TreeConfig::stale`. Grass
+  tints the surface in its Species' hue (`GRASS_TINT`) and grows a tuft on
+  a share (`grass_tufts`) of its Columns; grass and vines never crowd out
+  another plant. Topsoil with no grass shows as `BARE_SOIL`.
 
 **Demo flags:** `--living` opens the observer world (no Core, raids or
 waves; the first run of a seed shapes it, about a minute and a half, then
@@ -463,6 +473,11 @@ Keys: **O** cycles the overlay, **U** describes the Column under the
 crosshair (and its plant: Species and ancestry, age, height, vigor and
 what limits it), **L** drops test Litter there (it turns into Humus over the
 Years), **[** and **]** slow and speed the Present, **Y** pauses it.
+`--plant-gallery` instead opens flat ground with every founder variant of
+the plants (tuning `variants`) at full height, one row per Form (grass,
+flowers, bushes, vines on host trees, trees), each followed by
+`--gallery-extra N` (1) copies with their shape and colour Dials drifted,
+for judging how distinct the archetypes look.
 
 Headless, with no window:
 

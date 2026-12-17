@@ -1,5 +1,7 @@
 //! Why is land bare? Loads a Greening Snapshot and, for every habitable land
-//! Column with no Sward and no plant, which factor limits a grass seedling.
+//! Column with no Sward and no plant, which factor limits a grass seedling;
+//! then, for every land Column with no single plant, which factor limits a
+//! seedling of each other Form.
 use ecosystem::flora::{Form, NONE, habitable, traits};
 use ecosystem::{Tuning, epochs, greening};
 
@@ -17,7 +19,7 @@ fn main() {
         land += 1;
         if flora.sward_species[c] != NONE || flora.plant_at(c).is_some() { continue; }
         bare += 1;
-        let tr = traits(&row, &[0.5; 5], &t);
+        let tr = traits(&row, &[0.5; 10], &t);
         let (v, f) = flora.seedling_vigor(&g, c, Form::Grass, &row, &tr, &t);
         let k = (0..4).min_by(|a, b| f[*a].total_cmp(&f[*b])).unwrap();
         lim[k] += 1;
@@ -35,4 +37,17 @@ fn main() {
     println!("land {land}, bare {bare} ({:.0}%)", bare as f32 / land as f32 * 100.0);
     println!("limiting [light, water, soil, warmth]: {lim:?}");
     println!("grass seedling vigor by fifths: {vig:?} (hard_vigor {})", t.greening.flora.hard_vigor);
+    let free: Vec<usize> = landc.iter().copied().filter(|&c| flora.plant_at(c).is_none()).collect();
+    println!("land with no single plant: {} ({:.0}%)", free.len(), free.len() as f32 / land as f32 * 100.0);
+    for form in [Form::Flower, Form::Bush, Form::Tree, Form::Vine] {
+        let row = *t.greening.form(form);
+        let tr = traits(&row, &[0.5; 10], &t);
+        let (mut lim, mut vig) = ([0u32; 4], [0u32; 5]);
+        for &c in &free {
+            let (v, f) = flora.seedling_vigor(&g, c, form, &row, &tr, &t);
+            lim[(0..4).min_by(|a, b| f[*a].total_cmp(&f[*b])).unwrap()] += 1;
+            vig[((v * 5.0) as usize).min(4)] += 1;
+        }
+        println!("{form:?} seedlings there: limiting [light, water, soil, warmth] {lim:?}, vigor by fifths {vig:?}");
+    }
 }

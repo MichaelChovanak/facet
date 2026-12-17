@@ -107,20 +107,32 @@ impl Living {
         Arc::new(move |region| me.planted(region))
     }
 
-    /// The woody plants rooted in one tree region, as the trees grower
-    /// draws them (flora R26, R27).
+    /// The plants rooted in one tree region as the archetype growers draw
+    /// them (flora R26 to R29, D16): its single Plants, Vines with their
+    /// host, and a grass tuft on a share of its grass Columns.
     pub fn planted(&self, region: IVec2) -> Vec<trees::Plant> {
         let Some(flora) = &self.flora else { return Vec::new() };
         let g = self.ground.read().unwrap();
         let f = flora.read().unwrap();
         let t = self.looks.read().unwrap();
         let mut out = Vec::new();
-        for c in region_columns(&g, region) {
-            let Some(p) = f.plant_at(c) else { continue };
-            let Some((species, look)) = look_of(p, &t) else { continue };
-            let (x, z) = g.world(c);
+        let plant = |x: f32, z: f32, seed: u32, look: Look| {
             let h = self.surface(&g, x, z).0;
-            out.push(trees::Plant { species, root: Vec3::new(x, h - 0.15, z), seed: p.id as u32, light: Vec3::Y, age: 40.0, look: Some(look) });
+            trees::Plant { species: trees::Species::Broadleaf, root: Vec3::new(x, h - 0.15, z), seed, light: Vec3::Y, age: 40.0, look: Some(look) }
+        };
+        for c in region_columns(&g, region) {
+            if let Some((mut look, host)) = drawn_plant(&g, &f, &t, c) {
+                if let Some(h) = host {
+                    let (x, z) = g.world(h);
+                    look.host = Some((Vec3::new(x, self.surface(&g, x, z).0, z), host_height(&f, &t, h)));
+                }
+                let (x, z) = g.world(c);
+                out.push(plant(x, z, f.plant_at(c).map_or(0, |p| p.id as u32), look));
+            }
+            if let Some((look, at)) = tuft(&g, &f, &t, c) {
+                let (x, z) = g.world(c);
+                out.push(plant(x + at.x, z + at.y, tuft_hash(c, 1), look));
+            }
         }
         out
     }
@@ -244,7 +256,7 @@ impl Generator for Living {
 }
 
 /// The material a Column's surface sample shows: its top Layer, or, once
-/// plants grow, its Sward's grass in its `wax` tone, and bare soil where
+/// plants grow, its Sward's grass tinted by its `hue`, and bare soil where
 /// Topsoil has no grass shown (flora R28).
 pub fn surface_look(g: &Ground, flora: Option<&Flora>, t: &Tuning, c: usize) -> MaterialId {
     let top = g.stack[c].top();
@@ -252,8 +264,8 @@ pub fn surface_look(g: &Ground, flora: Option<&Flora>, t: &Tuning, c: usize) -> 
     if g.water_kind[c] != ecosystem::WaterKind::None {
         return material(top);
     }
-    if f.sward_species[c] != NONE && f.sward_cover[c] >= t.present.grass_shown {
-        return mat::GRASS_TONES[tone(f.sward_dials[c][Dial::Wax as usize])];
+    if grass_shown(f, t, c) {
+        return mat::GRASS_TINT + hue(f.sward_dials[c][Dial::Hue as usize]) as MaterialId;
     }
     match top {
         Kind::Topsoil => mat::BARE_SOIL,
@@ -261,40 +273,184 @@ pub fn surface_look(g: &Ground, flora: Option<&Flora>, t: &Tuning, c: usize) -> 
     }
 }
 
-/// One of the 4 colour tones for a `wax` Dial value (flora R26, R28).
-fn tone(wax: f32) -> usize {
-    ((wax * 4.0) as usize).min(3)
+fn grass_shown(f: &Flora, t: &Tuning, c: usize) -> bool {
+    f.sward_species[c] != NONE && f.sward_cover[c] >= t.present.grass_shown
 }
 
-/// The tree grower and looks a woody plant is drawn with, or `None` while
-/// it is under `seedling_height` (flora R26, R27).
-pub fn look_of(p: &ecosystem::flora::Plant, t: &Tuning) -> Option<(trees::Species, Look)> {
-    let low = t.greening.flora.seedling_height;
+/// Which of `n` steps a Dial value (0..1) falls in.
+fn step_of(dial: f32, n: usize) -> usize {
+    ((dial * n as f32) as usize).min(n - 1)
+}
+
+/// The leaf hue for a `hue` Dial value (D16).
+fn hue(dial: f32) -> usize {
+    step_of(dial, mat::LEAF_HUES)
+}
+
+/// The archetype a Form is drawn as.
+fn archetype(form: PlantForm) -> trees::Archetype {
+    match form {
+        PlantForm::Grass => trees::Archetype::Grass,
+        PlantForm::Flower => trees::Archetype::Flower,
+        PlantForm::Bush => trees::Archetype::Bush,
+        PlantForm::Tree => trees::Archetype::Tree,
+        PlantForm::Vine => trees::Archetype::Vine,
+    }
+}
+
+/// How a plant of `form` with these Dials and drawn `height` looks: its
+/// archetype's shape Dials and its materials (flora R26, D16).
+fn look_for(form: PlantForm, d: &ecosystem::genome::PlantGenome, height: f32, fruits: u32, t: &Tuning) -> Look {
+    let dial = |k: Dial| d[k as usize];
+    let lerp = |(a, b): (f32, f32), x: f32| a + (b - a) * x;
+    let p = &t.present;
+    Look {
+        archetype: archetype(form),
+        height,
+        leaf: lerp(p.look_leaf, dial(Dial::Leaf)),
+        crown: dial(Dial::Crown),
+        branching: dial(Dial::Branching),
+        droop: dial(Dial::Droop),
+        leaves: mat::plant_leaf(hue(dial(Dial::Hue)), step_of(dial(Dial::Wax), mat::LEAF_SHADES)),
+        bark: mat::PLANT_BARK + step_of(dial(Dial::Bark), mat::BARKS) as MaterialId,
+        bloom: mat::PLANT_BLOOM + step_of(dial(Dial::Bloom), mat::BLOOMS) as MaterialId,
+        fruits,
+        fruit_size: lerp(p.look_fruit_size, dial(Dial::Seed)),
+        host: None,
+    }
+}
+
+/// How a Plant is drawn, or `None` while it is too small to show (flora
+/// R26, R27): its height in `drawn_sizes` steps from the smallest drawn to
+/// its maximum (a climbing Vine: in whole meters).
+pub fn look_of(p: &ecosystem::flora::Plant, t: &Tuning) -> Option<Look> {
+    let tr = traits(t.greening.form(p.form), &p.dials, t);
+    // Small Forms (grass, flowers) show from half their full height.
+    let low = t.greening.flora.seedling_height.min(tr.max_height * 0.5);
     if p.height < low {
         return None;
     }
-    let tr = traits(t.greening.form(p.form), &p.dials, t);
-    let n = t.present.drawn_sizes.max(2) as f32 - 1.0;
-    let span = (tr.max_height - low).max(1e-3);
-    let step = (((p.height - low) / span).clamp(0.0, 1.0) * n).round();
-    let d = |k: Dial| p.dials[k as usize];
-    let lerp = |(a, b): (f32, f32), x: f32| a + (b - a) * x;
-    let p_ = &t.present;
-    let fruiting = p.age >= tr.mature;
-    let look = Look {
-        height: low + span * step / n,
-        leaf: lerp(p_.look_leaf, d(Dial::Leaf)),
-        tone: tone(d(Dial::Wax)) as u8,
-        fruits: if fruiting { lerp(p_.look_fruits, d(Dial::Seed)).round().max(0.0) as u32 } else { 0 },
-        fruit_size: lerp(p_.look_fruit_size, d(Dial::Seed)),
-        bloom: ((d(Dial::Bloom) * mat::BLOOM.len() as f32) as u8).min(mat::BLOOM.len() as u8 - 1),
+    let height = if p.height > tr.max_height {
+        p.height.floor().max(low)
+    } else {
+        let n = t.present.drawn_sizes.max(2) as f32 - 1.0;
+        let span = (tr.max_height - low).max(1e-3);
+        low + span * (((p.height - low) / span).clamp(0.0, 1.0) * n).round() / n
     };
-    let species = match p.form {
-        PlantForm::Pine => trees::Species::Pine,
-        PlantForm::Palm => trees::Species::Palm,
-        _ => trees::Species::Broadleaf,
-    };
-    Some((species, look))
+    let fruits = if p.age >= tr.mature { lerp(t.present.look_fruits, p.dials[Dial::Seed as usize]).round().max(0.0) as u32 } else { 0 };
+    Some(look_for(p.form, &p.dials, height, fruits, t))
+}
+
+fn lerp((a, b): (f32, f32), x: f32) -> f32 {
+    a + (b - a) * x
+}
+
+/// The look of Column `c`'s Plant, if drawn, and for a Vine the Column of
+/// the Tree it climbs (flora R29).
+fn drawn_plant(g: &Ground, f: &Flora, t: &Tuning, c: usize) -> Option<(Look, Option<usize>)> {
+    let p = f.plant_at(c)?;
+    let look = look_of(p, t)?;
+    let host = if p.form == PlantForm::Vine { f.host(g, c).filter(|h| look_of(h, t).is_some()).map(|h| h.col as usize) } else { None };
+    Some((look, host))
+}
+
+/// A host Tree's drawn height.
+fn host_height(f: &Flora, t: &Tuning, c: usize) -> f32 {
+    f.plant_at(c).and_then(|p| look_of(p, t)).map_or(0.0, |l| l.height)
+}
+
+/// A hash of Column `c` in 0..1, one per `salt`.
+fn tuft_unit(c: usize, salt: u32) -> f32 {
+    (tuft_hash(c, salt) >> 8) as f32 / (1u32 << 24) as f32
+}
+
+fn tuft_hash(c: usize, salt: u32) -> u32 {
+    let mut h = (c as u32 ^ salt.wrapping_mul(0x85eb_ca6b)).wrapping_mul(0x9e37_79b9);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^ (h >> 12)
+}
+
+/// The grass tuft on Column `c`, if it has one (flora R28): on a share
+/// `grass_tufts` of its shown grass Columns, at its Sward's full height,
+/// shaped by its Dials, jittered within the Column (the offset returned).
+fn tuft(g: &Ground, f: &Flora, t: &Tuning, c: usize) -> Option<(Look, Vec2)> {
+    if g.water_kind[c] != ecosystem::WaterKind::None || !grass_shown(f, t, c) || tuft_unit(c, 2) >= t.present.grass_tufts {
+        return None;
+    }
+    let d = &f.sward_dials[c];
+    let tr = traits(t.greening.form(PlantForm::Grass), d, t);
+    let height = ((tr.max_height * 4.0).round() / 4.0).max(0.6);
+    let fruits = (lerp(t.present.look_fruits, d[Dial::Seed as usize]) * 0.25).round() as u32;
+    let jitter = (Vec2::new(tuft_unit(c, 3), tuft_unit(c, 4)) - 0.5) * g.cell * 0.6;
+    Some((look_for(PlantForm::Grass, d, height, fruits, t), jitter))
+}
+
+/// Every founder variant of the tuning (flora R22, D14), each as a mature
+/// plant at its full height, set out on flat ground at `ground` m in one
+/// row per Form, `ahead` m in front of the origin: the plant gallery
+/// (`--plant-gallery`), for judging how distinct the archetypes and their
+/// variants look. Each comes with `extra` more of its kind, their shape
+/// Dials jittered by `spread`, as a Species drifts.
+pub fn gallery(t: &Tuning, ground: f32, ahead: f32, extra: u32, spread: f32) -> Vec<trees::Plant> {
+    let mut out = Vec::new();
+    let mut z = -ahead;
+    let mut seed = 1u32;
+    for form in [PlantForm::Grass, PlantForm::Flower, PlantForm::Bush, PlantForm::Vine, PlantForm::Tree] {
+        let row = t.greening.form(form);
+        let variants = t.greening.variants(form);
+        let mut tallest = 0.0f32;
+        let mut x = 0.0;
+        let mut plants = Vec::new();
+        for v in variants {
+            for k in 0..=extra {
+                seed += 1;
+                let mut d = *v;
+                for (i, dial) in d.iter_mut().enumerate().skip(Dial::Hue as usize) {
+                    *dial = (*dial + (tuft_unit(seed as usize, i as u32) - 0.5) * 2.0 * spread * (k > 0) as u32 as f32).clamp(0.0, 1.0);
+                }
+                let tr = traits(row, &d, t);
+                let height = if form == PlantForm::Vine { 10.0 } else { tr.max_height };
+                tallest = tallest.max(height);
+                let mut look = look_for(form, &d, height, lerp(t.present.look_fruits, d[Dial::Seed as usize]).round() as u32, t);
+                let width = match form {
+                    PlantForm::Tree => (height * 0.8).clamp(4.0, 18.0),
+                    PlantForm::Vine => 14.0,
+                    _ => (height * 1.6).max(1.6),
+                };
+                x += width * 0.5;
+                let root = Vec3::new(x, ground - 0.15, z);
+                if form == PlantForm::Vine {
+                    // On a plain round-crowned host Tree beside it.
+                    let host = root + Vec3::new(1.5, 0.0, 0.0);
+                    look.host = Some((host, 11.0));
+                    let mut tree = look_for(PlantForm::Tree, &[0.5; ecosystem::genome::PLANT_DIALS], 11.0, 0, t);
+                    tree.crown = 0.35;
+                    seed += 1;
+                    plants.push(trees::Plant { species: trees::Species::Broadleaf, root: host, seed, light: Vec3::Y, age: 40.0, look: Some(tree) });
+                }
+                plants.push(trees::Plant { species: trees::Species::Broadleaf, root, seed, light: Vec3::Y, age: 40.0, look: Some(look) });
+                x += width * 0.5;
+            }
+            x += 2.0;
+        }
+        // Each row centred on x = 0.
+        for p in &mut plants {
+            p.root.x -= x * 0.5;
+            if let Some(look) = &mut p.look
+                && let Some((host, _)) = &mut look.host
+            {
+                host.x -= x * 0.5;
+            }
+        }
+        out.extend(plants);
+        z -= match form {
+            PlantForm::Tree => 20.0,
+            PlantForm::Vine => 16.0,
+            _ => 4.0 + tallest * 2.0,
+        };
+    }
+    out
 }
 
 /// The Columns whose centres lie in a tree region.
@@ -323,12 +479,17 @@ fn drawn_hashes(g: &Ground, f: &Flora, t: &Tuning) -> (IVec2, usize, Vec<u64>) {
         let mut fnv = ecosystem::tuning::Fnv::new();
         for c in region_columns(g, region) {
             fnv.write(&[surface_look(g, Some(f), t, c)]);
-            if let Some(p) = f.plant_at(c)
-                && let Some((_, look)) = look_of(p, t)
-            {
-                fnv.write(&p.id.to_le_bytes());
+            if let Some((look, host)) = drawn_plant(g, f, t, c) {
+                fnv.write(&f.plant_at(c).map_or(0, |p| p.id).to_le_bytes());
                 fnv.write(&look.height.to_le_bytes());
                 fnv.write(&[look.fruits as u8]);
+                if let Some(h) = host {
+                    fnv.write(&host_height(f, t, h).to_le_bytes());
+                }
+            }
+            if let Some((look, _)) = tuft(g, f, t, c) {
+                fnv.write(&look.height.to_le_bytes());
+                fnv.write(&[look.leaves, look.bloom, look.fruits as u8, (look.crown * 8.0) as u8, (look.branching * 8.0) as u8, (look.droop * 8.0) as u8]);
             }
         }
         *h = fnv.finish();
@@ -665,7 +826,7 @@ fn apply_colors(living: Res<LivingWorld>, mut palette: ResMut<Palette>) {
 
 /// Set the Layer and plant colours of the palette from tuning (Ground R3,
 /// flora R26, R28).
-fn set_colors(t: &Tuning, palette: &mut Palette) {
+pub fn set_colors(t: &Tuning, palette: &mut Palette) {
     let c = &t.present.colors;
     let mut set = |m: MaterialId, top: Color, side: Color| {
         if let Some(look) = palette.looks.get_mut(m as usize) {
@@ -677,29 +838,42 @@ fn set_colors(t: &Tuning, palette: &mut Palette) {
         set(m, rgb(top), rgb(side));
     }
     let p = &t.present.plant_colors;
-    let scaled = |c: ecosystem::tuning::Rgb, k: f32| Color::srgb(c.0 * k, c.1 * k, c.2 * k);
-    for k in 0..4 {
-        if let Some(&leaf) = p.leaves.get(k) {
-            // The three leaf materials of a tone: darker, plain, lighter.
-            for (j, shade) in [0.85, 1.0, 1.12].into_iter().enumerate() {
-                set(mat::LEAF_TONES[k][j], scaled(leaf, shade), scaled(leaf, shade * 0.85));
-            }
+    let scaled = |c: Color, k: f32| {
+        let c = c.to_srgba();
+        Color::srgb(c.red * k, c.green * k, c.blue * k)
+    };
+    for h in 0..mat::LEAF_HUES {
+        let leaf = along(&p.leaves, h, mat::LEAF_HUES);
+        for s in 0..mat::LEAF_SHADES {
+            let w = p.wax_blend * s as f32 / (mat::LEAF_SHADES - 1) as f32;
+            let c = leaf.mix(&rgb(p.waxy), w);
+            set(mat::plant_leaf(h, s), c, scaled(c, 0.85));
         }
-        if let Some(&n) = p.needles.get(k) {
-            set(mat::NEEDLE_TONES[k], rgb(n), scaled(n, 0.85));
-        }
-        if let Some(&f) = p.fronds.get(k) {
-            set(mat::FROND_TONES[k], rgb(f), scaled(f, 0.85));
-        }
-        if let Some(&g) = p.grass.get(k) {
-            // Grass over soil: the blade colour on top, soil down the sides.
-            let soil = c.subsoil.0;
-            set(mat::GRASS_TONES[k], rgb(g), Color::srgb((g.0 + soil.0) * 0.5, (g.1 + soil.1) * 0.5, (g.2 + soil.2) * 0.5));
-        }
+        // Grass over soil: the blade colour on top, soil down the sides.
+        let soil = rgb(c.subsoil.0);
+        let grass = scaled(leaf, 1.08);
+        set(mat::GRASS_TINT + h as MaterialId, grass, grass.mix(&soil, 0.5));
     }
-    for (k, &b) in p.bloom.iter().enumerate().take(mat::BLOOM.len()) {
-        set(mat::BLOOM[k], rgb(b), scaled(b, 0.85));
+    for k in 0..mat::BLOOMS {
+        let b = along(&p.bloom, k, mat::BLOOMS);
+        set(mat::PLANT_BLOOM + k as MaterialId, b, scaled(b, 0.85));
     }
+    for k in 0..mat::BARKS {
+        let b = along(&p.bark, k, mat::BARKS);
+        set(mat::PLANT_BARK + k as MaterialId, b, scaled(b, 0.85));
+    }
+}
+
+/// Step `k` of `n` along a list of colours spaced evenly over 0..1,
+/// blended between neighbours.
+fn along(colors: &[ecosystem::tuning::Rgb], k: usize, n: usize) -> Color {
+    if colors.is_empty() {
+        return Color::srgb(0.5, 0.5, 0.5);
+    }
+    let x = (k as f32 + 0.5) / n as f32 * (colors.len() - 1) as f32;
+    let i = (x.floor() as usize).min(colors.len() - 1);
+    let j = (i + 1).min(colors.len() - 1);
+    rgb(colors[i]).mix(&rgb(colors[j]), x - i as f32)
 }
 
 /// Reload the tuning file when it changes. Present values apply at once
@@ -1153,22 +1327,46 @@ mod tests {
     #[test]
     fn a_plant_is_drawn_in_steps_of_height_and_a_seedling_not_at_all() {
         let t = Tuning::shipped();
-        let mut p = ecosystem::flora::Plant { id: 1, form: PlantForm::Pine, col: 0, species: 0, dials: [0.5; 5], age: 5.0, height: 0.5, hard: 0, vigor: 1.0, factors: [1.0; 4], grazed: 0.0 };
+        let mut p = ecosystem::flora::Plant { id: 1, form: PlantForm::Tree, col: 0, species: 0, dials: [0.5; ecosystem::genome::PLANT_DIALS], age: 5.0, height: 0.5, hard: 0, vigor: 1.0, factors: [1.0; 4], grazed: 0.0 };
         assert!(look_of(&p, &t).is_none(), "a seedling under seedling_height isn't drawn");
-        let max = traits(t.greening.form(PlantForm::Pine), &p.dials, &t).max_height;
+        let max = traits(t.greening.form(PlantForm::Tree), &p.dials, &t).max_height;
         let mut drawn = Vec::new();
         for k in 0..=40 {
             p.height = t.greening.flora.seedling_height + (max - t.greening.flora.seedling_height) * k as f32 / 40.0;
-            let (species, look) = look_of(&p, &t).unwrap();
-            assert_eq!(species, trees::Species::Pine);
+            let look = look_of(&p, &t).unwrap();
+            assert_eq!(look.archetype, trees::Archetype::Tree);
             if drawn.last() != Some(&look.height) {
                 drawn.push(look.height);
             }
         }
         assert_eq!(drawn.len() as u32, t.present.drawn_sizes, "{drawn:?}");
         assert!((drawn.last().unwrap() - max).abs() < 1e-3);
-        assert_eq!(look_of(&p, &t).unwrap().1.fruits, 0, "too young to bear fruit");
+        assert_eq!(look_of(&p, &t).unwrap().fruits, 0, "too young to bear fruit");
         p.age = 500.0;
-        assert!(look_of(&p, &t).unwrap().1.fruits > 0, "a mature crown bears fruit");
+        assert!(look_of(&p, &t).unwrap().fruits > 0, "a mature crown bears fruit");
+    }
+
+    #[test]
+    fn plants_that_differ_in_hue_or_bloom_get_different_materials() {
+        let t = Tuning::shipped();
+        let mut d = [0.5; ecosystem::genome::PLANT_DIALS];
+        let a = look_for(PlantForm::Bush, &d, 2.0, 0, &t);
+        d[Dial::Hue as usize] = 0.9;
+        d[Dial::Bloom as usize] = 0.1;
+        let b = look_for(PlantForm::Bush, &d, 2.0, 0, &t);
+        assert_ne!(a.leaves, b.leaves);
+        assert_ne!(a.bloom, b.bloom);
+        assert!(mat::is_foliage(a.leaves) && mat::is_bloom(b.bloom));
+    }
+
+    #[test]
+    fn every_plant_material_gets_its_own_colour_from_the_tuning() {
+        let t = Tuning::shipped();
+        let mut palette = Palette::default();
+        set_colors(&t, &mut palette);
+        let leaf = |h, s| palette.looks[mat::plant_leaf(h, s) as usize].top;
+        assert_ne!(leaf(0, 0), leaf(15, 0), "hues differ");
+        assert_ne!(leaf(5, 0), leaf(5, 3), "wax shades differ");
+        assert_ne!(palette.looks[mat::PLANT_BLOOM as usize].top, palette.looks[mat::PLANT_BLOOM as usize + 15].top);
     }
 }

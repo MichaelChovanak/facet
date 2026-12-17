@@ -69,16 +69,18 @@
             // growth in m per Year, needs 0..1, warmth in C, leaf_mass in kg per m2
             // of crown, wood_mass in kg per m3 of height cubed.
             forms: (
+                // The five archetypes (flora R1, D16). Trees span 10 to 30 m with stature.
                 grass: (max_height: 0.5, crown_ratio: 0.0, crown_density: 0.0, max_age: 0.0, mature_years: 1.0, growth: 0.0, light_need: 0.6, water_need: 0.3, fertility_need: 0.2, root_depth: 0.1, warmth_opt: 17.0, warmth_width: 8.0, seed_count: 0.0, seed_range: 6.0, leaf_mass: 0.3, wood_mass: 0.0),
-                shrub: (max_height: 2.5, crown_ratio: 0.5, crown_density: 0.6, max_age: 40.0, mature_years: 4.0, growth: 0.4, light_need: 0.4, water_need: 0.4, fertility_need: 0.3, root_depth: 0.3, warmth_opt: 17.0, warmth_width: 6.0, seed_count: 6.0, seed_range: 8.0, leaf_mass: 0.5, wood_mass: 3.0),
-                broadleaf: (max_height: 14.0, crown_ratio: 0.35, crown_density: 0.8, max_age: 220.0, mature_years: 15.0, growth: 0.5, light_need: 0.35, water_need: 0.45, fertility_need: 0.4, root_depth: 0.6, warmth_opt: 17.0, warmth_width: 6.0, seed_count: 8.0, seed_range: 20.0, leaf_mass: 0.5, wood_mass: 0.5),
-                pine: (max_height: 18.0, crown_ratio: 0.2, crown_density: 0.6, max_age: 300.0, mature_years: 20.0, growth: 0.45, light_need: 0.5, water_need: 0.35, fertility_need: 0.15, root_depth: 0.4, warmth_opt: 14.0, warmth_width: 6.0, seed_count: 10.0, seed_range: 30.0, leaf_mass: 0.8, wood_mass: 0.4),
-                palm: (max_height: 9.0, crown_ratio: 0.35, crown_density: 0.5, max_age: 90.0, mature_years: 8.0, growth: 0.6, light_need: 0.6, water_need: 0.5, fertility_need: 0.1, root_depth: 0.4, warmth_opt: 20.0, warmth_width: 5.0, seed_count: 4.0, seed_range: 12.0, leaf_mass: 0.4, wood_mass: 0.6),
+                flower: (max_height: 1.0, crown_ratio: 0.3, crown_density: 0.3, max_age: 6.0, mature_years: 1.0, growth: 0.6, light_need: 0.3, water_need: 0.35, fertility_need: 0.3, root_depth: 0.15, warmth_opt: 17.0, warmth_width: 8.0, seed_count: 20.0, seed_range: 10.0, leaf_mass: 0.2, wood_mass: 0.2),
+                bush: (max_height: 2.5, crown_ratio: 0.5, crown_density: 0.6, max_age: 30.0, mature_years: 4.0, growth: 0.4, light_need: 0.4, water_need: 0.4, fertility_need: 0.3, root_depth: 0.3, warmth_opt: 17.0, warmth_width: 6.0, seed_count: 6.0, seed_range: 8.0, leaf_mass: 0.5, wood_mass: 3.0),
+                tree: (max_height: 20.0, crown_ratio: 0.3, crown_density: 0.8, max_age: 250.0, mature_years: 15.0, growth: 0.5, light_need: 0.4, water_need: 0.45, fertility_need: 0.3, root_depth: 0.5, warmth_opt: 17.0, warmth_width: 7.0, seed_count: 8.0, seed_range: 20.0, leaf_mass: 0.6, wood_mass: 0.5),
+                vine: (max_height: 0.6, crown_ratio: 1.0, crown_density: 0.5, max_age: 60.0, mature_years: 3.0, growth: 1.0, light_need: 0.6, water_need: 0.45, fertility_need: 0.3, root_depth: 0.3, warmth_opt: 18.0, warmth_width: 6.0, seed_count: 8.0, seed_range: 15.0, leaf_mass: 0.4, wood_mass: 0.5),
             ),
             strata: (0.5, 3.0, 10.0), // m (flora R6)
             rain_water: 0.5, // share of rain over rain_mean that plants drink as it falls (flora R7, D15)
             rock_soil: 0.05, // m of Bedrock top that roots use as poor soil (flora R8, D15)
             rock_fertility: 0.1, // (flora R8, D15)
+            vine_reach: 0.9, // share of its host's height a climbing Vine reaches (flora R29, D16)
             water_supply: 1.0, // water need per Column (flora R7)
             grass_growth: 0.5, // per Year (flora R11)
             grass_dieback: 0.3, // per Year (flora R11)
@@ -108,11 +110,38 @@
             // Form, each its own founder Species. Dials are (stature, leaf, wax,
             // seed, bloom), 0..1; every vector is a provisional placeholder.
             variants: (
-                grass: [(0.4, 0.7, 0.2, 0.6, 0.5), (0.3, 0.3, 0.8, 0.5, 0.3), (0.7, 0.5, 0.4, 0.3, 0.8)], // lush, wiry dry, tall flowering
-                shrub: [(0.4, 0.8, 0.2, 0.4, 0.3), (0.5, 0.3, 0.8, 0.6, 0.6), (0.6, 0.5, 0.4, 0.3, 0.9)], // shade, dry scrub, berry
-                broadleaf: [(0.8, 0.8, 0.3, 0.2, 0.4), (0.4, 0.3, 0.4, 0.8, 0.6), (0.6, 0.4, 0.7, 0.3, 0.3)], // shade giant, pioneer, dry
-                pine: [(0.8, 0.4, 0.6, 0.4, 0.2), (0.3, 0.3, 0.8, 0.6, 0.3), (0.6, 0.6, 0.4, 0.5, 0.4)], // tall, dwarf hardy, lowland
-                palm: [(0.7, 0.5, 0.4, 0.4, 0.6), (0.4, 0.3, 0.8, 0.5, 0.4), (0.5, 0.6, 0.3, 0.3, 0.9)], // tall, dry fan, fruiting
+                // (stature, leaf, wax, seed, bloom, hue, crown, branching, droop, bark)
+                grass: [
+                    (0.4, 0.6, 0.3, 0.6, 0.5, 0.35, 0.5, 0.6, 0.5, 0.5), // meadow grass
+                    (0.9, 0.4, 0.4, 0.5, 0.2, 0.5, 0.5, 0.3, 0.2, 0.5), // tall reed
+                    (0.3, 0.2, 0.85, 0.5, 0.6, 0.15, 0.5, 0.8, 0.8, 0.5), // dry tussock
+                ],
+                flower: [
+                    (0.3, 0.4, 0.3, 0.7, 0.15, 0.35, 0.0, 0.5, 0.2, 0.5), // daisy
+                    (0.5, 0.5, 0.3, 0.6, 0.55, 0.4, 0.5, 0.4, 0.2, 0.5), // globe
+                    (0.7, 0.4, 0.3, 0.6, 0.75, 0.45, 0.95, 0.3, 0.1, 0.5), // spike
+                    (0.4, 0.7, 0.2, 0.4, 0.35, 0.3, 0.5, 0.6, 0.9, 0.5), // nodding bell
+                    (0.2, 0.2, 0.8, 0.8, 0.9, 0.15, 0.2, 0.7, 0.2, 0.5), // dry star
+                ],
+                bush: [
+                    (0.5, 0.6, 0.3, 0.4, 0.8, 0.4, 0.4, 0.8, 0.3, 0.5), // berry mound
+                    (0.4, 0.2, 0.9, 0.6, 0.3, 0.55, 0.1, 0.4, 0.1, 0.2), // spiky rosette
+                    (0.5, 0.9, 0.1, 0.2, 0.1, 0.3, 0.9, 0.6, 0.7, 0.7), // fern
+                    (0.3, 0.7, 0.2, 0.4, 0.6, 0.95, 0.5, 0.7, 0.5, 0.4), // purple-leaf
+                ],
+                tree: [
+                    (0.9, 0.5, 0.4, 0.6, 0.3, 0.45, 0.7, 0.6, 0.2, 0.2), // emergent umbrella
+                    (0.6, 0.8, 0.2, 0.4, 0.7, 0.35, 0.35, 0.7, 0.3, 0.5), // round canopy
+                    (0.6, 0.2, 0.7, 0.5, 0.2, 0.6, 0.05, 0.5, 0.4, 0.8), // spire
+                    (0.5, 0.7, 0.3, 0.7, 0.9, 0.3, 0.95, 0.3, 0.6, 0.3), // fronded column
+                    (0.5, 0.6, 0.3, 0.3, 0.5, 0.25, 0.4, 0.6, 0.95, 0.6), // weeping
+                    (0.25, 0.9, 0.1, 0.3, 0.6, 0.85, 0.3, 0.8, 0.4, 0.9), // red understory
+                ],
+                vine: [
+                    (0.7, 0.7, 0.2, 0.5, 0.4, 0.4, 0.5, 0.4, 0.8, 0.7), // liana
+                    (0.4, 0.6, 0.3, 0.6, 0.1, 0.3, 0.5, 0.7, 0.5, 0.4), // flowering creeper
+                    (0.5, 0.8, 0.2, 0.4, 0.6, 0.8, 0.5, 0.8, 0.3, 0.6), // red ivy
+                ],
             ),
             founders_per_variant: 8, // (flora R22)
             founder_vigor: 0.3, // (flora R22)
@@ -126,7 +155,7 @@
             mutation_size: 0.08, // Dial (genome R6)
             species_check: 10, // Years (genome R8)
             split_rounds: 5, // (genome R8)
-            species_distance: 0.15, // Dial distance (genome R8, D2)
+            species_distance: 0.2, // Dial distance (genome R8, D2)
             min_species_pop: 30, // members (genome R8)
             stature_min: 0.5, // (plant Dials)
             stature_water: 0.4,
@@ -161,18 +190,46 @@
         // Placeholder plant looks (genome: Plant Dials), sRGB 0..1: four leaf
         // tones per Form from green to waxy blue-grey (the wax Dial), and six
         // flower and fruit hues (the bloom Dial).
+        // Plant colours (flora R26, R28, D16): each list is spaced evenly along
+        // its Dial (0..1) and blended between, giving 16 leaf hues (x4 wax
+        // shades), 16 bloom colours and 8 barks.
         plant_colors: (
-            leaves: [(0.30, 0.52, 0.20), (0.33, 0.50, 0.30), (0.38, 0.50, 0.40), (0.45, 0.53, 0.50)],
-            needles: [(0.16, 0.36, 0.20), (0.18, 0.36, 0.27), (0.22, 0.37, 0.34), (0.30, 0.41, 0.42)],
-            fronds: [(0.35, 0.58, 0.22), (0.38, 0.56, 0.32), (0.42, 0.55, 0.42), (0.50, 0.58, 0.52)],
-            grass: [(0.40, 0.62, 0.24), (0.43, 0.60, 0.33), (0.48, 0.60, 0.42), (0.55, 0.62, 0.52)],
-            bloom: [(0.92, 0.90, 0.85), (0.95, 0.80, 0.20), (0.90, 0.45, 0.15), (0.80, 0.18, 0.20), (0.75, 0.35, 0.70), (0.35, 0.40, 0.85)],
+            leaves: [
+                (0.62, 0.62, 0.22), // yellow
+                (0.50, 0.64, 0.22), // yellow-green
+                (0.34, 0.58, 0.20), // fresh green
+                (0.17, 0.42, 0.16), // deep green
+                (0.18, 0.46, 0.40), // blue-green
+                (0.58, 0.40, 0.18), // bronze
+                (0.62, 0.18, 0.16), // red
+                (0.42, 0.17, 0.40), // purple
+            ],
+            waxy: (0.62, 0.68, 0.70), // grey-blue bloom of wax
+            wax_blend: 0.55, // share of waxy at wax 1
+            bloom: [
+                (0.95, 0.93, 0.88), // white
+                (0.97, 0.85, 0.20), // yellow
+                (0.95, 0.50, 0.12), // orange
+                (0.85, 0.15, 0.18), // red
+                (0.95, 0.45, 0.70), // pink
+                (0.60, 0.25, 0.80), // violet
+                (0.25, 0.35, 0.90), // blue
+                (0.20, 0.75, 0.85), // cyan
+            ],
+            bark: [
+                (0.78, 0.76, 0.70), // pale
+                (0.55, 0.45, 0.32), // tan
+                (0.40, 0.29, 0.20), // brown
+                (0.42, 0.22, 0.16), // red-brown
+                (0.18, 0.15, 0.13), // near black
+            ],
         ),
         drawn_sizes: 6, // heights a Plant is drawn at (flora R27)
         look_leaf: (0.7, 1.3), // leaf clump scale at leaf 0 and 1 (flora R26)
         look_fruits: (8.0, 2.0), // fruits on a mature crown at seed 0 and 1 (flora R26)
         look_fruit_size: (0.12, 0.3), // m, at seed 0 and 1 (flora R26)
         grass_shown: 0.3, // Sward cover from which its Column shows as grass (flora R28)
+        grass_tufts: 0.6, // share of shown grass Columns that also grow a tuft (flora R28)
     ),
     checks: (
         shaping_target: 60.0, // s for the Shaping of the Living map, headless (slice 0)
