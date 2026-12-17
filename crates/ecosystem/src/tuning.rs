@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(t.shaping.layers.humus.capacity, 0.6);
         assert_eq!(t.checks.shaping_target, 60.0);
         assert_eq!(t.greening.flora.forms.broadleaf.max_height, 14.0);
-        assert_eq!(t.greening.genome.species_distance, 0.1);
+        assert_eq!(t.greening.genome.species_distance, 0.15);
         assert_eq!(t.greening.variants(crate::flora::Form::Pine).len(), 3);
     }
 

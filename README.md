@@ -399,7 +399,9 @@ valley you get, and how long you last.
 The engine layer from `docs/design/ecosystem/` (start with its
 `HANDOFF.md`): a bounded Living map, 2 km square around the origin, whose
 ground is shaped by water before anything lives on it. Slice 0 builds the
-Ground, the Landform and the Shaping; plants (the Greening) come next.
+Ground, the Landform and the Shaping; slice 1 grows plants on it (the
+Greening). The Flora and Genome specs were drafted while building slice 1
+and are provisional until reviewed (decisions C11).
 
 - `crates/ecosystem` simulates it with no Bevy dependency, deterministic
   per seed. The Ground is a 2 m grid of Columns, each a stack of soil
@@ -409,8 +411,14 @@ Ground, the Landform and the Shaping; plants (the Greening) come next.
   rain, runoff (priority-flood routing, so basins fill into flat Lakes),
   erosion, deposition and slumping in 10-Year Steps until the ground
   Settles, and is saved as a Snapshot (`target/living/`) reused while the
-  seed and the Landform and Shaping tuning stay the same; the Present then
-  runs Seasons of water and soil building on the frozen ground.
+  seed and the Landform and Shaping tuning stay the same; the Greening
+  then grows plants on it for 300 Years or more (Flora: Grass Swards and
+  woody Shrubs, Broadleaves, Pines and Palms, competing for Light, water,
+  soil and Warmth, seeding, burning and dropping Litter; Genome: five Dials
+  per plant, inherited and mutated, so Species split from an authored
+  starting palette of variants, decision D14), saved as its own Snapshot;
+  the Present then runs Seasons of water and soil building on the frozen
+  ground, and a Year of plants (no Mutation) after each Year's last Season.
 - Every number is in `assets/ecosystem/tuning.ron`, named as in the
   design's `tuning.md`. The game reloads it when it changes: Present values
   apply at once, a Landform or Shaping value reshapes the world on a worker
@@ -425,21 +433,34 @@ Ground, the Landform and the Shaping; plants (the Greening) come next.
   shore so the water meets the ground; only within the terrain's view
   distance, and not in the edge band), drapes a field
   overlay over the ground, runs the Present on a worker thread and
-  regenerates chunks whose surface Layer changed.
+  regenerates chunks whose surface Layer changed. The generator is wrapped
+  in a `Forest` whose trees are the Flora's woody plants
+  (`TreeConfig::planted`), each grown by its Form's grower and scaled and
+  coloured by its Dials (`trees::Look`); a plant is regrown only when its
+  drawn height steps to a new one of `drawn_sizes`, and the tree regions
+  that changed are handed back through `TreeConfig::stale`. Grass colours
+  the surface in its Species' tone (`GRASS_TONES`); Topsoil with no grass
+  shows as `BARE_SOIL`.
 
 **Demo flags:** `--living` opens the observer world (no Core, raids or
 waves; the first run of a seed shapes it, about a minute and a half, then
-the Snapshot loads in a second). `--living-epoch landform|shaping|present`
-opens it on that Epoch's result (landform: unshaped). `--overlay NAME`
+the Snapshot loads in a second; the Greening adds about a minute and a
+half more, then loads from its own Snapshot).
+`--living-epoch landform|shaping|greening|present` opens it on that
+Epoch's result (landform: unshaped; shaping: shaped and bare; greening:
+grown, with the Present paused; present, the default: grown, with the
+Present running). `--overlay NAME`
 starts with a field draped over the ground (moisture, soil-depth, light,
-warmth, flow, water, height, relief, shade, cover); `--living-speed S` sets
+warmth, flow, water, height, relief, shade, cover, or the plant maps
+species, forms, canopy, vigor); `--living-speed S` sets
 Seasons per second (4); `--living-tuning PATH` reads another tuning file.
 You watch as a free-flying observer with no body, hands or hotbar,
 starting `--living-height H` meters (40) above the ground: **WASD** fly,
 **Space**/**Ctrl** up and down, **Shift** faster, the mouse wheel scales the
 flying speed (30 m/s to start), **F** lands to walk and **F** again flies.
 Keys: **O** cycles the overlay, **U** describes the Column under the
-crosshair, **L** drops test Litter there (it turns into Humus over the
+crosshair (and its plant: Species and ancestry, age, height, vigor and
+what limits it), **L** drops test Litter there (it turns into Humus over the
 Years), **[** and **]** slow and speed the Present, **Y** pauses it.
 
 Headless, with no window:
@@ -447,15 +468,20 @@ Headless, with no window:
 ```
 cargo run --release -- --living-shape out/ --seed 7   # every Epoch's maps, a timelapse, a report
 cargo run --release -- --living-check                 # the slice 0 acceptance checks on 3 seeds
+cargo run --release -- --living-check-flora           # the slice 1 (plants) checks on 3 seeds
 ```
 
-`--living-shape DIR` writes `landform/`, `shaping/` and `present/` (a PNG
+`--living-shape DIR` writes `landform/`, `shaping/`, `greening/` and `present/` (a PNG
 of every field, north up, one pixel per Column, plus `change.png`: ground
 worn down in red, built up in blue), `shaping/frames/` (the Shaping as a
 timelapse, `--living-frames N`, 24), `report.txt`, and `index.html`, which
-lays the Epochs side by side to judge each one. `--living-years Y` runs
-the Present Y Years first (10); `--living-fresh` ignores the Snapshot.
-`--living-check` prints PASS or FAIL for each acceptance check of
+lays the Epochs side by side to judge each one; `greening/` adds the plant
+maps (species, forms, canopy, vigor) and `greening/frames/` the Species
+timelapse, and the report lists every Species. The Greening runs until
+Settled, or `--living-greening-years G` Years. `--living-years Y` runs
+the Present Y Years first (10); `--living-fresh` ignores the Snapshots.
+`--living-check` and `--living-check-flora` print PASS or FAIL for each
+acceptance check of slice 0 and slice 1 in
 `docs/design/ecosystem/roadmap.md`.
 
 ## Repeatable and windowless runs

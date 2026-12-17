@@ -17,6 +17,10 @@
 //! - `--living-check`: the slice 0 acceptance checks
 //!   (`docs/design/ecosystem/roadmap.md`) on seeds 7 (the default), 11 and
 //!   23, each printed PASS or FAIL with its numbers. Takes a few minutes.
+//! - `--living-check-flora`: the slice 1 (plants) acceptance checks on the
+//!   same seeds, each Greening run 300 Years (Snapshots reused, unless
+//!   `--living-fresh` for the Greenings). Takes several minutes per seed on
+//!   its first run.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -49,6 +53,8 @@ pub fn run() -> bool {
         true
     } else if flag("--living-check") {
         std::process::exit(if check() { 0 } else { 1 });
+    } else if flag("--living-check-flora") {
+        std::process::exit(if check_flora() { 0 } else { 1 });
     } else {
         false
     }
@@ -304,5 +310,87 @@ fn check() -> bool {
     }
     let _ = std::fs::remove_dir_all(&cache);
     println!("\n{}", if c.all { "All slice 0 checks PASS." } else { "Some slice 0 checks FAIL." });
+    c.all
+}
+
+/// The mean of `f` over the land Columns where `keep` holds.
+fn mean_where(g: &Ground, keep: impl Fn(usize) -> bool, f: impl Fn(usize) -> f32) -> f32 {
+    let (mut sum, mut n) = (0.0f64, 0u32);
+    for i in 0..g.len() {
+        if g.water_kind[i] == WaterKind::None && keep(i) {
+            sum += f(i) as f64;
+            n += 1;
+        }
+    }
+    if n == 0 { f32::NAN } else { (sum / n as f64) as f32 }
+}
+
+/// The slice 1 acceptance checks (`docs/design/ecosystem/roadmap.md`).
+fn check_flora() -> bool {
+    use ecosystem::flora::{Flora, Form};
+    let t = tuning();
+    let mut c = Checks { all: true };
+    let cache = Some(living::default_cache());
+    let years = t.greening.greening_years_min.max(1.0) as u32;
+    let seeds = [7u32, 11, 23];
+    for (k, &seed) in seeds.iter().enumerate() {
+        println!("\nSeed {seed}:");
+        let w = living::history(seed, &t, SEA_LEVEL, cache.as_deref(), |_, step, rate| progress(step, rate, step as f32 * t.shaping.shaping_step));
+        let fresh = flag("--living-fresh");
+        let (mut g, mut f, r, reused) = greening::greened(&w.ground, &t, seed, living::HILLS_SOURCE, Some(years), if fresh { None } else { cache.as_deref() }, |_, f: &Flora| {
+            if f.year.is_multiple_of(50) {
+                eprintln!("  Greening: Year {}, {} Species", f.year, f.book.alive().count());
+            }
+        });
+        let alive = f.book.alive().count() as u32;
+        let born = f.book.alive().filter(|s| s.parent.is_some()).count() as u32;
+        c.say(alive >= t.checks.min_species_target, "at least min_species_target Species alive", format!("{alive} after {} Years (target {})", r.years, t.checks.min_species_target));
+        c.say(born >= t.checks.min_born_species, "at least min_born_species of them born by Mutation", format!("{born} (target {})", t.checks.min_born_species));
+        let shares = f.shares(&g);
+        let (top, share) = shares.iter().enumerate().fold((0, 0.0f32), |b, (i, s)| if *s > b.1 { (i, *s) } else { b });
+        let name = f.book.get(top as u32).map_or("none".into(), |s| s.name.clone());
+        c.say(share <= 0.5, "no Species covers more than half the land", format!("the widest, {name}, covers {:.0}%", share * 100.0));
+        let pf = f.per_form();
+        c.say(pf.iter().all(|n| *n > 0), "every Form is alive", format!("{} Swards, {} Shrubs, {} Broadleaves, {} Pines, {} Palms", pf[0], pf[1], pf[2], pf[3], pf[4]));
+        let fr = &f;
+        let under = |form: Form| move |i: usize| fr.plant_at(i).is_some_and(|p| p.form == form);
+        let (bs, ps) = (mean_where(&g, under(Form::Broadleaf), |i| g.soil_depth(i)), mean_where(&g, under(Form::Pine), |i| g.soil_depth(i)));
+        let (bm, pm) = (mean_where(&g, under(Form::Broadleaf), |i| g.moisture[i]), mean_where(&g, under(Form::Pine), |i| g.moisture[i]));
+        c.say(bs > ps && bm > pm, "Broadleaf stands on deeper, wetter soil than Pine", format!("soil {bs:.2} m vs {ps:.2} m, Moisture {bm:.2} vs {pm:.2}"));
+        let (aw, pw) = (mean_where(&g, under(Form::Palm), |i| g.warmth[i]), mean_where(&g, under(Form::Pine), |i| g.warmth[i]));
+        c.say(aw > pw, "Palm stands on warmer ground than Pine", format!("Warmth {aw:.2} C vs {pw:.2} C"));
+        let wooded = |i: usize| fr.patches[i].canopy >= 3.0;
+        let (hw, ho) = (mean_where(&g, wooded, |i| g.stack[i].amount(Kind::Humus)), mean_where(&g, |i| !wooded(i), |i| g.stack[i].amount(Kind::Humus)));
+        c.say(hw > ho, "more Humus under woods than in the open", format!("{:.1} mm under crowns 3 m and taller, {:.1} mm elsewhere", hw * 1000.0, ho * 1000.0));
+        if k > 0 {
+            continue;
+        }
+        // The default seed: everything else.
+        if reused {
+            println!("     (the Greening came from its Snapshot; add --living-fresh to time it)");
+        }
+        c.say(reused || r.seconds <= t.checks.headless_target, "300 Years of life within headless_target", format!("{:.1} s (target {} s){}", r.seconds, t.checks.headless_target, if reused { ", from a Snapshot: not timed" } else { "" }));
+        let short = |s: u32| {
+            let (_, f, _, _) = greening::greened(&w.ground, &t, s, living::HILLS_SOURCE, Some(20), None, |_, _| {});
+            f.plants.iter().map(|p| (p.col, p.species, p.height.to_bits(), p.dials.map(f32::to_bits))).collect::<Vec<_>>()
+        };
+        c.say(short(seed) == short(seed), "the same seed grows the same plants", "two fresh 20-Year Greenings compared".into());
+        // The Present: no new Species, plants still grow and die.
+        f.evolve = false;
+        let ever = f.book.species.len();
+        let mut p = Present::new(&mut g, &t, seed);
+        let (mut sprouts, mut deaths) = (0, 0);
+        for _ in 0..10 * epochs::SEASONS_PER_YEAR {
+            p.step(&mut g, &t);
+            if p.season.is_multiple_of(epochs::SEASONS_PER_YEAR) {
+                f.year(&mut g, &t);
+                sprouts += f.last.sprouts;
+                deaths += f.last.deaths;
+            }
+        }
+        c.say(f.book.species.len() == ever, "no new Species in the Present", format!("{ever} before 10 Years, {} after", f.book.species.len()));
+        c.say(sprouts > 0 && deaths > 0, "plants still grow and die in the Present", format!("{sprouts} sprouts and {deaths} deaths in 10 Years"));
+    }
+    println!("\n{}", if c.all { "All slice 1 checks pass." } else { "Some slice 1 checks fail." });
     c.all
 }

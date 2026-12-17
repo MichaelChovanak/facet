@@ -59,7 +59,7 @@
         greening_years_min: 300.0, // Years before the Greening may be Settled, provisional (O43)
         species_settle: 2.0, // species per century (Epochs R3)
         share_settle: 0.02, // share of land per century (Epochs R3), provisional (O25)
-        greening_ground_years: 10.0, // Years between erosion updates in the Greening, provisional (O21)
+        greening_ground_years: 25.0, // Years between erosion updates in the Greening, provisional (O21)
         life_erosion_scale: 0.05, // x (Epochs R1, D10)
         litter_to_humus: 0.3, // per Year (Ground R14)
         humus_to_topsoil: 0.02, // per Year (Ground R14)
@@ -123,7 +123,7 @@
             mutation_size: 0.08, // Dial (genome R6)
             species_check: 10, // Years (genome R8)
             split_rounds: 5, // (genome R8)
-            species_distance: 0.1, // Dial distance (genome R8, D2)
+            species_distance: 0.15, // Dial distance (genome R8, D2)
             min_species_pop: 30, // members (genome R8)
             stature_min: 0.5, // (plant Dials)
             stature_water: 0.4,

@@ -1149,4 +1149,26 @@ mod tests {
         let (x, z) = (128.0 - 0.5, 10.0);
         assert!((living.height(x, z) - hills.height(x, z)).abs() < 0.2);
     }
+
+    #[test]
+    fn a_plant_is_drawn_in_steps_of_height_and_a_seedling_not_at_all() {
+        let t = Tuning::shipped();
+        let mut p = ecosystem::flora::Plant { id: 1, form: PlantForm::Pine, col: 0, species: 0, dials: [0.5; 5], age: 5.0, height: 0.5, hard: 0, vigor: 1.0, factors: [1.0; 4], grazed: 0.0 };
+        assert!(look_of(&p, &t).is_none(), "a seedling under seedling_height isn't drawn");
+        let max = traits(t.greening.form(PlantForm::Pine), &p.dials, &t).max_height;
+        let mut drawn = Vec::new();
+        for k in 0..=40 {
+            p.height = t.greening.flora.seedling_height + (max - t.greening.flora.seedling_height) * k as f32 / 40.0;
+            let (species, look) = look_of(&p, &t).unwrap();
+            assert_eq!(species, trees::Species::Pine);
+            if drawn.last() != Some(&look.height) {
+                drawn.push(look.height);
+            }
+        }
+        assert_eq!(drawn.len() as u32, t.present.drawn_sizes, "{drawn:?}");
+        assert!((drawn.last().unwrap() - max).abs() < 1e-3);
+        assert_eq!(look_of(&p, &t).unwrap().1.fruits, 0, "too young to bear fruit");
+        p.age = 500.0;
+        assert!(look_of(&p, &t).unwrap().1.fruits > 0, "a mature crown bears fruit");
+    }
 }

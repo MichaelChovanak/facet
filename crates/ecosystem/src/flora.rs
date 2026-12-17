@@ -445,44 +445,47 @@ impl Flora {
     fn measure(&mut self, g: &Ground, t: &Tuning) {
         let gr = &t.greening;
         let supply = gr.flora.water_supply;
-        for i in 0..self.plants.len() {
-            let p = self.plants[i];
+        let me = &*self;
+        // Every plant reads the canopy and writes only itself, so the plants
+        // are measured in parallel and the results written after.
+        let woody = par_map(self.plants.len(), |i| {
+            let p = me.plants[i];
             let c = p.col as usize;
             let row = gr.form(p.form);
             let tr = traits(row, &p.dials, t);
             if !habitable(g, c) {
-                self.plants[i].vigor = 0.0;
-                self.plants[i].factors = [0.0; 4];
-                continue;
+                return (0.0, [0.0; 4]);
             }
             let s = stratum(t, p.height);
-            let st = &self.strata[c];
+            let st = &me.strata[c];
             let own = -(1.0 - tr.density).ln();
             let above: f32 = st[s + 1..].iter().sum();
             let same = (st[s] - own).max(0.0);
             let light = (g.light[c] * (-above - 0.5 * same).exp() / tr.light_need).min(1.0);
             let (mut water, mut n) = (0.0, 0);
             Self::crown(g, c, row.crown_ratio * p.height, |k| {
-                water += self.water_at(g, k, tr.water_need, supply);
+                water += me.water_at(g, k, tr.water_need, supply);
                 n += 1;
             });
             let water = water / n.max(1) as f32;
             let soil = soil_factor(g, c, row, t);
             let warmth = warmth_factor(g.warmth[c], row, &tr);
             let f = [light, water, soil, warmth];
-            let pl = &mut self.plants[i];
-            pl.factors = f;
-            pl.vigor = f.iter().copied().fold(1.0, f32::min) * (1.0 - pl.grazed.min(1.0));
-        }
+            (f.iter().copied().fold(1.0, f32::min) * (1.0 - p.grazed.min(1.0)), f)
+        });
         let grass = *gr.form(Form::Grass);
-        for c in 0..g.len() {
-            if self.sward_species[c] == NONE {
-                continue;
+        let swards = par_map(g.len(), |c| {
+            if me.sward_species[c] == NONE {
+                return me.sward_vigor[c];
             }
-            let tr = traits(&grass, &self.sward_dials[c], t);
-            let (v, _) = self.seedling_vigor(g, c, Form::Grass, &grass, &tr, t);
-            self.sward_vigor[c] = v;
+            let tr = traits(&grass, &me.sward_dials[c], t);
+            me.seedling_vigor(g, c, Form::Grass, &grass, &tr, t).0
+        });
+        for (p, (v, f)) in self.plants.iter_mut().zip(woody) {
+            p.vigor = v;
+            p.factors = f;
         }
+        self.sward_vigor = swards;
     }
 
     /// Mark a plant dead and drop its wood as Litter (flora R13).
@@ -1093,6 +1096,21 @@ impl Buckets {
         }
         &self.lists[bx as usize + bz as usize * self.per_side]
     }
+}
+
+/// `f` of every index below `n`, worked out on every core; the same
+/// result as a plain map, in the same order.
+fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(16);
+    if threads <= 1 || n < 4096 {
+        return (0..n).map(f).collect();
+    }
+    let size = n.div_ceil(threads);
+    let f = &f;
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = (0..threads).map(|k| scope.spawn(move || (k * size..((k + 1) * size).min(n)).map(f).collect::<Vec<T>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().expect("a measuring thread")).collect()
+    })
 }
 
 #[cfg(test)]

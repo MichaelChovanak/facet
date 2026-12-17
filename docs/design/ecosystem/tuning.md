@@ -109,7 +109,7 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `founders_per_variant` | 8 | | 1 to 20 | | Flora R22 |
 | `founder_vigor`, `founder_tries` | 0.3, 200 | 0..1, tries | | founders start in better spots | Flora R22 |
 | `founder_spread` | 0.05 | Dial, around the variant | 0 to 0.5 | founders differ more | Flora R22 |
-| `greening_ground_years` | 10 | Years | 1 to 50 | erosion updates less often in the Greening | Decisions O21 |
+| `greening_ground_years` | 25 | Years | 1 to 50 | erosion updates less often in the Greening | Decisions O21 |
 | `greening_years_min` | 300 | Years | 0 to 1000 | the Greening runs longer before it may settle | Epochs R3, decisions O43 |
 | `share_settle` | 0.02 | share of land per century | 0.005 to 0.1 | the Greening ends sooner | Epochs R3, decisions O25 |
 
@@ -122,7 +122,7 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `mutation_size` | 0.08 | Dial | 0.01 to 0.2 | bigger jumps | Genome R6 |
 | `species_check` | 10 | Years | 1 to 50 | | Genome R8 |
 | `split_rounds` | 5 | | 1 to 20 | | Genome R8 |
-| `species_distance` | 0.1 | Dial distance | 0.05 to 0.5 | fewer, broader Species | Genome R8, D2 |
+| `species_distance` | 0.15 | Dial distance | 0.05 to 0.5 | fewer, broader Species | Genome R8, D2 |
 | `min_species_pop` | 30 | members | 5 to 500 | fewer small Species | Genome R8 |
 | `min_species_target` | 10 | Species alive after 300 Years, founders included | 3 to 50 | | Slice 1 check, O44 |
 | `min_born_species` | 3 | Species born by Mutation, alive after 300 Years | 1 to 20 | | Slice 1 check, O44 |
@@ -158,4 +158,5 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | 2026-12-17 | `grass_seeds`, `establish`, `seedling_mortality`, `far_seeds` | 2 → 6, 0.3 → 0.5, 0.5 → 0.3, 0.02 → 0.05 | Building slice 1, seed 7: from a few founders, much of the land was still bare after 300 Years |
 | 2026-12-17 | broadleaf `water_need` | (draft) → 0.45 | Building slice 1: Broadleaf died out by Year 44 on seed 7 |
 | 2026-12-17 | `founders_per_form`, `founder_spread` | 8 per Form, 0.1 → `variants` (3 per Form) × `founders_per_variant` 8, 0.05 | D14: an authored starting palette, each variant its own founder Species |
-| 2026-12-17 | `mutation_rate`, `mutation_size`, `species_distance` | 0.1, 0.05, 0.15 → 0.2, 0.08, 0.1 | Building slice 1: with these and O45, grass Species start splitting within a century; at the old values the widest two-means gap after 300 Years was about 0.05, a third of `species_distance`, so no Species was ever born |
+| 2026-12-17 | `mutation_rate`, `mutation_size` | 0.1, 0.05 → 0.2, 0.08 | Building slice 1, seed 7: at the old values the widest two-means gap after 300 Years was about 0.05, a third of `species_distance`, so no Species was ever born. With these and O45, 7 Species are born by Year 300 and the count levels off at 22 from Year 210. (`species_distance` 0.1 gave 207 born, still climbing; `mutation_rate` 0.1 or 0.15 with smaller steps gave 1) |
+| 2026-12-17 | `greening_ground_years` | 10 → 25 Years | Building slice 1: with channel carving added (O32), the Greening's erosion took about 19 s of 92 on seed 7; life erodes at `life_erosion_scale` (0.05), so 25 Years of it barely moves the ground between updates |
