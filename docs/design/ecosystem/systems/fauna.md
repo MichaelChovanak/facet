@@ -23,7 +23,7 @@ It has no brain and no behaviour. It is not even simulated as individuals: a Col
 
 3. **Activity:** a Colony is active in proportion to how wet and warm its Column is: 0 below `active_moisture_min` Moisture or `active_warmth_min` Warmth, rising linearly to 1 at `active_moisture` and `active_warmth` (the smaller of the two counts). Under a River, Lake or Sea, activity is `drowned_activity`.
 4. **Eating:** each Step, a Colony eats up to `eat_rate` × colony × activity of Litter, never more than the Column has (its Litter Layer's thickness × `litter_density`). Carcasses wait for later fauna (F5).
-5. **What eating makes:** of the Litter eaten, `humus_yield` becomes Humus on that Column (Ground R14); the rest is breathed out and gone.
+5. **What eating makes:** the Litter eaten becomes Humus on that Column, volume for volume, as in Ground R14, so ground height never moves because of life (flora O40).
 6. **Growth:** a Colony grows by `growth_yield` × what it ate, and loses `upkeep` × colony each Year, scaled by its activity but never below `dormant_upkeep`. It never passes `colony_max`: there it eats only what its upkeep needs.
 7. **Death:** what upkeep takes is gone; a Colony under `colony_min` becomes 0. Dead Decomposers don't become Litter (they are too small to count).
 8. **Dormancy:** an inactive Colony (dry or cold) eats nothing and loses only `dormant_upkeep`, so it outlasts a dry spell or a cold Season and wakes when the Column does.
@@ -67,7 +67,7 @@ It has no brain and no behaviour. It is not even simulated as individuals: a Col
 
 - When a Column has no Litter, then its Colony eats nothing and starves or creeps away (R6, R9).
 - When a Colony's Column floods, then it is nearly inactive (`drowned_activity`) and lives on at its dormant upkeep.
-- When fire burns a Column's Litter (flora R20), then its Colony goes hungry; the fire doesn't kill it (it lives in the soil) (F6).
+- When fire burns a Column's Litter (flora R20), then its Colony goes hungry (the burned Litter is Topsoil now); the fire doesn't kill it (it lives in the soil) (F6).
 - When every Colony dies out, then Litter decays only at `litter_decay_bare`; the report flags it, nothing is reseeded.
 - When the Present runs, then Colonies keep living, eating and spreading; nothing evolves.
 

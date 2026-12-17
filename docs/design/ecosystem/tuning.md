@@ -70,8 +70,7 @@
 | `active_warmth_min`, `active_warmth` | 0, 15 | °C | −5 to 8, 8 to 25 | cold ground stays dead longer | Fauna R3 |
 | `drowned_activity` | 0.1 | 0..1 | 0 to 0.5 | more decay under water | Fauna R3 |
 | `eat_rate` | 20 | g of Litter per g of Colony per Year | 5 to 100 | faster decay | Fauna R4 |
-| `litter_density` | 100 | kg per m³ | 30 to 300 | more food per cm of Litter | Fauna R4 (shared with Flora if it defines one) |
-| `humus_yield` | 0.3 | of Litter eaten | 0.1 to 0.6 | more Humus per Litter | Fauna R5 |
+| `litter_density` | 100 | kg per m³ | 30 to 300 | more food per cm of Litter | Fauna R4 |
 | `growth_yield` | 0.1 | g of Colony per g eaten | 0.02 to 0.3 | Colonies grow faster | Fauna R6 |
 | `upkeep` | 1.5 | per Year at full activity | 0.3 to 5 | Colonies need more food | Fauna R6 |
 | `dormant_upkeep` | 0.1 | per Year | 0 to 0.5 | dry spells kill more | Fauna R6, R8 |
