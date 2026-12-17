@@ -15,6 +15,12 @@
 //! `--living-tuning PATH`: another tuning file (watched for changes like
 //! the shipped one).
 //!
+//! You are an observer, not a body: you start flying `--living-height` m
+//! (40) above the ground with no hands, hotbar or health. WASD flies,
+//! Space and Ctrl rise and sink, Shift is three times as fast and the mouse
+//! wheel sets the speed. F lands you to walk about (and dig a pit with the
+//! clicks); F again takes off.
+//!
 //! Keys: O cycles the overlay. U shows the Column under the crosshair
 //! (its Layers top down, water, Moisture, Light, Warmth). L drops test
 //! Litter around the crosshair (it becomes Humus over the Years).
@@ -101,7 +107,13 @@ pub struct LivingUiPlugin;
 
 impl Plugin for LivingUiPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Inspect>().add_systems(Startup, spawn_panel).add_systems(Update, (keys, panel).chain());
+        app.init_resource::<Inspect>()
+            .add_systems(Startup, spawn_panel)
+            .add_systems(Update, (observer, keys, panel).chain().after(facet::TerrainSet))
+            // After the demo's `hold_item`, which arms whatever is in hand.
+            .add_systems(PostUpdate, |mut combat: ResMut<facet::combat::Combat>, players: Query<&FirstPerson>| {
+                combat.enabled = players.iter().next().is_some_and(|fp| !fp.flying);
+            });
     }
 }
 
@@ -129,6 +141,21 @@ fn aim(terrain: &Terrain, players: &Query<(&FirstPerson, &Children)>, cams: &Que
     let (fp, children) = players.iter().next()?;
     let cam = children.iter().find_map(|c| cams.get(c).ok())?;
     terrain.raycast(cam.translation(), fp.look_dir(), 300.0).map(|h| h.point)
+}
+
+/// The observer: once the spawn has found the ground, take off and rise
+/// `--living-height` m; the wheel sets the flying speed.
+fn observer(mut players: Query<(&mut FirstPerson, &mut Transform)>, scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>, mut lifted: Local<bool>) {
+    let Some((mut fp, mut tf)) = players.iter_mut().next() else { return };
+    if !*lifted && fp.placed {
+        *lifted = true;
+        fp.flying = true;
+        fp.tuning.fly_speed = 30.0;
+        tf.translation.y += arg("--living-height").unwrap_or(40.0);
+    }
+    if fp.flying && scroll.delta.y != 0.0 {
+        fp.tuning.fly_speed = (fp.tuning.fly_speed * 1.25f32.powf(scroll.delta.y.signum())).clamp(2.0, 400.0);
+    }
 }
 
 fn keys(
@@ -174,7 +201,7 @@ fn panel(living: Res<LivingWorld>, inspect: Res<Inspect>, mut text: Query<&mut T
         format!("Present, Year {year}, {season}  ({} Seasons/s{})", living.speed, if living.paused { ", paused" } else { "" })
     };
     let overlay = living.overlay.map_or("none", |f| f.file());
-    let mut s = format!("Living map, seed {}\n{clock}\nOverlay: {overlay}\nO overlay  U inspect  L drop Litter  [ ] speed  Y pause", living.seed);
+    let mut s = format!("Living map, seed {}\n{clock}\nOverlay: {overlay}\nO overlay  U inspect  L drop Litter  [ ] time  Y pause\nWASD fly  Space/Ctrl up/down  Shift fast  wheel speed  F land", living.seed);
     if let Some((note, _)) = &living.note {
         s += &format!("\n{note}");
     }

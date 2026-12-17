@@ -431,6 +431,10 @@ opens it on that Epoch's result (landform: unshaped). `--overlay NAME`
 starts with a field draped over the ground (moisture, soil-depth, light,
 warmth, flow, water, height, relief, shade, cover); `--living-speed S` sets
 Seasons per second (4); `--living-tuning PATH` reads another tuning file.
+You watch as a free-flying observer with no body, hands or hotbar,
+starting `--living-height H` meters (40) above the ground: **WASD** fly,
+**Space**/**Ctrl** up and down, **Shift** faster, the mouse wheel scales the
+flying speed (30 m/s to start), **F** lands to walk and **F** again flies.
 Keys: **O** cycles the overlay, **U** describes the Column under the
 crosshair, **L** drops test Litter there (it turns into Humus over the
 Years), **[** and **]** slow and speed the Present, **Y** pauses it.

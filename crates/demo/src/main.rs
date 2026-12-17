@@ -137,9 +137,12 @@ fn main() {
     app
         .add_plugins(terrain_plugin(seed, living))
         .init_resource::<Tool>()
-        .add_plugins(inventory_ui::InventoryUiPlugin)
         .add_systems(Startup, (spawn_player, spawn_hud))
         .add_systems(PostStartup, spawn_models);
+    // (The living world is watched, not played: no hotbar or inventory.)
+    if !living_ui::enabled() {
+        app.add_plugins(inventory_ui::InventoryUiPlugin);
+    }
     if let Some(setup) = living_setup {
         app.add_plugins((facet::living::LivingPlugin::new(setup), living_ui::LivingUiPlugin)).add_systems(Startup, spawn_water);
     } else if settlement.enabled {
@@ -892,7 +895,11 @@ fn spawn_hud(mut commands: Commands) {
             ..default()
         },
     ));
-    // Health bar, above the status text.
+    // Health bar, above the status text (none for the living world's observer).
+    if living_ui::enabled() {
+        commands.spawn((HudText, Text::new(""), TextFont { font_size: bevy::text::FontSize::Px(15.0), ..default() }, Node { position_type: PositionType::Absolute, left: px(12), bottom: px(10), ..default() }));
+        return;
+    }
     commands
         .spawn((
             Node {
@@ -1200,4 +1207,9 @@ fn update_hud(
         hand,
         HOTBAR,
     );
+    // The observer has no body or hands: keep only the fps and position line.
+    if living_ui::enabled() {
+        let line = text.lines().find(|l| l.contains(" fps")).unwrap_or_default().to_string();
+        **text = line;
+    }
 }
