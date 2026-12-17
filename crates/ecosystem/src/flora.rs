@@ -407,9 +407,7 @@ impl Flora {
     fn canopy(&mut self, g: &mut Ground, t: &Tuning) {
         let f = &t.greening.flora;
         let gr = &t.greening;
-        for s in &mut self.strata {
-            *s = [0.0; 4];
-        }
+        self.strata.fill([0.0; 4]);
         self.demand.iter_mut().for_each(|d| *d = 0.0);
         let mut best = vec![0.0f32; g.len()];
         for p in &mut self.patches {
