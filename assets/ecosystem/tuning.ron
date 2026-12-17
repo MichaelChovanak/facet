@@ -99,19 +99,29 @@
             fire_kill_tall: 0.2, // (flora R20)
             fire_tall: 6.0, // m (flora R20)
             graze_height: 2.0, // m (flora R24, R25)
-            founders_per_form: 8, // (flora R22)
+            // The authored starting palette (flora R22, D14): founder variants per
+            // Form, each its own founder Species. Dials are (stature, leaf, wax,
+            // seed, bloom), 0..1; every vector is a provisional placeholder.
+            variants: (
+                grass: [(0.4, 0.7, 0.2, 0.6, 0.5), (0.3, 0.3, 0.8, 0.5, 0.3), (0.7, 0.5, 0.4, 0.3, 0.8)], // lush, wiry dry, tall flowering
+                shrub: [(0.4, 0.8, 0.2, 0.4, 0.3), (0.5, 0.3, 0.8, 0.6, 0.6), (0.6, 0.5, 0.4, 0.3, 0.9)], // shade, dry scrub, berry
+                broadleaf: [(0.8, 0.8, 0.3, 0.2, 0.4), (0.4, 0.3, 0.4, 0.8, 0.6), (0.6, 0.4, 0.7, 0.3, 0.3)], // shade giant, pioneer, dry
+                pine: [(0.8, 0.4, 0.6, 0.4, 0.2), (0.3, 0.3, 0.8, 0.6, 0.3), (0.6, 0.6, 0.4, 0.5, 0.4)], // tall, dwarf hardy, lowland
+                palm: [(0.7, 0.5, 0.4, 0.4, 0.6), (0.4, 0.3, 0.8, 0.5, 0.4), (0.5, 0.6, 0.3, 0.3, 0.9)], // tall, dry fan, fruiting
+            ),
+            founders_per_variant: 8, // (flora R22)
             founder_vigor: 0.3, // (flora R22)
             founder_tries: 200, // (flora R22)
-            founder_spread: 0.1, // Dial (flora R22)
+            founder_spread: 0.05, // Dial, around the variant's vector (flora R22)
         ),
         // Genome (systems/genome.md), drafted 2026-12-17 (C11): every value provisional.
         genome: (
             mate_range: 30.0, // m (genome R4)
-            mutation_rate: 0.1, // per Dial per newborn (genome R6)
-            mutation_size: 0.05, // Dial (genome R6)
+            mutation_rate: 0.2, // per Dial per newborn (genome R6)
+            mutation_size: 0.08, // Dial (genome R6)
             species_check: 10, // Years (genome R8)
             split_rounds: 5, // (genome R8)
-            species_distance: 0.15, // Dial distance (genome R8, D2)
+            species_distance: 0.1, // Dial distance (genome R8, D2)
             min_species_pop: 30, // members (genome R8)
             stature_min: 0.5, // (plant Dials)
             stature_water: 0.4,
@@ -158,6 +168,7 @@
     checks: (
         shaping_target: 60.0, // s for the Shaping of the Living map, headless (slice 0)
         headless_target: 30.0, // s for 300 Years of life on the Living map (slice 1)
-        min_species_target: 10, // Species alive after 300 Years (slice 1), provisional (O28)
+        min_species_target: 10, // Species alive after 300 Years, founders included (slice 1), provisional (O28)
+        min_born_species: 3, // Species born by Mutation and alive after 300 Years (slice 1), provisional (O44)
     ),
 )

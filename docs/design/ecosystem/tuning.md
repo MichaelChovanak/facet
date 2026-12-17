@@ -85,16 +85,16 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `grass_growth` | 0.5 | per Year | 0.1 to 1 | meadows close faster | Flora R11 |
 | `grass_dieback` | 0.3 | per Year | 0.05 to 1 | grass retreats faster when stressed | Flora R11 |
 | `grass_min_cover` | 0.02 | 0..1 | 0.005 to 0.1 | thin grass vanishes sooner | Flora R11 |
-| `grass_seeds` | 2 | per Year at full cover | 0.5 to 10 | grass spreads faster | Flora R16 |
-| `far_seeds` | 0.02 | share of seeds | 0 to 0.2 | faster colonization, less isolation | Flora R16, decisions O42 |
+| `grass_seeds` | 6 | per Year at full cover | 0.5 to 10 | grass spreads faster | Flora R16 |
+| `far_seeds` | 0.05 | share of seeds | 0 to 0.2 | faster colonization, less isolation | Flora R16, decisions O42 |
 | `far_range` | 400 | m | 50 to 2000 | seeds reach further | Flora R16, decisions O42 |
 | `grass_start` | 0.1 | 0..1 | 0.02 to 0.5 | a new Sward starts thicker | Flora R19, R20 |
 | `hard_vigor`, `hard_years` | 0.15, 3 | 0..1, Years | 0.05 to 0.4, 1 to 10 | plants starve sooner | Flora R12 |
 | `base_mortality` | 0.005 | per Year | 0 to 0.05 | more random deaths, more gaps | Flora R12 |
 | `seedling_height` | 1.0 | m | 0.3 to 3 | seedlings stay fragile longer | Flora R12 |
-| `seedling_mortality` | 0.5 | per Year at vigor 0 | 0 to 1 | fewer seedlings survive shade | Flora R12 |
+| `seedling_mortality` | 0.3 | per Year at vigor 0 | 0 to 1 | fewer seedlings survive shade | Flora R12 |
 | `sprout_height` | 0.3 | m | 0.05 to 1 | | Flora R18 |
-| `establish` | 0.3 | 0..1 | 0.05 to 1 | more seeds take | Flora R18, R19 |
+| `establish` | 0.5 | 0..1 | 0.05 to 1 | more seeds take | Flora R18, R19 |
 | `leaf_litter` | 0.003 | m per Year under a full crown | 0.0005 to 0.01 | faster forest floor | Flora R13 |
 | `deadwood_litter` | 0.002 | m per m of height | 0 to 0.01 | | Flora R13 |
 | `root_cover` | 0.7 | 0..1 | 0.3 to 1 | woods hold soil better | Flora R14 |
@@ -103,9 +103,10 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `fire_spread` | 0.6 | 0..1 | 0.2 to 1 | bigger fires | Flora R20 |
 | `fire_kill`, `fire_kill_tall`, `fire_tall` | 0.9, 0.2, 6 | chance, chance, m | | | Flora R20 |
 | `graze_height` | 2 | m | 0.5 to 5 | more leaf counts as in reach | Flora R24, R25 |
-| `founders_per_form` | 3 | | 1 to 20 | | Flora R22 |
+| `variants` | 3 per Form (see `tuning.ron`) | Dial vectors | 1 to 6 per Form | more founder Species from Year 0 | Flora R22, D14 |
+| `founders_per_variant` | 8 | | 1 to 20 | | Flora R22 |
 | `founder_vigor`, `founder_tries` | 0.3, 200 | 0..1, tries | | founders start in better spots | Flora R22 |
-| `founder_spread` | 0.1 | Dial | 0 to 0.5 | founders differ more | Flora R22 |
+| `founder_spread` | 0.05 | Dial, around the variant | 0 to 0.5 | founders differ more | Flora R22 |
 | `greening_ground_years` | 10 | Years | 1 to 50 | erosion updates less often in the Greening | Decisions O21 |
 | `greening_years_min` | 300 | Years | 0 to 1000 | the Greening runs longer before it may settle | Epochs R3, decisions O43 |
 | `share_settle` | 0.02 | share of land per century | 0.005 to 0.1 | the Greening ends sooner | Epochs R3, decisions O25 |
@@ -115,13 +116,14 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | Name | Value | Unit | Range | Raising it... | Used by |
 |---|---|---|---|---|---|
 | `mate_range` | 30 | m | 5 to 200 | populations mix more, split less | Genome R4 |
-| `mutation_rate` | 0.1 | per Dial per newborn | 0.01 to 0.5 | faster drift | Genome R6 |
-| `mutation_size` | 0.05 | Dial | 0.01 to 0.2 | bigger jumps | Genome R6 |
+| `mutation_rate` | 0.2 | per Dial per newborn | 0.01 to 0.5 | faster drift | Genome R6 |
+| `mutation_size` | 0.08 | Dial | 0.01 to 0.2 | bigger jumps | Genome R6 |
 | `species_check` | 10 | Years | 1 to 50 | | Genome R8 |
 | `split_rounds` | 5 | | 1 to 20 | | Genome R8 |
-| `species_distance` | 0.15 | Dial distance | 0.05 to 0.5 | fewer, broader Species | Genome R8, D2 |
+| `species_distance` | 0.1 | Dial distance | 0.05 to 0.5 | fewer, broader Species | Genome R8, D2 |
 | `min_species_pop` | 30 | members | 5 to 500 | fewer small Species | Genome R8 |
-| `min_species_target` | 10 | Species after 300 Years | 3 to 50 | | Slice 1 check |
+| `min_species_target` | 10 | Species alive after 300 Years, founders included | 3 to 50 | | Slice 1 check, O44 |
+| `min_born_species` | 3 | Species born by Mutation, alive after 300 Years | 1 to 20 | | Slice 1 check, O44 |
 | `stature_min` | 0.5 | × | 0.2 to 0.9 | narrower range of heights | Genome Plant Dials |
 | `stature_water` | 0.4 | + × need | 0 to 1 | tall costs more water | Genome Plant Dials |
 | `leaf_shade` | 0.5 | × | 0 to 0.9 | big leaves cope better with shade | Genome Plant Dials |
@@ -147,3 +149,7 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | 2026-12-17 | `rain_mean` | 0.45 (0..1) → 0.8 m per Year | Water became a real quantity (D6, D7) |
 | 2026-12-17 | `river_threshold` | 50000 → 10000 m³ per Year | Building slice 0: on `Hills`, the biggest catchments carry 20 000 to 60 000 m³ a Year at the default rain, so at 50 000 almost no River formed |
 | 2026-12-17 | `bedrock_erodibility` | 0.02 → 0.002 | Building slice 0: at 0.02 channels cut bare rock about 2 m a century, slopes steepened instead of easing, and the Shaping never Settled within `shaping_years_max`; at 0.002 the 2 km map Settles after about 2000 Years |
+| 2026-12-17 | `grass_seeds`, `establish`, `seedling_mortality`, `far_seeds` | 2 → 6, 0.3 → 0.5, 0.5 → 0.3, 0.02 → 0.05 | Building slice 1, seed 7: from a few founders, much of the land was still bare after 300 Years |
+| 2026-12-17 | broadleaf `water_need` | (draft) → 0.45 | Building slice 1: Broadleaf died out by Year 44 on seed 7 |
+| 2026-12-17 | `founders_per_form`, `founder_spread` | 8 per Form, 0.1 → `variants` (3 per Form) × `founders_per_variant` 8, 0.05 | D14: an authored starting palette, each variant its own founder Species |
+| 2026-12-17 | `mutation_rate`, `mutation_size`, `species_distance` | 0.1, 0.05, 0.15 → 0.2, 0.08, 0.1 | Building slice 1: with these and O45, grass Species start splitting within a century; at the old values the widest two-means gap after 300 Years was about 0.05, a third of `species_distance`, so no Species was ever born |

@@ -31,7 +31,7 @@
 | O23 | Persistence: what of the living world is saved? | | | The Greening's result is a Snapshot keyed by the seed and the tuning of every Epoch through the Greening (epochs R4); the Present is not saved | Nothing |
 | O24 | Does a whole Species that drifts past `species_distance` from its parent's look without splitting become a new Species (D2 reads either way)? | Yes (a chronospecies); no | | No: only a split (genome R8) makes a Species | Nothing |
 | O25 | What "the share of land each covers" means in the Greening's Settled measure (epochs R3) | | | Settled when, over `settle_window` Steps, the Species count changes by less than `species_settle` per century and no Species' share of the land changes by more than `share_settle` per century | Nothing |
-| O26 | Are a Form's founders one Species or one each (roadmap slice 1)? | One per Form; one per founder | | One per Form, so every extra Species is grown (pillar 2) | Slice 1 check |
+| O26 | Are a Form's founders one Species or one each (roadmap slice 1)? | One per Form; one per founder | | Settled by D14: one founder Species per authored variant (flora R22) | Slice 1 check |
 | O27 | Grass is drawn only as a surface colour, so only its `wax` Dial shows (pillar 4) | Grass tufts as geometry; colour only | | Colour only: one grass material per `wax` tone | Nothing |
 | O28 | `min_species_target`, `min_species_pop` and `species_distance` are named in the vision and roadmap but had no values | | | 10, 30 and 0.15 (tuning) | Slice 1 check |
 | O29 | Do plants grow by Season in the Present? | By Season; once a Year | | Once a Year, at the end of the fourth Season (flora R23) | Nothing |
@@ -41,6 +41,8 @@
 | O41 | `min_layer` (O16) merges any Layer under 2 cm into the one below, so a few mm of Litter a Year vanish into the Topsoil and Humus never forms (O16 said it would block slice 1) | Exempt Litter and Humus; a lower `min_layer` | | Litter and Humus are never merged for being thin; they still merge with a neighbour of their own kind | Slice 1 check |
 | O42 | Seeds that only land within `seed_range` (tens of meters) would take a thousand Years to cross the 2 km map from a few founders | Fat-tailed throws; more founders | | A share `far_seeds` (2%) of seeds land anywhere within `far_range` (400 m), as wind and birds carry them (flora R16) | Feel of slice 1 |
 | O43 | Can the Greening be Settled early? From a few founders, the Species count and every share stay near zero for decades, so the Settled measure (O25) is met in the first `settle_window` | A minimum length; a share of land covered first | | Not before `greening_years_min` (300 Years, the length of the slice 1 checks) | Slice 1 check |
+| O44 | With authored founder Species (D14), `min_species_target` can be met on Year 0 without any evolution. Does it count founders? | Count all Species; count only born ones; both | | Both: `min_species_target` (10) counts every Species alive, and `min_born_species` (3) counts those born by Mutation and alive after 300 Years | Slice 1 check |
+| O45 | A newborn's Dial as the mean of its parents halves the spread of a population every generation, so Mutation never builds up enough difference for a split (the old blending-inheritance problem) | Mean of parents; each Dial from one parent | | Each Dial from the mother or the mate at even odds (genome R4); the spread is kept, so drift and the Ground can pull groups apart | Slice 1 check |
 
 ## Provisional calls by Claude
 
@@ -74,3 +76,4 @@
 | D11 | Simulate in Epochs on their own timescales; each settled Epoch is frozen and taken as given by the next | 2026-12-17 | Michael | Performance, and tuning one stage without redoing earlier ones |
 | D9 | Order: Ground first, then flora, then more complex life | 2026-12-17 | Michael | His note with the answers |
 | D12 | No noise caves: `Hills` is solid to the bottom, in every game (Dungeon Core, Living); Survivors' valley never had any | 2026-12-17 | Michael | The worm tunnels looked random and the Ground's water and erosion never saw them. Caves may come back from the simulation (O18) |
+| D14 | Variety is a hybrid: types (Forms) and a small starting palette of variants per type are authored; the Ground sorts them, and evolution adds variants and new species on top (life plan L9, option D) | 2026-12-17 | Michael | Variety from Year 0 without waiting on slow tree generations; each seed still grows its own species |

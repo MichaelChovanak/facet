@@ -172,6 +172,18 @@ pub struct Forms {
     pub palm: FormRow,
 }
 
+/// The founder variants of each Form (flora R22, D14): authored Plant Dial
+/// vectors (stature, leaf, wax, seed, bloom), each 0..1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Variants {
+    pub grass: Vec<[f32; 5]>,
+    pub shrub: Vec<[f32; 5]>,
+    pub broadleaf: Vec<[f32; 5]>,
+    pub pine: Vec<[f32; 5]>,
+    pub palm: Vec<[f32; 5]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FloraTuning {
@@ -203,7 +215,10 @@ pub struct FloraTuning {
     pub fire_kill_tall: f32,
     pub fire_tall: f32,
     pub graze_height: f32,
-    pub founders_per_form: u32,
+    /// The authored starting palette (D14): each Form's founder variants,
+    /// each a Dial vector that becomes its own founder Species.
+    pub variants: Variants,
+    pub founders_per_variant: u32,
     pub founder_vigor: f32,
     pub founder_tries: u32,
     pub founder_spread: f32,
@@ -280,6 +295,7 @@ pub struct Checks {
     pub shaping_target: f32,
     pub headless_target: f32,
     pub min_species_target: u32,
+    pub min_born_species: u32,
 }
 
 /// Which Epoch's Snapshot a key is for (each includes the ones before).
@@ -301,6 +317,19 @@ impl Greening {
             Form::Broadleaf => &f.broadleaf,
             Form::Pine => &f.pine,
             Form::Palm => &f.palm,
+        }
+    }
+
+    /// The authored founder variants of `form` (flora R22, D14).
+    pub fn variants(&self, form: crate::flora::Form) -> &[[f32; 5]] {
+        use crate::flora::Form;
+        let v = &self.flora.variants;
+        match form {
+            Form::Grass => &v.grass,
+            Form::Shrub => &v.shrub,
+            Form::Broadleaf => &v.broadleaf,
+            Form::Pine => &v.pine,
+            Form::Palm => &v.palm,
         }
     }
 }
@@ -380,7 +409,8 @@ mod tests {
         assert_eq!(t.shaping.layers.humus.capacity, 0.6);
         assert_eq!(t.checks.shaping_target, 60.0);
         assert_eq!(t.greening.flora.forms.broadleaf.max_height, 14.0);
-        assert_eq!(t.greening.genome.species_distance, 0.15);
+        assert_eq!(t.greening.genome.species_distance, 0.1);
+        assert_eq!(t.greening.variants(crate::flora::Form::Pine).len(), 3);
     }
 
     #[test]

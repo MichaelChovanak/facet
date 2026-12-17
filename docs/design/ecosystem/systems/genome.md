@@ -16,9 +16,9 @@
 
 ### Inheritance
 
-4. A newborn's Genome comes from a **mother** and, where one exists, a **mate**: a living member of the mother's Species within `mate_range` of her. Each Dial is the mean of the mother's and the mate's values. With no mate in range, the newborn takes the mother's Genome (selfing). (For animals the mate is a partner they meet; the word is the same.)
+4. A newborn's Genome comes from a **mother** and, where one exists, a **mate**: a living member of the mother's Species within `mate_range` of her. Each Dial is taken from the mother or the mate, at even odds, Dial by Dial (O45). With no mate in range, the newborn takes the mother's Genome (selfing). (For animals the mate is a partner they meet; the word is the same.)
 5. Organisms of different Species never mate. That is what a split means (D2): once apart, two Species can no longer cross-pollinate (plants) or interbreed (animals).
-6. **Mutation** runs only in an Epoch that evolves (the Greening, later the Wilding; epochs R6): each Dial of each newborn changes, with chance `mutation_rate`, by a random amount from a normal spread of width `mutation_size`, and is clamped to 0..1. In the Present a newborn is the mean of its parents with no Mutation.
+6. **Mutation** runs only in an Epoch that evolves (the Greening, later the Wilding; epochs R6): each Dial of each newborn changes, with chance `mutation_rate`, by a random amount from a normal spread of width `mutation_size`, and is clamped to 0..1. In the Present a newborn takes its parents' Dials (R4) with no Mutation.
 
 ### Species
 

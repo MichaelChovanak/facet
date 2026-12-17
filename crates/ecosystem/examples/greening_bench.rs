@@ -29,4 +29,7 @@ fn main() {
         println!("  {name:<16} {:.0} ms a Year", s / years as f32 * 1000.0);
     }
     println!("  {:<16} {:.0} ms a Year", "soil", soil_s / years as f32 * 1000.0);
+    for sp in flora.book.alive() {
+        println!("  {:<22} {:>7} members, gap {:.3}", sp.name, sp.members, sp.gap);
+    }
 }

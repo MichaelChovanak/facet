@@ -276,7 +276,7 @@ pub fn load(path: &Path) -> Option<(Ground, Flora, GreeningReport)> {
         let look = get_f32s(&mut r, u[3] as usize).ok()?;
         let centre = get_f32s(&mut r, u[3] as usize).ok()?;
         let opt = |v: u32| (v != u32::MAX).then_some(v);
-        book.species.push(Species { id, name: String::from_utf8(name).ok()?, kind: kind[0], parent: opt(u[0]), born_year: u[1], died_year: opt(u[2]), look, centre, members: 0 });
+        book.species.push(Species { id, name: String::from_utf8(name).ok()?, kind: kind[0], parent: opt(u[0]), born_year: u[1], died_year: opt(u[2]), look, centre, members: 0, gap: 0.0 });
     }
     flora.book = book;
     let h = get_u32s(&mut r, 5).ok()?;
@@ -335,12 +335,13 @@ pub fn describe(report: &GreeningReport, flora: &Flora, out: &mut String) {
     let every = (report.years as usize / 10).max(1);
     let line: Vec<String> = report.species.iter().enumerate().filter(|(i, _)| (i + 1) % every == 0).map(|(i, n)| format!("{}:{}", i + 1, n)).collect();
     let _ = writeln!(out, "  Species alive by Year: {}", line.join(" "));
-    let _ = writeln!(out, "  Species ({} ever, {} alive):", flora.book.species.len(), flora.book.alive().count());
+    let born = flora.book.alive().filter(|s| s.parent.is_some()).count();
+    let _ = writeln!(out, "  Species ({} ever, {} alive: {} founders, {born} born by Mutation):", flora.book.species.len(), flora.book.alive().count(), flora.book.alive().count() - born);
     for s in &flora.book.species {
         let parent = s.parent.and_then(|p| flora.book.get(p)).map(|p| format!(", from {} in Year {}", p.name, s.born_year)).unwrap_or_default();
         let end = s.died_year.map(|y| format!("died out in Year {y}")).unwrap_or_else(|| format!("{} alive", s.members));
         let dials: Vec<String> = s.centre.iter().map(|v| format!("{v:.2}")).collect();
-        let _ = writeln!(out, "    {:<22} {:<9} {end}{parent}; Dials [{}]", s.name, Form::from_u8(s.kind).name(), dials.join(" "));
+        let _ = writeln!(out, "    {:<22} {:<9} {end}{parent}; Dials [{}], gap {:.3}", s.name, Form::from_u8(s.kind).name(), dials.join(" "), s.gap);
     }
 }
 

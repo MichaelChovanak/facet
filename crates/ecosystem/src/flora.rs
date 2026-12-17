@@ -272,24 +272,28 @@ impl Flora {
         self.root.get(c).filter(|i| **i != NONE).map(|i| &self.plants[*i as usize])
     }
 
-    /// Flora R22: the founders of every Form on a bare map, then the canopy.
+    /// Flora R22 (D14): the founders on a bare map, then the canopy. Each
+    /// authored variant of each Form is its own founder Species, and its
+    /// founders carry its Dial vector plus a spread up to `founder_spread`.
     pub fn found(&mut self, g: &mut Ground, t: &Tuning) {
         let f = &t.greening.flora;
         for form in Form::ALL {
             let row = *t.greening.form(form);
-            let species = self.book.add(self.seed, form as u8, form.word(), None, self.year, vec![0.5; PLANT_DIALS]);
-            for _ in 0..f.founders_per_form {
-                let dials: PlantGenome = std::array::from_fn(|_| (0.5 + self.rng.range(-f.founder_spread, f.founder_spread)).clamp(0.0, 1.0));
-                let tr = traits(&row, &dials, t);
-                for _ in 0..f.founder_tries.max(1) {
-                    let c = self.rng.below(g.len());
-                    if !habitable(g, c) || (form.woody() && self.root[c] != NONE) || (!form.woody() && self.sward_species[c] != NONE) {
-                        continue;
-                    }
-                    let v = self.seedling_vigor(g, c, form, &row, &tr, t).0;
-                    if v >= f.founder_vigor {
-                        self.sprout(c, form, species, dials, v, t);
-                        break;
+            for variant in t.greening.variants(form) {
+                let species = self.book.add(self.seed, form as u8, form.word(), None, self.year, variant.to_vec());
+                for _ in 0..f.founders_per_variant {
+                    let dials: PlantGenome = std::array::from_fn(|i| (variant[i] + self.rng.range(-f.founder_spread, f.founder_spread)).clamp(0.0, 1.0));
+                    let tr = traits(&row, &dials, t);
+                    for _ in 0..f.founder_tries.max(1) {
+                        let c = self.rng.below(g.len());
+                        if !habitable(g, c) || (form.woody() && self.root[c] != NONE) || (!form.woody() && self.sward_species[c] != NONE) {
+                            continue;
+                        }
+                        let v = self.seedling_vigor(g, c, form, &row, &tr, t).0;
+                        if v >= f.founder_vigor {
+                            self.sprout(c, form, species, dials, v, t);
+                            break;
+                        }
                     }
                 }
             }
@@ -848,6 +852,7 @@ impl Flora {
             };
             let genomes: Vec<PlantGenome> = idx.iter().map(|&i| if form.woody() { self.plants[i].dials } else { self.sward_dials[i] }).collect();
             self.book.species[id as usize].centre = genome::centre(genomes.iter().copied()).to_vec();
+            self.book.species[id as usize].gap = genome::two_means(&genomes, gt.split_rounds).1;
             if !self.evolve {
                 continue;
             }

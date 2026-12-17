@@ -29,7 +29,7 @@
 - **Placeholder OK:** leaf, grass and bloom colours; Shrubs drawn as small broadleaves; grass as surface colour only.
 - **Acceptance checks** (`--living-check-flora` on seeds 7, 11 and 23):
   - [ ] Same seed, same plants, byte for byte.
-  - [ ] At least `min_species_target` Species alive after 300 Years on each seed.
+  - [ ] At least `min_species_target` Species alive after 300 Years on each seed, and at least `min_born_species` of them born by Mutation (O44).
   - [ ] No Species covers more than half the land.
   - [ ] 300 Years of the Greening run within `headless_target`.
   - [ ] Every Form still has living plants after 300 Years.
