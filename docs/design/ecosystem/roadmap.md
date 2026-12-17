@@ -46,4 +46,7 @@
 
 ## Later slices
 
+The creature layers after soil life, and their order, are proposed in the [life plan](life-plan.md).
+
+
 - **Slice 3:** interaction: the observer becomes a player (parked).

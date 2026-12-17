@@ -1,6 +1,6 @@
 # Fauna: soil life
 
-*Reworked 2026-12-17 from Michael's steer: start with one small, brainless creature that holds the rest of the ecosystem up, like springtails or nematodes eating leaf litter, before anything that grazes or hunts. Written by Claude for his review; nothing here is built. Rules rest on the picks in [decisions](../decisions.md#fauna-questions-for-michael) F1 to F8, provisional until he answers. Rules are numbered (`fauna R3`). Capitalized terms are in the [glossary](../glossary.md). Numbers are tuning names from [tuning](../tuning.md).*
+*Reworked 2026-12-17 from Michael's steer: start with one small, brainless creature that holds the rest of the ecosystem up, like springtails or nematodes eating leaf litter, before anything that grazes or hunts. Written by Claude for his review; nothing here is built. Rules rest on the picks in [decisions](../decisions.md#fauna-questions-for-michael) F2, F3 and F5 to F8, provisional until he answers; D13 settled the rest. Rules are numbered (`fauna R3`). Capitalized terms are in the [glossary](../glossary.md). Numbers are tuning names from [tuning](../tuning.md).*
 
 **Owns:** the Decomposers: where they live, what they eat, how they grow, spread and die, and what they do to the Ground.
 **Serves pillars:** 1 (from the ground up: they live where the Litter, water and warmth let them), 3 (headless), 4 (they show).
@@ -16,7 +16,7 @@ It has no brain and no behaviour. It is not even simulated as individuals: a Col
 
 ### What it is
 
-1. A **Decomposer** is one kind of soil creature (F1: a tiny slime, from facet's slime). Every Column of the Living map holds a **Colony**: its Decomposer biomass, in g per m², from 0 to `colony_max`.
+1. A **Decomposer** is a tiny slime (D13: there are no bacteria in this world, so slimes do the rotting). It is drawn from facet's slime. Every Column of the Living map holds a **Colony**: its Decomposer biomass, in g per m², from 0 to `colony_max`.
 2. Slice 1b has one species and no Dials: it does not evolve yet (F2). Dials and splitting come in a later step, by the [Genome](genome.md) rules.
 
 ### Living
@@ -36,7 +36,7 @@ It has no brain and no behaviour. It is not even simulated as individuals: a Col
 
 ### What it does to the Ground
 
-12. **Litter decay is mostly theirs** (F4): Ground R14's Litter to Humus rate becomes an abiotic rate, `litter_decay_bare`, much slower than today's `litter_to_humus`, and runs everywhere; the Decomposers' eating (R4, R5) comes on top. So the same Litter is Humus within a few Years in a wet, warm, colonized forest, and lies for decades on a cold, dry or uncolonized slope.
+12. **Litter decay is theirs** (D13): with no bacteria, Ground R14's Litter to Humus rate becomes `litter_decay_bare`, only the slow crumbling of dry Litter, and runs everywhere; the Decomposers' eating (R4, R5) comes on top. So the same Litter is Humus within a few Years in a wet, warm, colonized forest, and lies for decades on a cold, dry or uncolonized slope.
 13. They change nothing else: not Topsoil, Cover, Shade or the ground's height.
 
 ### In the Epochs

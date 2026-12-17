@@ -46,6 +46,8 @@
 | Herds of grazers and hunters per Range, Camouflage as the first trait | Claude's first fauna draft | Parked by Michael: start smaller and work up | Parking lot |
 | Start fauna with one basic, brainless keystone creature, like springtails eating leaf litter, nematodes, or slimes | Michael | Merged: the Decomposer | [Fauna](systems/fauna.md) |
 | Rivers carry soil life downstream | Claude | Merged | [Fauna R10](systems/fauna.md#spreading) |
+| No bacteria: slimes are the native detritivore and keystone | Michael (D13) | Merged | [Fauna](systems/fauna.md), [Life plan](life-plan.md) |
+| A plan of the other creature types, layer by layer from the slime | Michael | Proposed | [Life plan](life-plan.md) |
 
 ## Parking lot
 

@@ -79,7 +79,7 @@
 | `drift_share` | 0.05 | of a Colony per Year | 0 to 0.3 | rivers seed further | Fauna R10 |
 | `founder_colonies`, `founder_colony` | 20, 5 | Columns, g per m² | 1 to 200, 0.5 to 50 | faster colonization | Fauna R11 |
 | `decay_check_years` | 5 | Years | | | Slice 1b check |
-| `litter_decay_bare` | 0.03 | per Year | 0 to 0.3 | more decay with no Decomposers | Fauna R12 (replaces `litter_to_humus` in Ground R14, F4) |
+| `litter_decay_bare` | 0.01 | per Year | 0 to 0.05 | more crumbling with no slimes | Fauna R12 (replaces `litter_to_humus` in Ground R14, D13: no bacteria) |
 | `decomposer_draw_range` | 40 | m | 10 to 120 | more slimes drawn, slower | Fauna R16 |
 | `colony_per_slime`, `slimes_per_column` | 2, 8 | g per m², slimes | | more slimes drawn | Fauna R16 |
 

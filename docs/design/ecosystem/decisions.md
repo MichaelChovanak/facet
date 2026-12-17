@@ -27,14 +27,12 @@
 
 ## Fauna questions for Michael
 
-*Raised 2026-12-17 while reworking [Fauna](systems/fauna.md) around one basic Decomposer, on Michael's steer (start with a brainless keystone creature, like springtails eating leaf litter). Answer by letter; until then the spec is written on Claude's pick. The herd-and-hunter draft that came before is parked in [ideas](ideas.md#parking-lot).*
+*Raised 2026-12-17 while reworking [Fauna](systems/fauna.md) around one basic Decomposer, on Michael's steer (start with a brainless keystone creature, like springtails eating leaf litter). Answer by letter; until then the spec is written on Claude's pick. F1 and F4 are decided (D13). The herd-and-hunter draft that came before is parked in [ideas](ideas.md#parking-lot).*
 
 | # | Question | Options | Pick | Why the pick |
 |---|---|---|---|---|
-| F1 | What is the first creature? | A: a tiny slime (facet's slime, no real-world limits). B: a springtail- or nematode-like bug (new body, real-world feel) | A | facet already draws slimes; a slime is free to be whatever the rules need |
 | F2 | Does it evolve yet? | A: one species, no Dials. B: Dials now (dryness and cold tolerance, shown as colour), splitting by the Genome | A | Prove the keystone loop first; Dials are the next step |
 | F3 | When is it built? | A: now, as slice 1b on slice 0's map, fed by the test Litter brush and a seed key, then hooked to Flora's Litter. B: after flora is built | A | Its only input is Litter, which slice 0 already has; it can't block flora |
-| F4 | Is Litter decay mostly the Decomposers' doing? | A: yes, `litter_to_humus` becomes a slow abiotic `litter_decay_bare` and Decomposers add the rest. B: keep `litter_to_humus` and add theirs on top | A | Makes them a real keystone: without them Litter piles up and burns. The slice 0 check "Litter becomes Humus over 50 Years" then runs with a seeded Colony |
 | F5 | Do they eat Carcasses? | A: later, when something dies that leaves one. B: now | A | Nothing leaves a Carcass yet |
 | F6 | Does fire kill them? | A: no, it only burns their food. B: yes | A | They live in the soil |
 | F7 | What comes after them? | A: decide after Michael watches slice 1b; candidates are a brainless creature that eats Decomposers, or one that eats live plants. B: go back to the herd draft | A | Michael's order: work up from the simplest |
@@ -70,4 +68,5 @@
 | D10 | Erosion slows to a crawl once life starts (Greening) and stops in the Present | 2026-12-17 | Michael | |
 | D11 | Simulate in Epochs on their own timescales; each settled Epoch is frozen and taken as given by the next | 2026-12-17 | Michael | Performance, and tuning one stage without redoing earlier ones |
 | D9 | Order: Ground first, then flora, then more complex life | 2026-12-17 | Michael | His note with the answers |
+| D13 | There are no bacteria in this world: slimes are the native detritivore and the keystone species. Litter barely rots without them (fauna R12, so F1 and F4 are settled: a tiny slime, and decay is theirs) | 2026-12-17 | Michael | Start fauna with one basic creature that holds the ecosystem up, then work up |
 | D12 | No noise caves: `Hills` is solid to the bottom, in every game (Dungeon Core, Living); Survivors' valley never had any | 2026-12-17 | Michael | The worm tunnels looked random and the Ground's water and erosion never saw them. Caves may come back from the simulation (O18) |
