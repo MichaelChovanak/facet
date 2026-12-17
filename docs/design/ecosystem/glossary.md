@@ -30,9 +30,6 @@
 | Dial | One heritable value of a Form with a visible effect and a cost |
 | Species | Plants that can cross-pollinate; a lineage that drifts past `species_distance` splits off (D2) |
 | Region | A patch of the map simulated coarsely when no one is near (D5) |
-| Animal Form | How a kind of animal is built and what it eats: Grazer (eats plants) or Hunter (eats Grazers), from facet's beast bodies ([Fauna](systems/fauna.md)) |
-| Herd | The animals of one species in one Range: a count and their mean Dials |
-| Range | A `range_size` square of the Living map that animals live in |
-| Drinkable | A Range with water near enough, or plants wet enough, for animals to live in |
-| Carcass | What a Hunter leaves of a kill; becomes Litter |
-| Camouflage | How closely an animal's Coat matches the color of where it lives |
+| Decomposer | The first creature: a tiny brainless slime that lives in the Litter, eats it and leaves Humus ([Fauna](systems/fauna.md)) |
+| Colony | The amount of Decomposers in one Column, g per m² |
+| Activity | How awake a Colony is, 0 to 1, from its Column's Moisture and Warmth |

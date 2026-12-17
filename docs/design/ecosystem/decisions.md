@@ -27,24 +27,18 @@
 
 ## Fauna questions for Michael
 
-*Raised 2026-12-17 while drafting [Fauna](systems/fauna.md). Answer by letter; until then the spec is written on Claude's pick, which is provisional. None blocks slice 1.*
+*Raised 2026-12-17 while reworking [Fauna](systems/fauna.md) around one basic Decomposer, on Michael's steer (start with a brainless keystone creature, like springtails eating leaf litter). Answer by letter; until then the spec is written on Claude's pick. The herd-and-hunter draft that came before is parked in [ideas](ideas.md#parking-lot).*
 
 | # | Question | Options | Pick | Why the pick |
 |---|---|---|---|---|
-| F1 | How are animals simulated over centuries? | A: Herds (a count and mean Dials per species per Range, `range_size`); individuals drawn only near the observer. B: every animal an agent everywhere | A | Headless speed (D4): millions of agents over centuries are too slow; the same trade as Columns (C8). Animal-level detail exists where you can see it |
-| F2 | Which Forms in the first fauna slice? | A: Grazer (boar body) and Hunter (wolf body). B: also the rat, toad and bat bodies | A | The fewest that make a food chain; each extra Form is a niche to tune |
-| F3 | Is diet fixed by Form, or a Dial that can evolve (omnivores)? | A: fixed. B: a Diet Dial | A | Keeps trophic levels readable; a Diet Dial is the obvious next Dial |
-| F4 | Do plants evolve against grazing (thorns, poison)? | A: no, flora stays frozen in the Wilding (epochs R2). B: the Wilding also mutates plants (co-evolution). C: the Greening fakes a grazing pressure | A | Keeps D11's freezing; plant defences stay in the parking lot |
-| F5 | Does D2 (species split by drift past a distance) apply to animals? | A: yes, with its own `animal_species_distance`. B: animals don't split | A | Pillar 2, and Rivers and ridges splitting Herds makes splits you can explain |
-| F6 | How does the Wilding start? | A: `founder_herds` Herds of each Form with middle Dials, Hunters after `hunter_delay`. B: animals walk in from the map edge | A | Mirrors flora's founders |
-| F7 | Is there a carrying capacity number? | A: no, it is the plants' regrowth. B: a cap per Range | A | Lotka-Volterra cycles emerge from eating and starving; a cap hides crashes |
-| F8 | Sexes and mates? | A: half of every Herd is female, no pairing. B: individual mates | A | No individuals in the sim (F1) |
-| F9 | Do animals trample (paths, less Cover)? | A: no. B: yes, Cover drops with traffic | A | Ground heights are frozen in the Wilding and the Present (D10); paths are a nice later touch |
-| F10 | A Form dies out in the Wilding | A: flag the run. B: reseed founders | A | Like `min_species_target` for flora: a dead world is a bug in the rules (vision) |
-| F11 | Seasons for animals: winter hunger, migration? | A: only the birth Season; food follows Flora's seasons. B: seasonal migration | A | Seasonal rain is still open in Ground |
-| O32 | The Genome (genome R1, R4, R8) is per organism, but fauna keeps Herds, not animals (F1). How do mating, Mutation and splitting apply? | Treat each Herd as an organism weighted by its count; keep a Dial spread per Herd as well | Herd as organism | Mates are same-species Herds within `mate_range`, weighted by adults; Mutation moves a birth cohort's mean by `animal_mutation` / √births; two-means splitting runs over Herds weighted by count (fauna R18) |
-| O33 | Flora's Patch splits leaf only at `graze_height` (2 m), so Reach can't see above it | Reach capped at `graze_height`; Patch gives more height bins | Capped | Reach runs 0.5 m to `graze_height` and reaches that share of woody leaf under it; Swards always in reach (fauna R2, R7) |
-| F12 | How long is the Wilding's Step? | A: 1 Season. B: 1 Year | A | Grazing and regrowth swing within a Year; a Year averages crashes away |
+| F1 | What is the first creature? | A: a tiny slime (facet's slime, no real-world limits). B: a springtail- or nematode-like bug (new body, real-world feel) | A | facet already draws slimes; a slime is free to be whatever the rules need |
+| F2 | Does it evolve yet? | A: one species, no Dials. B: Dials now (dryness and cold tolerance, shown as colour), splitting by the Genome | A | Prove the keystone loop first; Dials are the next step |
+| F3 | When is it built? | A: now, as slice 1b on slice 0's map, fed by the test Litter brush and a seed key, then hooked to Flora's Litter. B: after flora is built | A | Its only input is Litter, which slice 0 already has; it can't block flora |
+| F4 | Is Litter decay mostly the Decomposers' doing? | A: yes, `litter_to_humus` becomes a slow abiotic `litter_decay_bare` and Decomposers add the rest. B: keep `litter_to_humus` and add theirs on top | A | Makes them a real keystone: without them Litter piles up and burns. The slice 0 check "Litter becomes Humus over 50 Years" then runs with a seeded Colony |
+| F5 | Do they eat Carcasses? | A: later, when something dies that leaves one. B: now | A | Nothing leaves a Carcass yet |
+| F6 | Does fire kill them? | A: no, it only burns their food. B: yes | A | They live in the soil |
+| F7 | What comes after them? | A: decide after Michael watches slice 1b; candidates are a brainless creature that eats Decomposers, or one that eats live plants. B: go back to the herd draft | A | Michael's order: work up from the simplest |
+| F8 | Individuals or a field? | A: a Colony amount per Column, drawn as slimes near the observer. B: individual creatures | A | Millions of tiny creatures over centuries need a field; individuals are only drawn |
 
 ## Provisional calls by Claude
 

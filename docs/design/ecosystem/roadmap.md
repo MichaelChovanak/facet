@@ -29,22 +29,20 @@
 - **Acceptance checks (outline):** at least `min_species_target` species alive after 300 Years on 3 seeds; no species covers more than half the land; the run meets `headless_target`.
 - **Playtest question:** Flying over it, does it feel like a real, varied forest, and can you tell why each place grew what it did?
 
-## Slice 2: the Wilding (draft, not ready to build)
+## Slice 1b: soil life (draft, not ready to build)
 
-*Riskiest question: do herds and hunters settle into a living balance on the plants slice 1 grows, and split into species you can see?* Spec: [Fauna](systems/fauna.md), on Claude's picks F1 to F12 until Michael answers them. Needs slice 1 built and its playtest answered (D9).
+*Riskiest question: does one dumb creature, eating Litter, visibly hold the forest floor up?* Spec: [Fauna](systems/fauna.md), on Claude's picks F1 to F8 until Michael answers. Buildable on slice 0 (F3); hooked to Flora's Litter once slice 1 lands.
 
-- **Playable goal:** after the Greening, the Wilding starts a few founder Herds of Grazers, then Hunters, runs until Settled, and the Present opens with herds grazing by water, hunters near them, and animal species that split off along the way.
-- **Builds:** Fauna R1 to R21; the Wilding Epoch and its Snapshot; animal Dials in the Genome; Herds drawn as animals near the observer; animal overlays and inspect; the `--living-shape` viewer gains a `wilding/` page.
+- **Playable goal:** on slice 0's map, seed a Colony and drop Litter with the brush: the Colony creeps toward it, the Litter turns into Humus where the ground is wet and warm, and lies where it is dry, cold or uncolonized. With slice 1, the Greening's forests build dark floors where Decomposers have arrived.
+- **Builds:** Fauna R1 to R17; Ground R14 split into abiotic decay and Decomposers (F4); Colony and decay overlays, inspect, the seed key; Colony maps in the `--living-shape` viewer; tiny slimes drawn near the observer.
 - **Acceptance checks (draft):**
-  - Same seed, same Herds, byte for byte.
-  - After the Wilding on 3 seeds, both Forms are alive, and at least `min_animal_species_target` animal species.
-  - Grazers and Hunters both rise and fall at least once in the Wilding (no flat line, no runaway).
-  - Every Herd's Range is Drinkable, and herd density is higher where edible plant mass is.
-  - In Ranges with dark ground and plants, Grazers' mean Coat is darker than in pale Ranges, by a clear margin after the Wilding.
-  - The Wilding runs within `wilding_target` headless.
-  - In the Present, no species dies out on its own over 100 Years.
-  - A run with only a Present value changed reuses the Wilding Snapshot.
-- **Playtest question (Michael):** flying over it, do the animals feel like they belong where they are, and can you tell two related species apart and guess why they split?
+  - Same seed, same Colonies, byte for byte.
+  - A Column with a full Colony and wet, warm ground turns 5 cm of Litter into Humus within `decay_check_years` (5) Years; with no Colony it keeps most of it after 50 Years.
+  - A Colony at 0 Moisture or below `active_warmth_min` eats nothing and survives a year at `dormant_upkeep`.
+  - A Colony seeded at one edge of a Litter patch reaches the far side, about one Column a Year.
+  - A Colony on a River seeds Columns downstream first.
+  - The Colony adds under 10% to the Present's time per Season on the Living map.
+- **Playtest question (Michael):** watching a Colony eat its way across the brushed Litter, and flying over the result, does it read as the living thing that makes the forest floor, and what simple creature should come next?
 
 ## Later slices
 

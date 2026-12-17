@@ -15,8 +15,8 @@
 | [Systems](systems/AGENTS.md) | 4 Systems | [Ground](systems/ground.md) and [Epochs](systems/epochs.md) specced; [Fauna](systems/fauna.md) drafted for review; Flora and the rest scoped |
 | [Tuning](tuning.md) | 4 Numbers | Rough Ground values, in `assets/ecosystem/tuning.ron`; two changed and ten provisional ones added while building slice 0 |
 | `content.md` | 5 Content | Not started: plant forms come with the Flora spec |
-| [Roadmap](roadmap.md) | 6 Slices | Slice 0 (Ground and the Shaping) built, awaiting Michael's playtest; slice 1 (bare to forest) outlined; slice 2 (the Wilding) drafted |
-| [Decisions](decisions.md) | All | open questions from building slice 0, each running on its fallback; fauna questions F1 to F12 for Michael; decided ones |
+| [Roadmap](roadmap.md) | 6 Slices | Slice 0 (Ground and the Shaping) built, awaiting Michael's playtest; slice 1 (bare to forest) outlined; slice 1b (soil life) drafted |
+| [Decisions](decisions.md) | All | open questions from building slice 0, each running on its fallback; fauna questions F1 to F8 for Michael; decided ones |
 | [Glossary](glossary.md) | 4 Terms | Current |
 
 Next: Michael's slice 0 playtest (`--living`, and `--living-shape` to judge each Epoch) and the open questions in decisions; meanwhile the Flora and Genome specs (the Greening and the Present) get written.

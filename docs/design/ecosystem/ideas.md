@@ -39,22 +39,20 @@
 | Stop tree and most creature evolution once a variety exists | Michael | Merged: the Present has no evolution | [Epochs R6](systems/epochs.md#rules) |
 | Continuous tectonic plates | Michael | Parked: the Landform Epoch uses `Hills` for now | Parking lot |
 
-## Triaged 2026-12-17 (fauna draft)
+## Triaged 2026-12-17 (fauna)
 
 | Idea | Source | Outcome | Where |
 |---|---|---|---|
-| Fauna: grazers on the plants, then predators | Parking lot | Drafted as slice 2, after flora | [Fauna](systems/fauna.md) |
-| Camouflage as the first evolving trait | Claude (parked earlier) | Merged as the Coat Dial | [Fauna R2, R12](systems/fauna.md#rules) |
-| Plants that evolve defences where grazing is heavy | Parking lot | Kept parked: the Wilding runs on frozen flora (F4) | Parking lot |
-| Animals walk to water: game trails to rivers and lakes | Claude | Merged | [Fauna R5](systems/fauna.md#where-animals-live) |
-| Rivers and ridges split herds, so species split by place | Claude | Merged | [Fauna R13](systems/fauna.md#moving) |
+| Herds of grazers and hunters per Range, Camouflage as the first trait | Claude's first fauna draft | Parked by Michael: start smaller and work up | Parking lot |
+| Start fauna with one basic, brainless keystone creature, like springtails eating leaf litter, nematodes, or slimes | Michael | Merged: the Decomposer | [Fauna](systems/fauna.md) |
+| Rivers carry soil life downstream | Claude | Merged | [Fauna R10](systems/fauna.md#spreading) |
 
 ## Parking lot
 
 - Tectonic plates as the Landform Epoch, replacing `Hills`.
 
 - The player as a selection pressure: hunting, chopping, planting change who breeds. Revisit when interaction starts.
-- Fauna: grazers on the plants, then predators; camouflage as their first visible trait. After slice 1.
+- Fauna, later steps: grazers on the plants, then predators; camouflage as their first visible trait. Claude's herd draft (Herds per 32 m Range, Grazer on the boar body, Hunter on the wolf body, Coat as camouflage) is in the history of facet PR #4. After soil life.
 - Plants that evolve defences (thorns, poison) where grazing is heavy. With fauna.
 - Seasons and weather as a selection pressure. After slice 1.
 - A naturalist's journal or species atlas that names and records what has evolved.
