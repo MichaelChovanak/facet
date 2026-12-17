@@ -1,0 +1,13 @@
+# Systems
+
+| System | Owns | Slice | Status |
+|---|---|---|---|
+| [Ground](ground.md) | Columns of soil Layers, rain, rivers, lakes, erosion, the Shaping, and the fields plants read (Moisture, Soil, Light, Warmth, Shade) | 0 | Specced |
+| [Epochs](epochs.md) | The World history as staged timescales (Landform, Shaping, Greening, Wilding, Present), each frozen when it settles; Snapshots | 0 | Specced |
+| Flora | A plant's life: Seed, Sprout, Age steps, Spread, competition for light and water, death, Litter; disturbance (C7) | 1 | Scoped |
+| Genome | Forms and Dials, inheritance with Mutation, cross-pollination range, species splitting (D2) | 1 | Scoped |
+| Regions | Full simulation near the observer, coarse counts and Dial averages elsewhere (D5) | 1 | Scoped |
+| Persistence | What of the living world is saved; pristine areas regenerate from the seed | 1 | Scoped |
+| Fauna | Grazers, then predators | after 1 | Parked |
+
+Facet code this touches: `generate` (a new `Living` generator writes voxels from the Ground's Columns), `palette` (new materials: Humus, Litter, Subsoil, Gravel, Mud), the demo's water (rivers and lakes need surfaces at their own heights), `trees` (growers become Forms; placement by noise is replaced inside the living map), `terrain` (re-rasterizing a chunk when a tree steps Age).

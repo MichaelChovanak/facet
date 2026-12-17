@@ -1,0 +1,48 @@
+# Tuning
+
+*Rough starting values. Code loads these from a reloadable data file.*
+
+| Name | Value | Unit | Range | Raising it... | Used by |
+|---|---|---|---|---|---|
+| `living_map_size` | 2048 | m | 512 to 8192 | bigger world, slower history | Ground R1 |
+| `cell_size` | 2 | m | 1 to 8 | coarser ground, faster | Ground R1 |
+| `soil_depth_flat` | 1.5 | m | 0.3 to 5 | deeper starting soil | Ground R2 |
+| `soil_slope_limit` | 35 | degrees | 15 to 50 | steeper slopes keep soil | Ground R2 |
+| `snow_line` | 70 | m | 30 to 150 | less snow | Ground R2 |
+| Layer table | Bedrock: fertility 0, capacity 0, erodibility 0.02. Subsoil: 0.2, 0.2, 0.5. Topsoil: 0.6, 0.35, 0.7. Humus: 1.0, 0.6, 0.6. Litter: 0.3, 0.4, 0.9. Sand: 0.1, 0.1, 1.0. Gravel: 0.05, 0.1, 0.4 | 0..1 each | | | Ground R3 |
+| `rain_mean` | 0.8 | m per Year | 0.2 to 3 | wetter world, more rivers | Ground R5 |
+| `rain_spread` | 0.4 | m per Year | 0 to 1 | stronger wet and dry sides | Ground R5 |
+| `stream_threshold` | 2000 | m³ per Year | 200 to 20000 | fewer streams | Ground R7 |
+| `river_threshold` | 50000 | m³ per Year | 5000 to 500000 | fewer rivers | Ground R7 |
+| `shore_range` | 8 | m | 2 to 30 | wider wet banks | Ground R9 |
+| `evaporation` | 0.4 | m per Year at 15 °C | 0 to 1.5 | drier world | Ground R10 |
+| `carry_rate` | 0.01 | | 0.001 to 0.1 | faster carving | Ground R11 |
+| `bedrock_erodibility` | 0.02 | | 0 to 0.1 | deeper gorges | Ground edge cases |
+| `talus_angle` | 38 | degrees | 25 to 50 | steeper loose slopes hold | Ground R12 |
+| `shaping_step` | 10 | Years | 1 to 100 | faster, coarser Shaping | Epochs R1 |
+| `shaping_years_max` | 5000 | Years | 500 to 50000 | more carving if it hasn't settled | Epochs R1 |
+| `shaping_settle` | 0.01 | m per century, mean | 0.001 to 0.1 | ends the Shaping sooner | Epochs R3 |
+| `greening_step` | 1 | Years | 0.25 to 5 | faster, coarser Greening | Epochs R1 |
+| `greening_years_max` | 1000 | Years | 100 to 10000 | more time to diversify | Epochs R1 |
+| `species_settle` | 2 | species per century | 0 to 10 | ends the Greening sooner | Epochs R3 |
+| `settle_window` | 20 | Steps | 5 to 100 | slower to call an Epoch settled | Epochs R3 |
+| `life_erosion_scale` | 0.05 | × | 0 to 1 | land changes more during the Greening | Epochs R1, D10 |
+| `litter_to_humus` | 0.3 | per Year | 0.05 to 0.8 | faster forest floor | Ground R14 |
+| `humus_to_topsoil` | 0.02 | per Year | 0.005 to 0.1 | faster deep soil | Ground R14 |
+| `cover_protection` | 0.9 | 0..1 | 0.5 to 1 | plants hold soil better | Ground R15 |
+| `sun_direction` | south, 45° up | direction | | moves shaded faces | Ground R17 |
+| `horizon_range` | 60 | m | 20 to 200 | darker deep valleys | Ground R17 |
+| `relight_change` | 0.5 | m | 0.1 to 2 | less relighting | Ground R17 |
+| `sea_warmth` | 18 | °C | 5 to 30 | warmer world | Ground R18 |
+| `lapse_rate` | 0.0065 | °C per m | 0.004 to 0.01 | colder peaks | Ground R18 |
+| `warmth_noise` | 1.5 | °C | 0 to 4 | more local variety | Ground R18 |
+| `min_layer` | 0.02 | m | 0.005 to 0.1 | fewer thin layers kept | Ground edge cases |
+| `remesh_budget` | 2 | chunks per frame | 1 to 8 | faster visible change, more stutter | Ground R21 |
+| `shaping_target` | 60 | s for the Shaping of the Living map, headless | 10 to 600 | | Slice 0 check |
+| `headless_target` | 30 | s for 300 Years of life on the Living map | 5 to 300 | | Slice 1 check |
+
+## Change log
+
+| Date | Name | From → to | Why |
+|---|---|---|---|
+| 2026-12-17 | `rain_mean` | 0.45 (0..1) → 0.8 m per Year | Water became a real quantity (D6, D7) |
