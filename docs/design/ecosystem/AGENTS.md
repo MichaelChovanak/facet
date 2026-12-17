@@ -13,12 +13,12 @@
 | [Ideas log](ideas.md) | 0 Capture | Michael's answers of 2026-12-17 triaged |
 | [Vision](vision.md) | 1 to 3 Seed, pillars, loops | Reworked for an observer, flora first, headless; pillars provisional |
 | [Systems](systems/AGENTS.md) | 4 Systems | [Ground](systems/ground.md) and [Epochs](systems/epochs.md) specced; Flora and the rest scoped |
-| [Tuning](tuning.md) | 4 Numbers | Rough Ground values |
+| [Tuning](tuning.md) | 4 Numbers | Rough Ground values, in `assets/ecosystem/tuning.ron`; two changed and ten provisional ones added while building slice 0 |
 | `content.md` | 5 Content | Not started: plant forms come with the Flora spec |
-| [Roadmap](roadmap.md) | 6 Slices | Slice 0 (Ground and the Shaping) ready to hand off; slice 1 (bare to forest) outlined |
-| [Decisions](decisions.md) | All | None open; 11 decided |
+| [Roadmap](roadmap.md) | 6 Slices | Slice 0 (Ground and the Shaping) built, awaiting Michael's playtest; slice 1 (bare to forest) outlined |
+| [Decisions](decisions.md) | All | 17 open from building slice 0, each running on its fallback; 11 decided |
 | [Glossary](glossary.md) | 4 Terms | Current |
 
-Next: slice 0 can be handed to a coding agent; meanwhile the Flora and Genome specs (the Greening and the Present) get written.
+Next: Michael's slice 0 playtest (`--living`, and `--living-shape` to judge each Epoch) and the open questions in decisions; meanwhile the Flora and Genome specs (the Greening and the Present) get written.
 
 Earlier research worth reading before the Flora and Fauna specs: the [Dungeon Core Zettelkasten map](https://github.com/MichaelChovanak/ai-research/blob/main/notes/zettelkasten/maps/20260408154500-dungeon-core-game-design.md), especially the minimal viable ecosystem rule set and the note on balance versus collapse in ecosystem simulators.

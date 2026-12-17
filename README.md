@@ -38,6 +38,8 @@ A flag the demo doesn't know gets a warning on stderr (the list is gathered from
   - `inventory`: items gathered from what you break, weapons, the hotbar (see below)
   - `creature`, `human`, `slime`, `lowpoly`: characters (see below)
   - `model`: Blender-made models (`assets/models/*.glb`) loaded flat-shaded, their bones found by name (see "Models" below)
+  - `living`: the living ecosystem in the world: the `Living` generator and `LivingPlugin` (see "Living ecosystem" below)
+- `crates/ecosystem`: the living ecosystem's simulation, a plain library with no rendering (see "Living ecosystem" below)
 - `crates/demo`: a sandbox game (hotbar and inventory screen in `inventory_ui`, HUD, water)
 
 ## Models
@@ -391,6 +393,63 @@ valley you get, and how long you last.
   the run's progress and frame times), `--march` (the bot walks too: up the
   middle of the valley, turning on what comes within 14 m, jumping when it
   gets nowhere, and leaving a fight where nothing lands for 6 s).
+
+## Living ecosystem
+
+The engine layer from `docs/design/ecosystem/` (start with its
+`HANDOFF.md`): a bounded Living map, 2 km square around the origin, whose
+ground is shaped by water before anything lives on it. Slice 0 builds the
+Ground, the Landform and the Shaping; plants (the Greening) come next.
+
+- `crates/ecosystem` simulates it with no Bevy dependency, deterministic
+  per seed. The Ground is a 2 m grid of Columns, each a stack of soil
+  Layers (Subsoil, Topsoil, Humus, Litter, Sand, Gravel, Snow) on Bedrock,
+  with its water, Flow, Moisture, Light and Warmth. The World history runs
+  in Epochs: the Landform fills the Columns from `Hills`; the Shaping runs
+  rain, runoff (priority-flood routing, so basins fill into flat Lakes),
+  erosion, deposition and slumping in 10-Year Steps until the ground
+  Settles, and is saved as a Snapshot (`target/living/`) reused while the
+  seed and the Landform and Shaping tuning stay the same; the Present then
+  runs Seasons of water and soil building on the frozen ground.
+- Every number is in `assets/ecosystem/tuning.ron`, named as in the
+  design's `tuning.md`. The game reloads it when it changes: Present values
+  apply at once, a Landform or Shaping value reshapes the world on a worker
+  thread and swaps it in.
+- `facet::living::Living` is the generator: inside the map, voxels come
+  from the Columns, each sample with the material of the Layer at its depth
+  (new materials `SUBSOIL`, `HUMUS`, `LITTER`, `GRAVEL`; Topsoil is `SOIL`,
+  Bedrock `STONE`), so a dig shows the Layers; outside it is `Hills`, and
+  the two blend over the map's last 64 m. `LivingPlugin` draws Rivers,
+  Streams and Lakes as water surfaces at their own heights, drapes a field
+  overlay over the ground, runs the Present on a worker thread and
+  regenerates chunks whose surface Layer changed.
+
+**Demo flags:** `--living` opens the observer world (no Core, raids or
+waves; the first run of a seed shapes it, about a minute and a half, then
+the Snapshot loads in a second). `--living-epoch landform|shaping|present`
+opens it on that Epoch's result (landform: unshaped). `--overlay NAME`
+starts with a field draped over the ground (moisture, soil-depth, light,
+warmth, flow, water, height, relief, shade, cover); `--living-speed S` sets
+Seasons per second (4); `--living-tuning PATH` reads another tuning file.
+Keys: **O** cycles the overlay, **U** describes the Column under the
+crosshair, **L** drops test Litter there (it turns into Humus over the
+Years), **[** and **]** slow and speed the Present, **Y** pauses it.
+
+Headless, with no window:
+
+```
+cargo run --release -- --living-shape out/ --seed 7   # every Epoch's maps, a timelapse, a report
+cargo run --release -- --living-check                 # the slice 0 acceptance checks on 3 seeds
+```
+
+`--living-shape DIR` writes `landform/`, `shaping/` and `present/` (a PNG
+of every field, north up, one pixel per Column, plus `change.png`: ground
+worn down in red, built up in blue), `shaping/frames/` (the Shaping as a
+timelapse, `--living-frames N`, 24), `report.txt`, and `index.html`, which
+lays the Epochs side by side to judge each one. `--living-years Y` runs
+the Present Y Years first (10); `--living-fresh` ignores the Snapshot.
+`--living-check` prints PASS or FAIL for each acceptance check of
+`docs/design/ecosystem/roadmap.md`.
 
 ## Repeatable and windowless runs
 

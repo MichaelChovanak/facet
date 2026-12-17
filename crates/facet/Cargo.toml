@@ -10,6 +10,8 @@ workspace = true
 [dependencies]
 bevy = { workspace = true }
 noise = "0.9"
+# The living ecosystem's simulation (no rendering; `living` draws it).
+ecosystem = { path = "../ecosystem" }
 # Settlement records: snapshots, saves, the journal, provider request and
 # response JSON (both already in the tree through Bevy).
 serde = { version = "1", features = ["derive"] }

@@ -2,10 +2,27 @@
 
 ## Open
 
-*None open for slice 0.*
+*Raised while building slice 0 (2026-12-17). Each is built with its fallback, which keeps the question open: change the answer here and in `assets/ecosystem/tuning.ron` (names marked provisional), not in code. The two questions already in [Ground](systems/ground.md#open) (seasonal rain, groundwater) run on their fallbacks too.*
 
 | # | Question | Options | Pick | Fallback | Blocks |
 |---|---|---|---|---|---|
+| O1 | How does running water erode? R11 names a pick-up and a capacity but not how they combine | Transport-limited (capacity caps the load); detachment-limited (pick-up regardless of load) | | Capacity = `carry_rate` × Flow × Slope; below it, water picks up the shortfall × the top Layer's Erodibility × (1 − Cover × `cover_protection`), Layer by Layer; above it, it drops the excess. So Cover cuts erosion by `cover_protection` on any Column the water reaches clean, but on a long slope water that picked up less upstream has capacity left lower down, and a fully covered slope loses more than 10% of a bare one | Feel of slice 1 (how much forests hold their soil) |
+| O2 | Snow is a Layer (R1, R2) but not in the Layer table | Add it to the table | | Fertility 0, capacity 0, erodibility 0.02 (like Bedrock was) | Nothing yet |
+| O3 | How the starting soil (R2) splits between Subsoil and Topsoil | A share; a fixed Topsoil depth | | `topsoil_share` 0.5 of it is Topsoil | Nothing |
+| O4 | How deep must pooled water be to count as a Lake? Without a floor, every 1 cm dip is one | A depth; an area | | `lake_min_depth` 0.25 m (one voxel; shallower can't be drawn) | Nothing |
+| O5 | How Light (R17) combines slope, sun and horizon | | | `light_direct_share` 0.5 of it is direct sun (the cosine to `sun_direction`, none if the horizon toward the sun is higher), the rest open sky (8 directions to `horizon_range`); north is -Z, so the sun is toward +Z | Flora's light competition (slice 1) |
+| O6 | How wide `warmth_noise`'s variety is | | | `warmth_noise_scale` 256 m features | Nothing |
+| O7 | How deep a Stream's or River's drawn water is (R7 says its surface is drawn) | From Flow; fixed | | `river_depth` 0.4 m above the bed | Nothing |
+| O8 | How the Living map meets today's world at its edge (D8) | A cliff; a blend | | The shaped ground blends smoothly back into `Hills` over `edge_blend` 64 m inside the edge | Nothing |
+| O9 | Is "in proportion to the drop" (R6) also how a River runs? It spreads water so much that no River forms | Proportional everywhere; channels keep their water | | Below `stream_threshold`, proportional to the drop; a Stream or River sends all its water down its steepest drop | Nothing |
+| O10 | Does runoff soak into the Columns it runs onto (R6)? | Yes; only rain soaks in | | Yes: arriving water tops a Column up to capacity before running on, so valleys are wetter | Nothing |
+| O11 | What "`evaporation` × Warmth factor" (R10) and the shore bonus (R9) are | | | Warmth factor = Warmth / 15 °C (none below 0 °C). Moisture near water rises linearly to 1 at the water's edge from 0 at `shore_range` | Nothing |
+| O12 | Which basins hold Lakes (R8)? A dry basin may never fill | Water balance per basin; every basin | | Every basin fills to its rim | Nothing |
+| O13 | What "Settled" measures for the Shaping (epochs R3): sediment that settles and lifts again never stops moving | Per-Step change; net change | | Net: mean height change over each `settle_window` Steps, per century | Nothing |
+| O14 | What sediment becomes where it drops (R11: "Topsoil, or Sand and Gravel on beaches and riverbeds") | | | Sand under the Sea, Gravel in a River's bed, Topsoil elsewhere (Lakes included) | Nothing |
+| O15 | Where sea level is | Hills' 0 m; the game's sea plane | | The game's sea plane, 1.2 m: below it is Sea, connected or not | Nothing |
+| O16 | `min_layer` merges thin Layers into the one below; does that apply to fresh Litter on top? | All Layers; all but the top | | All Layers (Ground edge cases): Litter under 2 cm merges into what's below it | Litter in slice 1 |
+| O17 | The Shaping takes about 100 s on the 2 km map on a 4-core machine, against `shaping_target` 60 s | Faster code; `shaping_step` 20; a smaller map | | Left as is: it runs once per seed and tuning (Snapshots) | Slice 0 check |
 
 ## Provisional calls by Claude
 
@@ -18,6 +35,8 @@
 | C4 | The simulation is a plain Rust library with no Bevy rendering dependency; the game reads its state | Pillar 3, and it lets `cargo test` and a CLI run centuries |
 | C5 | Slice 0 is Ground alone, even though the process says slice 0 is the fun test | Michael asked to start from the earth and water; slice 1 is the fun test. A lesson for the process: a foundation slice can come first when everything rests on it |
 | C6 | A World history is simulated before the world is opened; once open, time may run slower or pause (D4) | Michael's D4 answer |
+| C9 | The living world is its own `Gameplay::Living` mode (`--living`), with no Core, raids or waves (D1) | It's watched, not played (D3), and the Dungeon Core and Survivors games stay untouched |
+| C10 | Every Epoch can be looked at on its own: `--living-shape` writes each Epoch's field maps, a Shaping timelapse and a report into one HTML page; `--living-epoch` opens the game on the Landform's or the Shaping's result | Michael asked (2026-12-17) to judge each Epoch's quality and see which needs work |
 | C7 | Slice 1 includes two disturbances: treefall gaps (a big tree dies and leaves light) and fire in dry places | Real forests stay varied because of gaps; without them succession ends in one species |
 
 ## Decided

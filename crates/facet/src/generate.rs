@@ -36,9 +36,9 @@ pub struct Hills {
 }
 
 /// Caves are only carved this many meters below the surface.
-const CAVE_DEPTH: f32 = 40.0;
+pub(crate) const CAVE_DEPTH: f32 = 40.0;
 /// Thinnest cave roof (m) at full detail; coarser levels need 2.5 voxels.
-const MIN_ROOF: f32 = 1.0;
+pub(crate) const MIN_ROOF: f32 = 1.0;
 
 impl Hills {
     pub fn new(seed: u32) -> Self {
@@ -70,7 +70,7 @@ impl Hills {
     /// tunnel widens steeply by however much its roof falls short of `roof`,
     /// so a roof thinner than that is carved away (a clean cave mouth) and
     /// a thicker one keeps a clear surface.
-    fn density(&self, p: Vec3, h: f32, roof: f32, range: f32) -> f32 {
+    pub(crate) fn density(&self, p: Vec3, h: f32, roof: f32, range: f32) -> f32 {
         let depth = h - p.y;
         if depth <= -range || depth >= CAVE_DEPTH {
             return depth;
@@ -87,7 +87,7 @@ impl Hills {
         depth.min(cave)
     }
 
-    fn cave(&self, p: Vec3) -> f32 {
+    pub(crate) fn cave(&self, p: Vec3) -> f32 {
         let q = [p.x as f64 * 0.028, p.y as f64 * 0.04, p.z as f64 * 0.028];
         let a = self.cave_a.get(q) as f32;
         let b = self.cave_b.get(q) as f32;
@@ -160,7 +160,7 @@ impl Generator for Hills {
 }
 
 /// The material of the top few meters of a column whose surface is at `h`.
-fn surface_material(h: f32) -> MaterialId {
+pub(crate) fn surface_material(h: f32) -> MaterialId {
     if h < 2.5 {
         mat::SAND
     } else if h > 72.0 {

@@ -46,6 +46,8 @@ mod args;
 mod dungeon_ui;
 mod headless;
 mod inventory_ui;
+mod living_cli;
+mod living_ui;
 mod settlement;
 mod survivors_ui;
 
@@ -68,6 +70,10 @@ fn spawn_xz() -> Vec2 {
 
 fn main() {
     args::warn_unknown();
+    // --living-shape / --living-check: headless ecosystem runs, no window.
+    if living_cli::run() {
+        return;
+    }
     let seed = arg("--seed").unwrap_or(7);
     // --settlement: the settlement prototype instead of the Dungeon Core
     // game (see `settlement`); without it nothing below changes.
@@ -77,6 +83,11 @@ fn main() {
         settlement::headless::run(&settlement);
         return;
     }
+    // --living: the living ecosystem's observer world (see `living_ui`).
+    let (living, living_setup) = match living_ui::enabled().then(|| living_ui::prepare(seed)) {
+        Some((generator, setup)) => (Some(generator), Some(setup)),
+        None => (None, None),
+    };
     let mut app = App::new();
     // --bench SECS: fly straight ahead (streaming new terrain the whole
     // way), then print frame-time stats and quit.
@@ -124,12 +135,14 @@ fn main() {
         .set(assets));
     }
     app
-        .add_plugins(terrain_plugin(seed))
+        .add_plugins(terrain_plugin(seed, living))
         .init_resource::<Tool>()
         .add_plugins(inventory_ui::InventoryUiPlugin)
         .add_systems(Startup, (spawn_player, spawn_hud))
         .add_systems(PostStartup, spawn_models);
-    if settlement.enabled {
+    if let Some(setup) = living_setup {
+        app.add_plugins((facet::living::LivingPlugin::new(setup), living_ui::LivingUiPlugin)).add_systems(Startup, spawn_water);
+    } else if settlement.enabled {
         settlement::install(&mut app, &settlement);
     } else if survivors() {
         app.add_plugins(survivors_ui::SurvivorsUiPlugin);
@@ -153,8 +166,13 @@ fn main() {
 }
 
 /// Voxel size sets the facet scale: bigger voxels = bigger, flatter triangles.
-fn terrain_plugin(seed: u32) -> FacetPlugin {
-    let mut plugin = if let Some(n) = arg::<u32>("--specimens") {
+fn terrain_plugin(seed: u32, living: Option<facet::living::Living>) -> FacetPlugin {
+    let mut plugin = if let Some(generator) = living {
+        // The Living map: no trees until the Greening (slice 1) grows them.
+        let mut p = FacetPlugin::new(generator);
+        p.gameplay = facet::Gameplay::Living;
+        p
+    } else if let Some(n) = arg::<u32>("--specimens") {
         // --specimens N [--species broadleaf|pine|palm] [--age A] [--dist D]:
         // N trees of one species (seeds 1..=N, A years old) in a row on flat
         // ground, D m ahead of the spawn, for judging a tree design.
@@ -581,7 +599,7 @@ fn starting_kit() -> Inventory {
     }
     // The dungeon Core: yours to carry until you seat it (not in the
     // settlement or survivors, which have none).
-    if !settlement::enabled() && !survivors() {
+    if !settlement::enabled() && !survivors() && !living_ui::enabled() {
         inv.add(Item::Core, 1);
         inv.assign(HOTBAR - 1, Some(Item::Core));
     }

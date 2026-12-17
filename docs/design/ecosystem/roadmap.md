@@ -7,15 +7,15 @@
 - **Playable goal:** For any seed, a headless command runs the Shaping on the Living map and writes top-down maps (height before and after, Flow, rivers and lakes, Moisture, Soil depth, Light, Warmth). In the game, the Living map shows the shaped terrain, with rivers and lakes as water surfaces, soil Layers visible when you dig, and each field as an overlay. A test brush drops Litter to watch Humus build up over Years.
 - **Builds:** [Ground](systems/ground.md) R1 to R21 (R15 and R16 with faked Cover and Shade); [Epochs](systems/epochs.md) R1 to R7 for Landform, Shaping and the Present's water (no life yet); the `Living` generator; new materials; river and lake surfaces; overlays, Column inspect and PNG export.
 - **Placeholder OK:** overlay colors, flat water surfaces, no plants.
-- **Acceptance checks:**
-  - [ ] Same seed, same maps, byte for byte.
-  - [ ] After the Shaping on 3 seeds, every River reaches the Sea, a Lake or the map edge, without running uphill.
-  - [ ] Valley floors have deeper soil than the ridges above them, and river mouths have deposits.
-  - [ ] Digging a pit in a lowland shows Topsoil over Subsoil over Bedrock in different colors.
-  - [ ] Faked Litter becomes a Humus layer over 50 Years; faked Cover cuts erosion on a slope by about `cover_protection`.
-  - [ ] The Shaping runs within `shaping_target` headless, and ends Settled on the default seed.
-  - [ ] A second run with only a Present tuning value changed reuses the Shaping Snapshot.
-  - [ ] In the Present, ground heights don't change over 100 Years; rivers and lakes stay put.
+- **Acceptance checks** (2026-12-17, `--living-check` on seeds 7, 11 and 23):
+  - [x] Same seed, same maps, byte for byte.
+  - [x] After the Shaping on 3 seeds, every River reaches the Sea, a Lake or the map edge, without running uphill.
+  - [x] Valley floors have deeper soil than the ridges above them, and river mouths have deposits.
+  - [x] Digging a pit in a lowland shows Topsoil over Subsoil over Bedrock in different colors.
+  - [ ] Faked Litter becomes a Humus layer over 50 Years (passes); faked Cover cuts erosion on a slope by about `cover_protection` (per Column it does; over a whole covered map one Step's erosion drops 52%, see decisions O1).
+  - [ ] The Shaping runs within `shaping_target` headless, and ends Settled on the default seed (Settles after 2000 Years, but takes about 100 s on a 4-core machine; decisions O17).
+  - [x] A second run with only a Present tuning value changed reuses the Shaping Snapshot.
+  - [x] In the Present, ground heights don't change over 100 Years; rivers and lakes stay put.
 - **Tuning exposed:** every Ground name in `tuning.md`.
 - **Playtest question (Michael answers):** Flying over three shaped seeds, do the rivers, lakes and valleys look natural, and can you already picture where forest, meadow and bare rock should be?
 - **Not in this slice:** plants, groundwater, seasonal rain.

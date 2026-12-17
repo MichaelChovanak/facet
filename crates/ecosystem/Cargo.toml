@@ -1,0 +1,20 @@
+[package]
+name = "ecosystem"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The living ecosystem's simulation: Columns, water, erosion and Epochs, with no rendering (docs/design/ecosystem)."
+
+[lints]
+workspace = true
+
+# All of these are already in the tree through Bevy and facet.
+[dependencies]
+noise = "0.9"
+serde = { version = "1", features = ["derive"] }
+# The tuning file (assets/ecosystem/tuning.ron).
+ron = "0.12"
+# Field maps.
+png = "0.18"
+# Snapshots.
+flate2 = "1"

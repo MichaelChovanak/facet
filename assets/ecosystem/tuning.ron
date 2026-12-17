@@ -1,0 +1,86 @@
+// Living ecosystem tuning: every number in docs/design/ecosystem/tuning.md,
+// read by the `ecosystem` crate and reloaded by the game when this file
+// changes. Values are rough starting points for playtests.
+//
+// Each value sits in the section of the first Epoch it changes (epochs R4):
+// a Snapshot is keyed by its Epoch's section and every earlier one, so
+// editing `present` reuses the Shaping Snapshot, while editing `landform`
+// or `shaping` reruns the Shaping.
+//
+// Values marked "provisional" are not in the design yet: each is an open
+// question in decisions.md, and this is its fallback.
+(
+    landform: (
+        living_map_size: 2048.0, // m, a square centered on the world origin (Ground R1)
+        cell_size: 2.0, // m (Ground R1)
+        soil_depth_flat: 1.5, // m (Ground R2)
+        soil_slope_limit: 35.0, // degrees (Ground R2)
+        snow_line: 70.0, // m (Ground R2)
+        topsoil_share: 0.5, // provisional (O3): share of the starting soil that is Topsoil, the rest Subsoil
+    ),
+    shaping: (
+        // Ground R3. Snow is provisional (O2): it is not in the design's table.
+        layers: (
+            bedrock: (fertility: 0.0, capacity: 0.0, erodibility: 0.02),
+            subsoil: (fertility: 0.2, capacity: 0.2, erodibility: 0.5),
+            topsoil: (fertility: 0.6, capacity: 0.35, erodibility: 0.7),
+            humus: (fertility: 1.0, capacity: 0.6, erodibility: 0.6),
+            litter: (fertility: 0.3, capacity: 0.4, erodibility: 0.9),
+            sand: (fertility: 0.1, capacity: 0.1, erodibility: 1.0),
+            gravel: (fertility: 0.05, capacity: 0.1, erodibility: 0.4),
+            snow: (fertility: 0.0, capacity: 0.0, erodibility: 0.02),
+        ),
+        rain_mean: 0.8, // m per Year (Ground R5)
+        rain_spread: 0.4, // m per Year (Ground R5)
+        stream_threshold: 2000.0, // m3 per Year (Ground R7)
+        river_threshold: 10000.0, // m3 per Year (Ground R7); was 50000, see tuning.md's change log
+        lake_min_depth: 0.25, // m, provisional (O4): shallower pooled water is not a Lake
+        shore_range: 8.0, // m (Ground R9)
+        evaporation: 0.4, // m per Year at 15 C (Ground R10)
+        carry_rate: 0.01, // (Ground R11)
+        bedrock_erodibility: 0.002, // (Ground edge cases; the Layer table's Bedrock value is not used); was 0.02, see tuning.md's change log
+        talus_angle: 38.0, // degrees (Ground R12)
+        shaping_step: 10.0, // Years (Epochs R1)
+        shaping_years_max: 5000.0, // Years (Epochs R1)
+        shaping_settle: 0.01, // m per century, mean (Epochs R3)
+        settle_window: 20, // Steps (Epochs R3)
+        cover_protection: 0.9, // 0..1 (Ground R15)
+        sea_warmth: 18.0, // C (Ground R18)
+        lapse_rate: 0.0065, // C per m (Ground R18)
+        warmth_noise: 1.5, // C (Ground R18)
+        warmth_noise_scale: 256.0, // m, provisional (O6): size of warmth's local variety
+        min_layer: 0.02, // m (Ground edge cases)
+    ),
+    greening: (
+        greening_step: 1.0, // Years (Epochs R1)
+        greening_years_max: 1000.0, // Years (Epochs R1)
+        species_settle: 2.0, // species per century (Epochs R3)
+        life_erosion_scale: 0.05, // x (Epochs R1, D10)
+        litter_to_humus: 0.3, // per Year (Ground R14)
+        humus_to_topsoil: 0.02, // per Year (Ground R14)
+    ),
+    present: (
+        sun_azimuth: 180.0, // degrees clockwise from north (-Z): the sun is in the south (Ground R17)
+        sun_elevation: 45.0, // degrees (Ground R17)
+        horizon_range: 60.0, // m (Ground R17)
+        relight_change: 0.5, // m (Ground R17)
+        light_direct_share: 0.5, // provisional (O5): Light is this much direct sun, the rest open sky
+        remesh_budget: 2, // chunks per frame (Ground R21)
+        river_depth: 0.4, // m, provisional (O7): how deep a Stream or River's drawn water is
+        edge_blend: 64.0, // m, provisional (O8): the shaped ground blends back into Hills over this band
+        brush_litter: 0.1, // m, provisional (test brush): Litter dropped per use
+        brush_radius: 6.0, // m, provisional (test brush)
+        // Placeholder Layer colors (top, side), sRGB 0..1. Topsoil, Bedrock,
+        // Sand and Snow keep facet's soil, stone, sand and snow looks.
+        colors: (
+            subsoil: ((0.62, 0.50, 0.33), (0.70, 0.54, 0.34)),
+            humus: ((0.27, 0.22, 0.15), (0.24, 0.18, 0.12)),
+            litter: ((0.47, 0.36, 0.20), (0.40, 0.30, 0.18)),
+            gravel: ((0.62, 0.60, 0.55), (0.55, 0.53, 0.49)),
+        ),
+    ),
+    checks: (
+        shaping_target: 60.0, // s for the Shaping of the Living map, headless (slice 0)
+        headless_target: 30.0, // s for 300 Years of life on the Living map (slice 1)
+    ),
+)

@@ -57,6 +57,7 @@ pub mod goblin;
 pub mod human;
 pub mod hunt;
 pub mod inventory;
+pub mod living;
 pub mod lowpoly;
 pub mod mesher;
 pub mod model;
@@ -106,6 +107,9 @@ pub enum Gameplay {
     /// up from what you kill (`survivors`). Nothing is gathered from the
     /// world (building and crafting are idle, not gone).
     Survivors,
+    /// The living ecosystem's observer world (`living`): no Core, raids or
+    /// waves; add `living::LivingPlugin` yourself.
+    Living,
 }
 
 impl Gameplay {
@@ -171,6 +175,7 @@ impl Plugin for FacetPlugin {
             Gameplay::Survivors => {
                 app.add_plugins((raid::RaidPlugin, waves::WavesPlugin, survivors::SurvivorsPlugin));
             }
+            Gameplay::Living => {}
         }
     }
 }

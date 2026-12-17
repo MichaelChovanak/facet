@@ -1,0 +1,263 @@
+//! The living ecosystem's headless commands (no window):
+//!
+//! - `--living-shape DIR [--seed N] [--living-years Y] [--living-frames F]
+//!   [--living-fresh]`: run the World history for a seed and write what each
+//!   Epoch made, to judge them one by one: `DIR/landform/`, `DIR/shaping/`
+//!   and `DIR/present/` hold a PNG map of every field (and `change.png`,
+//!   the ground worn down or built up since the Landform);
+//!   `DIR/shaping/frames/` is the Shaping's timelapse (F frames, 24 by
+//!   default); `DIR/report.txt` has the numbers; `DIR/index.html` shows it
+//!   all side by side. The Present runs Y Years (10). The Shaping is
+//!   reused from its Snapshot (in `target/living`) unless `--living-fresh`.
+//!   `--living-tuning PATH` reads another tuning file (both commands).
+//! - `--living-check`: the slice 0 acceptance checks
+//!   (`docs/design/ecosystem/roadmap.md`) on seeds 7 (the default), 11 and
+//!   23, each printed PASS or FAIL with its numbers. Takes a few minutes.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
+
+use facet::living::{self, Living, ecosystem};
+use ecosystem::epochs::{self, Present};
+use ecosystem::maps::{self, Field, Scales};
+use ecosystem::{Ground, Kind, Tuning, WaterKind, stats};
+
+use crate::SEA_LEVEL;
+use crate::args::{arg, flag};
+
+/// The tuning file (`--living-tuning PATH`, or the shipped one), or the
+/// compiled-in defaults if it doesn't read.
+pub fn tuning() -> Tuning {
+    let path = arg::<String>("--living-tuning").map(PathBuf::from).unwrap_or_else(ecosystem::tuning::default_path);
+    Tuning::load(&path).unwrap_or_else(|e| {
+        eprintln!("living: {e}; using the shipped tuning");
+        Tuning::shipped()
+    })
+}
+
+/// Run whichever living command was asked for; false if none was.
+pub fn run() -> bool {
+    if let Some(dir) = arg::<String>("--living-shape") {
+        shape(Path::new(&dir));
+        true
+    } else if flag("--living-check") {
+        std::process::exit(if check() { 0 } else { 1 });
+    } else {
+        false
+    }
+}
+
+fn progress(step: u32, rate: f32, years: f32) {
+    if step.is_multiple_of(25) {
+        eprintln!("  Shaping: Step {step} ({years} Years), mean change {rate:.4} m per century");
+    }
+}
+
+fn shape(dir: &Path) {
+    let seed: u32 = arg("--seed").unwrap_or(7);
+    let years: u32 = arg("--living-years").unwrap_or(10);
+    let frames: u32 = arg("--living-frames").unwrap_or(24);
+    let t = tuning();
+    let cache = (!flag("--living-fresh")).then(living::default_cache);
+    std::fs::create_dir_all(dir.join("shaping/frames")).expect("output folder");
+    eprintln!("living: seed {seed}, Living map {} m at {} m Columns", t.landform.living_map_size, t.landform.cell_size);
+    let max_steps = (t.shaping.shaping_years_max / t.shaping.shaping_step).ceil() as u32;
+    let every = (max_steps / frames.max(1)).max(1);
+    let mut frame_files = Vec::new();
+    let mut scales: Option<Scales> = None;
+    let start = Instant::now();
+    let w = living::history(seed, &t, SEA_LEVEL, cache.as_deref(), |g, step, rate| {
+        progress(step, rate, step as f32 * t.shaping.shaping_step);
+        if step.is_multiple_of(every) {
+            let s = *scales.get_or_insert_with(|| Scales::for_run(g, &t));
+            let name = format!("shaping/frames/year-{:05}.png", (step as f32 * t.shaping.shaping_step) as u32);
+            maps::write_png(&dir.join(&name), g.n, g.n, &maps::render(g, Field::Relief, &s)).expect("frame");
+            frame_files.push(name);
+        }
+    });
+    eprintln!("living: history to the Present's start in {:.1} s{}", start.elapsed().as_secs_f32(), if w.reused { " (Shaping from its Snapshot)" } else { "" });
+    let s = Scales::for_run(&w.landform, &t);
+    let mut report = String::new();
+    let r = &w.report;
+    let _ = writeln!(report, "Living map, seed {seed}: {} m square, {} m Columns ({} x {})", t.landform.living_map_size, t.landform.cell_size, w.ground.n, w.ground.n);
+    let _ = writeln!(report, "Tuning: {}", arg::<String>("--living-tuning").map(PathBuf::from).unwrap_or_else(ecosystem::tuning::default_path).display());
+
+    // Landform.
+    let mut land = w.landform.clone();
+    epochs::derive(&mut land, &t, seed);
+    let first = dir.join("shaping/frames/year-00000.png");
+    maps::write_png(&first, land.n, land.n, &maps::render(&land, Field::Relief, &s)).expect("frame");
+    frame_files.insert(0, "shaping/frames/year-00000.png".into());
+    maps::write_epoch(&dir.join("landform"), &land, &s, None).expect("landform maps");
+    let _ = writeln!(report, "\nLandform (one pass of Hills; water run on it unshaped, for comparison):");
+    stats::summarize(&land, None).text(&mut report);
+
+    // Shaping.
+    let mut shaped = w.ground.clone();
+    epochs::derive(&mut shaped, &t, seed);
+    maps::write_epoch(&dir.join("shaping"), &shaped, &s, Some(&w.landform)).expect("shaping maps");
+    let _ = writeln!(
+        report,
+        "\nShaping: {} Steps, {} Years, {} in {:.1} s{} (target {} s)",
+        r.steps,
+        r.years,
+        if r.settled { "Settled" } else { "NOT settled (hit shaping_years_max)" },
+        r.seconds,
+        if w.reused { ", reused from its Snapshot" } else { "" },
+        t.checks.shaping_target
+    );
+    stats::summarize(&shaped, Some(&w.landform)).text(&mut report);
+    let _ = write!(report, "  mean change per Step (m per century), every {} Steps:", (r.rates.len() / 20).max(1));
+    for (k, v) in r.rates.iter().enumerate().step_by((r.rates.len() / 20).max(1)) {
+        let _ = write!(report, " {}:{v:.4}", k + 1);
+    }
+    let _ = writeln!(report);
+    let _ = write!(report, "  net mean change per settle_window of {} Steps (m per century):", t.shaping.settle_window);
+    for v in &r.window_rates {
+        let _ = write!(report, " {v:.4}");
+    }
+    let _ = writeln!(report, " (Settled under {})", t.shaping.shaping_settle);
+    match stats::rivers_reach_outlets(&shaped) {
+        Ok(n) => {
+            let _ = writeln!(report, "  every River reaches the Sea, a Lake or the edge ({n} River heads checked)");
+        }
+        Err(e) => {
+            let _ = writeln!(report, "  RIVER PROBLEM: {e}");
+        }
+    }
+
+    // Present.
+    let mut ground = w.ground;
+    let mut present = Present::new(&mut ground, &t, seed);
+    for _ in 0..years * epochs::SEASONS_PER_YEAR as u32 {
+        present.step(&mut ground, &t);
+    }
+    maps::write_epoch(&dir.join("present"), &ground, &s, Some(&w.landform)).expect("present maps");
+    let _ = writeln!(report, "\nPresent after {years} Years (water and soil only; heights frozen):");
+    stats::summarize(&ground, Some(&w.landform)).text(&mut report);
+
+    let _ = writeln!(report, "\nNot yet simulated: Greening (slice 1), Wilding (slice 2).");
+    std::fs::write(dir.join("report.txt"), &report).expect("report");
+    maps::write_viewer(dir, &["landform", "shaping", "present"], &frame_files, &report).expect("viewer");
+    print!("{report}");
+    println!("\nOpen {} to see every Epoch.", dir.join("index.html").display());
+}
+
+struct Checks {
+    all: bool,
+}
+
+impl Checks {
+    fn say(&mut self, ok: bool, what: &str, detail: String) {
+        self.all &= ok;
+        println!("{} {what}: {detail}", if ok { "PASS" } else { "FAIL" });
+    }
+}
+
+fn bytes_of_maps(g: &Ground, s: &Scales) -> Vec<u8> {
+    Field::ALL.iter().flat_map(|&f| maps::render(g, f, s)).collect()
+}
+
+/// The slice 0 acceptance checks. True if all pass.
+fn check() -> bool {
+    let t = tuning();
+    let mut c = Checks { all: true };
+    let cache: PathBuf = std::env::temp_dir().join(format!("facet-living-check-{}", std::process::id()));
+    let seeds = [7u32, 11, 23];
+    for (k, &seed) in seeds.iter().enumerate() {
+        println!("\nSeed {seed}:");
+        let w = living::history(seed, &t, SEA_LEVEL, Some(&cache), |_, step, rate| progress(step, rate, step as f32 * t.shaping.shaping_step));
+        let r = &w.report;
+        let mut shaped = w.ground.clone();
+        epochs::derive(&mut shaped, &t, seed);
+        let s = Scales::for_run(&w.landform, &t);
+        match stats::rivers_reach_outlets(&shaped) {
+            Ok(n) => c.say(n > 0, "every River reaches the Sea, a Lake or the edge, never uphill", format!("{n} River heads followed")),
+            Err(e) => c.say(false, "every River reaches the Sea, a Lake or the edge, never uphill", e),
+        }
+        let sum = stats::summarize(&shaped, Some(&w.landform));
+        c.say(sum.valley_soil > sum.ridge_soil, "valley floors have deeper soil than ridges", format!("{:.2} m vs {:.2} m", sum.valley_soil, sum.ridge_soil));
+        c.say(sum.mouths > 0 && sum.mouth_deposit > 0.0, "river mouths have deposits", format!("{} mouths, ground built up {:.2} m around them", sum.mouths, sum.mouth_deposit));
+        if k > 0 {
+            continue;
+        }
+        // The default seed: everything else.
+        c.say(
+            r.settled && r.seconds <= t.checks.shaping_target,
+            "the Shaping ends Settled within shaping_target",
+            format!("{} after {} Years in {:.1} s (target {} s)", if r.settled { "Settled" } else { "not Settled" }, r.years, r.seconds, t.checks.shaping_target),
+        );
+        let again = living::history(seed, &t, SEA_LEVEL, None, |_, _, _| {});
+        let mut again_g = again.ground;
+        epochs::derive(&mut again_g, &t, seed);
+        c.say(bytes_of_maps(&shaped, &s) == bytes_of_maps(&again_g, &s), "the same seed gives the same maps, byte for byte", "two fresh Shapings compared".into());
+        let mut t2 = t.clone();
+        t2.present.horizon_range += 7.0;
+        let reused = living::history(seed, &t2, SEA_LEVEL, Some(&cache), |_, _, _| {});
+        c.say(reused.reused, "a Present-only tuning change reuses the Shaping Snapshot", format!("horizon_range {} -> {}", t.present.horizon_range, t2.present.horizon_range));
+
+        // Digging in a lowland.
+        let g = &shaped;
+        let pit = (0..g.len())
+            .filter(|&i| g.water_kind[i] == WaterKind::None && !g.is_edge(i) && g.height[i] > g.sea_level + 2.0 && g.slope(i) < 0.1 && g.stack[i].top() == Kind::Topsoil && g.stack[i].amount(Kind::Subsoil) > 0.3)
+            .min_by(|&a, &b| g.height[a].total_cmp(&g.height[b]));
+        if let Some(i) = pit {
+            let (x, z) = g.world(i);
+            let depth = g.soil_depth(i) + 1.0;
+            let generator = Living::new(seed, Arc::new(RwLock::new(w.ground.clone())), t.present.edge_blend);
+            let seen = generator.dig(x, z, depth, 0.25);
+            let names: Vec<&str> = seen.iter().map(|&m| facet::Palette::default().look(m).name).collect();
+            c.say(seen == [facet::mat::SOIL, facet::mat::SUBSOIL, facet::mat::STONE], "a lowland pit shows Topsoil over Subsoil over Bedrock", format!("at ({x}, {z}), {depth:.1} m down: {}", names.join(", ")));
+        } else {
+            c.say(false, "a lowland pit shows Topsoil over Subsoil over Bedrock", "no dry lowland Column with soil found".into());
+        }
+
+        // Faked Cover: one Shaping Step with and without it.
+        let eroded = |cover: f32| {
+            let mut g = w.ground.clone();
+            g.cover.iter_mut().for_each(|v| *v = cover);
+            let before = g.height.clone();
+            let r = ecosystem::water::Routing::new(&g);
+            ecosystem::erosion::erode(&mut g, &r, &t, t.shaping.shaping_step, 1.0);
+            g.height.iter().zip(&before).map(|(a, b)| (a - b).abs() as f64).sum::<f64>()
+        };
+        let (bare, covered) = (eroded(0.0), eroded(1.0));
+        let cut = (1.0 - covered / bare.max(1e-9)) as f32;
+        c.say(
+            (cut - t.shaping.cover_protection).abs() < 0.15,
+            "faked Cover cuts erosion by about cover_protection",
+            format!("full Cover everywhere cut one Step's ground change by {:.0}% (cover_protection {:.0}%)", cut * 100.0, t.shaping.cover_protection * 100.0),
+        );
+
+        // The Present: 100 Years, with faked Litter on some dry Columns.
+        let mut g = w.ground.clone();
+        let mut p = Present::new(&mut g, &t, seed);
+        let littered: Vec<usize> = (0..g.len()).filter(|&i| g.water_kind[i] == WaterKind::None && g.stack[i].n > 0).step_by(997).collect();
+        for &i in &littered {
+            g.stack[i].push(Kind::Litter, 0.2);
+            g.restack(i);
+        }
+        let start = Instant::now();
+        for _ in 0..epochs::SEASONS_PER_YEAR {
+            p.step(&mut g, &t);
+        }
+        let (h1, kinds1) = (g.height.clone(), g.water_kind.clone());
+        for year in 2..=100 {
+            for _ in 0..epochs::SEASONS_PER_YEAR {
+                p.step(&mut g, &t);
+            }
+            if year == 50 {
+                let humus = littered.iter().filter(|&&i| g.stack[i].amount(Kind::Humus) > t.shaping.min_layer).count();
+                c.say(humus == littered.len(), "faked Litter becomes a Humus layer over 50 Years", format!("{humus} of {} littered Columns have Humus", littered.len()));
+            }
+        }
+        let moved = g.height.iter().zip(&h1).filter(|(a, b)| a != b).count();
+        let water_moved = kinds1.iter().zip(&g.water_kind).filter(|(a, b)| a != b && (matches!(a, WaterKind::River | WaterKind::Lake) || matches!(b, WaterKind::River | WaterKind::Lake))).count();
+        c.say(moved == 0 && water_moved == 0, "in the Present, ground heights, Rivers and Lakes stay put over 100 Years", format!("{moved} heights and {water_moved} River or Lake Columns changed ({:.1} s for 100 Years)", start.elapsed().as_secs_f32()));
+    }
+    let _ = std::fs::remove_dir_all(&cache);
+    println!("\n{}", if c.all { "All slice 0 checks PASS." } else { "Some slice 0 checks FAIL." });
+    c.all
+}
