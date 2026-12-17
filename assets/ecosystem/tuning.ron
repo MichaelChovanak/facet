@@ -76,6 +76,9 @@
                 palm: (max_height: 9.0, crown_ratio: 0.35, crown_density: 0.5, max_age: 90.0, mature_years: 8.0, growth: 0.6, light_need: 0.6, water_need: 0.5, fertility_need: 0.1, root_depth: 0.4, warmth_opt: 20.0, warmth_width: 5.0, seed_count: 4.0, seed_range: 12.0, leaf_mass: 0.4, wood_mass: 0.6),
             ),
             strata: (0.5, 3.0, 10.0), // m (flora R6)
+            rain_water: 0.5, // share of rain over rain_mean that plants drink as it falls (flora R7, D15)
+            rock_soil: 0.05, // m of Bedrock top that roots use as poor soil (flora R8, D15)
+            rock_fertility: 0.1, // (flora R8, D15)
             water_supply: 1.0, // water need per Column (flora R7)
             grass_growth: 0.5, // per Year (flora R11)
             grass_dieback: 0.3, // per Year (flora R11)
@@ -96,7 +99,7 @@
             root_cover: 0.7, // (flora R14)
             fire_rate: 0.05, // fires per km2 of land per Year (flora R20)
             fire_dryness: 0.35, // Moisture (flora R20)
-            fire_spread: 0.6, // (flora R20)
+            fire_spread: 0.35, // (flora R20)
             fire_kill: 0.9, // (flora R20)
             fire_kill_tall: 0.2, // (flora R20)
             fire_tall: 6.0, // m (flora R20)

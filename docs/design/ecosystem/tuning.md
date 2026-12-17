@@ -82,6 +82,8 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | Name | Value | Unit | Range | Raising it... | Used by |
 |---|---|---|---|---|---|
 | `strata` | 0.5, 3, 10 | m | | moves the height bands crowns shade in | Flora R6 |
+| `rain_water` | 0.5 | share of rain over `rain_mean` | 0 to 1 | drier ground greens | Flora R7, D15 |
+| `rock_soil`, `rock_fertility` | 0.05 m, 0.1 | m, 0..1 | 0 to 0.2, 0 to 0.3 | pioneers take rock faster | Flora R8, D15 |
 | `water_supply` | 1.0 | water need per Column | 0.3 to 3 | less competition for water | Flora R7 |
 | `growth` scale | per Form | m per Year | | | Flora R10 |
 | `grass_growth` | 0.5 | per Year | 0.1 to 1 | meadows close faster | Flora R11 |
@@ -102,7 +104,7 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `root_cover` | 0.7 | 0..1 | 0.3 to 1 | woods hold soil better | Flora R14 |
 | `fire_rate` | 0.05 | fires per km² of land per Year | 0 to 1 | more fires, more meadow | Flora R20 |
 | `fire_dryness` | 0.35 | Moisture | 0.1 to 0.6 | more of the land can burn | Flora R20 |
-| `fire_spread` | 0.6 | 0..1 | 0.2 to 1 | bigger fires | Flora R20 |
+| `fire_spread` | 0.35 | 0..1 | 0.2 to 1 | bigger fires | Flora R20 |
 | `fire_kill`, `fire_kill_tall`, `fire_tall` | 0.9, 0.2, 6 | chance, chance, m | | | Flora R20 |
 | `graze_height` | 2 | m | 0.5 to 5 | more leaf counts as in reach | Flora R24, R25 |
 | `variants` | 3 per Form (see `tuning.ron`) | Dial vectors | 1 to 6 per Form | more founder Species from Year 0 | Flora R22, D14 |
@@ -160,3 +162,4 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | 2026-12-17 | `founders_per_form`, `founder_spread` | 8 per Form, 0.1 → `variants` (3 per Form) × `founders_per_variant` 8, 0.05 | D14: an authored starting palette, each variant its own founder Species |
 | 2026-12-17 | `mutation_rate`, `mutation_size` | 0.1, 0.05 → 0.2, 0.08 | Building slice 1, seed 7: at the old values the widest two-means gap after 300 Years was about 0.05, a third of `species_distance`, so no Species was ever born. With these and O45, 7 Species are born by Year 300 and the count levels off at 22 from Year 210. (`species_distance` 0.1 gave 207 born, still climbing; `mutation_rate` 0.1 or 0.15 with smaller steps gave 1) |
 | 2026-12-17 | `greening_ground_years` | 10 → 25 Years | Building slice 1: with channel carving added (O32), the Greening's erosion took about 19 s of 92 on seed 7; life erodes at `life_erosion_scale` (0.05), so 25 Years of it barely moves the ground between updates |
+| 2026-12-17 | `fire_spread` | 0.6 → 0.35 | With D15 nearly all land has fuel, and at 0.6 one fire burned half the map; at 0.35 fires stay a few Columns to a few hundred |

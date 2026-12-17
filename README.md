@@ -449,7 +449,8 @@ half more, then loads from its own Snapshot).
 `--living-epoch landform|shaping|greening|present` opens it on that
 Epoch's result (landform: unshaped; shaping: shaped and bare; greening:
 grown, with the Present paused; present, the default: grown, with the
-Present running). `--overlay NAME`
+Present running; `--living-greening-years G` caps the Greening at G Years,
+sharing its Snapshot with `--living-shape`). `--overlay NAME`
 starts with a field draped over the ground (moisture, soil-depth, light,
 warmth, flow, water, height, relief, shade, cover, or the plant maps
 species, forms, canopy, vigor); `--living-speed S` sets

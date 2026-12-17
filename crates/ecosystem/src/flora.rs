@@ -163,8 +163,18 @@ pub fn soil_factor(g: &Ground, c: usize, row: &FormRow, t: &Tuning) -> f32 {
         if filled >= depth {
             break;
         }
-        if k == Kind::Snow || k == Kind::Bedrock {
+        if k == Kind::Snow {
             continue;
+        }
+        if k == Kind::Bedrock {
+            // Its weathered top (decision D15): a little poor soil.
+            let f = &t.greening.flora;
+            let take = f.rock_soil.min(depth - filled);
+            if take > 0.0 {
+                filled += take;
+                fert += take * f.rock_fertility;
+            }
+            break;
         }
         let take = th.min(depth - filled);
         filled += take;
@@ -175,6 +185,13 @@ pub fn soil_factor(g: &Ground, c: usize, row: &FormRow, t: &Tuning) -> f32 {
     }
     let fert = fert / filled;
     (filled / depth).min(1.0) * (fert / row.fertility_need.max(1e-3)).min(1.0)
+}
+
+/// The water a plant finds at Column `c`: its Moisture, or the rain it
+/// drinks as it falls, whichever is more (flora R7, decision D15).
+pub fn wetness(g: &Ground, c: usize, t: &Tuning) -> f32 {
+    let rain = t.greening.flora.rain_water * g.rain[c] / t.shaping.rain_mean.max(1e-6);
+    g.moisture[c].max(rain)
 }
 
 pub fn warmth_factor(warmth: f32, row: &FormRow, tr: &Traits) -> f32 {
@@ -321,19 +338,19 @@ impl Flora {
         g.light[c] * (-(s[1] + s[2] + s[3]) - 0.5 * s[0]).exp()
     }
 
-    fn water_at(&self, g: &Ground, c: usize, need: f32, supply: f32) -> f32 {
+    fn water_at(&self, g: &Ground, c: usize, need: f32, supply: f32, t: &Tuning) -> f32 {
         let share = (supply / self.demand[c].max(1e-6)).min(1.0);
-        (g.moisture[c] / need * share).min(1.0)
+        (wetness(g, c, t) / need * share).min(1.0)
     }
 
     /// The vigor (and factors) a seedling of `form` would have in Column `c`,
     /// with its seed's reserve (flora R18, R22).
-    fn seedling_vigor(&self, g: &Ground, c: usize, form: Form, row: &FormRow, tr: &Traits, t: &Tuning) -> (f32, [f32; 4]) {
+    pub fn seedling_vigor(&self, g: &Ground, c: usize, form: Form, row: &FormRow, tr: &Traits, t: &Tuning) -> (f32, [f32; 4]) {
         if !habitable(g, c) {
             return (0.0, [0.0; 4]);
         }
         let light = (self.ground_light(g, c) / tr.light_need + if form.woody() { tr.reserve } else { 0.0 }).min(1.0);
-        let water = self.water_at(g, c, tr.water_need, t.greening.flora.water_supply);
+        let water = self.water_at(g, c, tr.water_need, t.greening.flora.water_supply, t);
         let soil = (soil_factor(g, c, row, t) + if form.woody() { tr.reserve } else { 0.0 }).min(1.0);
         let warmth = warmth_factor(g.warmth[c], row, tr);
         let f = [light, water, soil, warmth];
@@ -464,7 +481,7 @@ impl Flora {
             let light = (g.light[c] * (-above - 0.5 * same).exp() / tr.light_need).min(1.0);
             let (mut water, mut n) = (0.0, 0);
             Self::crown(g, c, row.crown_ratio * p.height, |k| {
-                water += me.water_at(g, k, tr.water_need, supply);
+                water += me.water_at(g, k, tr.water_need, supply, t);
                 n += 1;
             });
             let water = water / n.max(1) as f32;
@@ -546,7 +563,7 @@ impl Flora {
         let land = self.land.iter().filter(|l| **l).count();
         let km2 = land as f32 * g.cell * g.cell / 1e6;
         let fires = self.rng.poisson(f.fire_rate * km2);
-        let dryness = |g: &Ground, c: usize| (1.0 - g.moisture[c] / f.fire_dryness.max(1e-6)).max(0.0);
+        let dryness = |g: &Ground, c: usize| (1.0 - wetness(g, c, t) / f.fire_dryness.max(1e-6)).max(0.0);
         let mut seen = vec![false; 0];
         for _ in 0..fires {
             let mut start = None;
@@ -672,7 +689,7 @@ impl Flora {
             return light;
         }
         let need = (row.water_need * (1.0 - gt.wax_water)).max(1e-3);
-        let water = self.water_at(g, c, need, t.greening.flora.water_supply);
+        let water = self.water_at(g, c, need, t.greening.flora.water_supply, t);
         let soil = soil_factor(g, c, row, t) + reserve;
         light.min(water).min(soil).min(1.0)
     }

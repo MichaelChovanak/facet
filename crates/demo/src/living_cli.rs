@@ -367,9 +367,10 @@ fn check_flora() -> bool {
         }
         // The default seed: everything else.
         if reused {
-            println!("     (the Greening came from its Snapshot; add --living-fresh to time it)");
+            println!("SKIP 300 Years of life within headless_target: the Greening came from its Snapshot (add --living-fresh to time it)");
+        } else {
+            c.say(r.seconds <= t.checks.headless_target, "300 Years of life within headless_target", format!("{:.1} s (target {} s)", r.seconds, t.checks.headless_target));
         }
-        c.say(reused || r.seconds <= t.checks.headless_target, "300 Years of life within headless_target", format!("{:.1} s (target {} s){}", r.seconds, t.checks.headless_target, if reused { ", from a Snapshot: not timed" } else { "" }));
         let short = |s: u32| {
             let (_, f, _, _) = greening::greened(&w.ground, &t, s, living::HILLS_SOURCE, Some(20), None, |_, _| {});
             f.plants.iter().map(|p| (p.col, p.species, p.height.to_bits(), p.dials.map(f32::to_bits))).collect::<Vec<_>>()

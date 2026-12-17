@@ -190,6 +190,13 @@ pub struct Variants {
 #[serde(deny_unknown_fields)]
 pub struct FloraTuning {
     pub forms: Forms,
+    /// Share of a Column's rain (over `rain_mean`) a plant drinks as it
+    /// falls, whatever the soil holds (flora R7, decision D15).
+    pub rain_water: f32,
+    /// Top of the Bedrock (m) that counts as poor loose soil for roots, and
+    /// its fertility (flora R8, decision D15).
+    pub rock_soil: f32,
+    pub rock_fertility: f32,
     /// Tops of the lower three strata (m); above the last is the fourth.
     pub strata: [f32; 3],
     pub water_supply: f32,

@@ -18,7 +18,8 @@
 //! `--overlay NAME` starts with a field draped over the ground (moisture,
 //! soil-depth, light, warmth, flow, water, height, relief, shade, cover,
 //! or the plant maps species, forms, canopy, vigor). `--living-speed S`:
-//! Seasons per second (4).
+//! Seasons per second (4). `--living-greening-years G` caps the Greening
+//! at G Years (as `--living-shape` does, sharing its Snapshot).
 //! `--living-tuning PATH`: another tuning file (watched for changes like
 //! the shipped one).
 //!
@@ -104,7 +105,7 @@ pub fn prepare(seed: u32) -> (Living, LivingSetup) {
     let (opened, flora) = if epoch >= Epoch::Greening {
         eprintln!("living: the Greening (its Snapshot is reused if one matches)...");
         let start = std::time::Instant::now();
-        let (g, mut f, report, reused) = ecosystem::greening::greened(&w.ground, &tuning, seed, living::HILLS_SOURCE, None, cache.as_deref(), |_, f| {
+        let (g, mut f, report, reused) = ecosystem::greening::greened(&w.ground, &tuning, seed, living::HILLS_SOURCE, arg("--living-greening-years"), cache.as_deref(), |_, f| {
             if f.year.is_multiple_of(50) {
                 eprintln!("  Greening: Year {}, {} Species", f.year, f.book.alive().count());
             }
