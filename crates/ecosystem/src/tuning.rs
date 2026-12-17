@@ -95,6 +95,8 @@ pub struct Shaping {
     pub carry_rate: f32,
     pub bedrock_erodibility: f32,
     pub talus_angle: f32,
+    pub carve_depth: f32,
+    pub carve_grade: f32,
     pub shaping_step: f32,
     pub shaping_years_max: f32,
     pub shaping_settle: f32,

@@ -11,7 +11,8 @@
 //!   shaped ground blends back into it, so there is no seam.
 //! - [`LivingPlugin`] runs the Present (Seasons of water and soil, on a
 //!   worker thread), draws Rivers and Lakes as water surfaces at their own
-//!   heights (tiles of Columns, rebuilt when their water changes), drapes a
+//!   heights (tiles of Columns, rebuilt when their water changes and shown
+//!   only within the terrain's view distance; see `water_mesh`), drapes a
 //!   field overlay over the ground, regenerates chunks whose surface Layer
 //!   changed (at most `remesh_budget` a frame, Ground R21), and reloads the
 //!   tuning file when it changes on disk. The demo's `living_ui` holds the
@@ -216,7 +217,31 @@ use crate::palette::Palette;
 use crate::terrain::{Terrain, TerrainSet};
 
 /// Columns per side of one water or overlay tile.
-const TILE: usize = 64;
+const TILE: usize = 16;
+
+/// A tile of drawn water or overlay: its corners (x, z), in m.
+#[derive(Component)]
+struct Tile(Vec2, Vec2);
+
+/// Tile bounds in m.
+fn tile_bounds(g: &Ground, tx: usize, tz: usize) -> Tile {
+    let (x0, z0) = g.world(g.index(tx * TILE, tz * TILE));
+    let span = TILE as f32 * g.cell;
+    Tile(Vec2::new(x0, z0) - g.cell * 0.5, Vec2::new(x0, z0) - g.cell * 0.5 + span)
+}
+
+/// Show only the tiles wholly inside the terrain's view distance: past it
+/// there is no ground under them, and they'd float.
+fn clip_tiles(config: Res<crate::TerrainConfig>, anchors: Query<&GlobalTransform, With<crate::StreamAnchor>>, mut tiles: Query<(&Tile, &mut Visibility)>) {
+    let Some(a) = anchors.iter().next() else { return };
+    let p = a.translation().xz();
+    let r = config.view_distance;
+    for (t, mut vis) in &mut tiles {
+        let far = Vec2::new((p.x - t.0.x).abs().max((p.x - t.1.x).abs()), (p.y - t.0.y).abs().max((p.y - t.1.y).abs()));
+        let want = if far.length() <= r { Visibility::Inherited } else { Visibility::Hidden };
+        vis.set_if_neq(want);
+    }
+}
 /// How far above the ground the overlay is draped (m).
 const DRAPE: f32 = 0.3;
 
@@ -385,7 +410,7 @@ impl Plugin for LivingPlugin {
         })
         .init_resource::<LivingAssets>()
         .add_systems(Startup, apply_colors)
-        .add_systems(Update, (reload_tuning, finish_rebuild, run_present, remesh, draw_water, draw_overlay).chain().after(TerrainSet));
+        .add_systems(Update, (reload_tuning, finish_rebuild, run_present, remesh, draw_water, draw_overlay, clip_tiles).chain().after(TerrainSet));
     }
 }
 
@@ -591,63 +616,105 @@ fn remesh(mut living: ResMut<LivingWorld>, mut terrain: ResMut<Terrain>) {
     }
 }
 
-/// A tile's water: a hash of what it would draw (to skip unchanged tiles).
-fn water_hash(g: &Ground, tx: usize, tz: usize, depth: f32) -> u64 {
-    let mut h = ecosystem::tuning::Fnv::new();
-    for z in tz * TILE..((tz + 1) * TILE).min(g.n) {
-        for x in tx * TILE..((tx + 1) * TILE).min(g.n) {
-            let i = g.index(x, z);
-            h.write(&[g.water_kind[i] as u8]);
-            if matches!(g.water_kind[i], WaterKind::Stream | WaterKind::River | WaterKind::Lake) {
-                h.write(&g.level[i].to_bits().to_le_bytes());
+/// Every Column's drawn water surface, or NaN for none: a Lake's level
+/// over the whole of its basin (the shallow rim too, down to the shore),
+/// a channel's bed plus `river_depth`. Nothing within `edge` m of the
+/// map's edge, where the ground blends into `Hills` and no longer matches
+/// the Columns (the Sea is the game's sea plane).
+fn water_surfaces(g: &Ground, depth: f32, edge: f32) -> (Vec<f32>, Vec<bool>) {
+    let len = g.len();
+    let mut s = vec![f32::NAN; len];
+    // Lakes, spread through the shallow pooled water at the same level.
+    let pooled = |i: usize| g.height[i] >= g.sea_level && g.level[i] - g.height[i] > 1e-3;
+    let mut queue: Vec<usize> = (0..len).filter(|&i| g.water_kind[i] == WaterKind::Lake).collect();
+    for &i in &queue {
+        s[i] = g.level[i];
+    }
+    while let Some(i) = queue.pop() {
+        for (nb, _) in g.neighbours(i) {
+            if s[nb].is_nan() && pooled(nb) && (g.level[nb] - g.level[i]).abs() < 1e-3 {
+                s[nb] = g.level[nb];
+                queue.push(nb);
             }
         }
     }
-    h.write(&depth.to_bits().to_le_bytes());
+    let lake: Vec<bool> = s.iter().map(|v| !v.is_nan()).collect();
+    for i in 0..len {
+        if s[i].is_nan() && matches!(g.water_kind[i], WaterKind::Stream | WaterKind::River) {
+            s[i] = g.height[i] + depth;
+        }
+    }
+    let (lo, hi) = g.extent();
+    for (i, v) in s.iter_mut().enumerate() {
+        let (x, z) = g.world(i);
+        if (x - lo).min(hi - x).min(z - lo).min(hi - z) < edge {
+            *v = f32::NAN;
+        }
+    }
+    (s, lake)
+}
+
+/// A tile's water: a hash of what it would draw (to skip unchanged tiles).
+fn water_hash(g: &Ground, surface: &[f32], tx: usize, tz: usize) -> u64 {
+    let mut h = ecosystem::tuning::Fnv::new();
+    // One Column past the tile: its rim is drawn from its neighbours.
+    for z in (tz * TILE).saturating_sub(1)..((tz + 1) * TILE + 1).min(g.n) {
+        for x in (tx * TILE).saturating_sub(1)..((tx + 1) * TILE + 1).min(g.n) {
+            h.write(&surface[g.index(x, z)].to_bits().to_le_bytes());
+        }
+    }
     h.finish()
 }
 
-/// The water surface of a wet Column: a Lake's level, or a channel's bed
-/// plus `river_depth` (the Sea is the game's sea plane).
-fn surface_of(g: &Ground, i: usize, depth: f32) -> Option<f32> {
-    match g.water_kind[i] {
-        WaterKind::Lake => Some(g.level[i]),
-        WaterKind::Stream | WaterKind::River => Some(g.height[i] + depth),
-        _ => None,
-    }
-}
-
-fn water_mesh(g: &Ground, tx: usize, tz: usize, depth: f32) -> Option<Mesh> {
+/// A tile's water mesh: a quad on every wet Column and on every dry one
+/// beside it (its rim). Each corner sits at the mean surface of the wet
+/// Columns around it, so a Lake is flat to its edge and a channel slopes
+/// down its bed; the rim runs under the rising shore, so the water meets
+/// the ground wherever it actually does instead of stopping a Column short.
+/// A channel's water stays within `depth` of the ground at each corner, and
+/// its rim dips under the ground away from it, so water running across a
+/// slope never hangs out over the downhill side.
+fn water_mesh(g: &Ground, surface: &[f32], lake: &[bool], depth: f32, tx: usize, tz: usize) -> Option<Mesh> {
+    let n = g.n as isize;
     let (x0, z0) = (tx * TILE, tz * TILE);
     let (x1, z1) = (((tx + 1) * TILE).min(g.n), ((tz + 1) * TILE).min(g.n));
     let half = g.cell * 0.5;
-    // A corner between four Columns sits at the mean surface of the wet ones.
-    let corner = |x: usize, z: usize, dx: isize, dz: isize| -> f32 {
+    let at = |x: isize, z: isize| -> f32 { if x < 0 || z < 0 || x >= n || z >= n { f32::NAN } else { surface[(x + z * n) as usize] } };
+    let mean = |cells: &mut dyn Iterator<Item = (isize, isize)>| -> Option<f32> {
         let (mut sum, mut k) = (0.0, 0);
-        for (ox, oz) in [(0, 0), (dx, 0), (0, dz), (dx, dz)] {
-            let (nx, nz) = (x as isize + ox, z as isize + oz);
-            if nx < 0 || nz < 0 || nx >= g.n as isize || nz >= g.n as isize {
-                continue;
-            }
-            if let Some(s) = surface_of(g, nx as usize + nz as usize * g.n, depth) {
-                sum += s;
+        for (x, z) in cells {
+            let v = at(x, z);
+            if !v.is_nan() {
+                sum += v;
                 k += 1;
             }
         }
-        sum / k.max(1) as f32
+        (k > 0).then(|| sum / k as f32)
     };
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     for z in z0..z1 {
         for x in x0..x1 {
-            let i = g.index(x, z);
-            if surface_of(g, i, depth).is_none() {
-                continue;
-            }
-            let (wx, wz) = g.world(i);
+            let (xi, zi) = (x as isize, z as isize);
+            let around = || (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (xi + dx, zi + dz)));
+            // A dry Column is drawn at its wet neighbours' surface.
+            let Some(own) = mean(&mut around()) else { continue };
+            let own = if at(xi, zi).is_nan() { own } else { at(xi, zi) };
+            let (wx, wz) = g.world(g.index(x, z));
             let base = positions.len() as u32;
             for (dx, dz) in [(-1isize, -1isize), (1, -1), (1, 1), (-1, 1)] {
-                positions.push([wx + dx as f32 * half, corner(x, z, dx, dz), wz + dz as f32 * half]);
+                let four = [(xi, zi), (xi + dx, zi), (xi, zi + dz), (xi + dx, zi + dz)];
+                let inside = |&(x, z): &(isize, isize)| x >= 0 && z >= 0 && x < n && z < n;
+                // The ground at this corner (the generator's bilinear surface).
+                let (gs, gk) = four.iter().filter(|c| inside(c)).fold((0.0, 0), |(s, k), &(x, z)| (s + g.height[(x + z * n) as usize], k + 1));
+                let ground = gs / gk.max(1) as f32;
+                let by_lake = four.iter().any(|c| inside(c) && lake[(c.0 + c.1 * n) as usize] && !at(c.0, c.1).is_nan());
+                let y = match mean(&mut four.into_iter()) {
+                    Some(y) if by_lake => y,
+                    Some(y) => y.min(ground + depth),
+                    None => own.min(ground - 0.05),
+                };
+                positions.push([wx + dx as f32 * half, y, wz + dz as f32 * half]);
             }
             indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
         }
@@ -670,21 +737,23 @@ fn draw_water(mut commands: Commands, mut living: ResMut<LivingWorld>, assets: R
         return;
     }
     living.water_dirty = false;
-    let depth = living.tuning.present.river_depth;
+    let p = &living.tuning.present;
+    let (depth, edge) = (p.river_depth, p.edge_blend);
     let ground = living.ground.clone();
     let g = ground.read().unwrap();
+    let (surface, lake) = water_surfaces(&g, depth, edge);
     let tiles = g.n.div_ceil(TILE);
     for tz in 0..tiles {
         for tx in 0..tiles {
-            let hash = water_hash(&g, tx, tz, depth);
+            let hash = water_hash(&g, &surface, tx, tz);
             if living.water_tiles.get(&(tx, tz)).is_some_and(|(_, h)| *h == hash) {
                 continue;
             }
             if let Some((e, _)) = living.water_tiles.remove(&(tx, tz)) {
                 commands.entity(e).despawn();
             }
-            if let Some(mesh) = water_mesh(&g, tx, tz, depth) {
-                let e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(assets.water.clone()), Transform::default())).id();
+            if let Some(mesh) = water_mesh(&g, &surface, &lake, depth, tx, tz) {
+                let e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(assets.water.clone()), Transform::default(), bevy::light::NotShadowCaster, tile_bounds(&g, tx, tz), Visibility::Hidden)).id();
                 living.water_tiles.insert((tx, tz), (e, hash));
             }
         }
@@ -736,7 +805,7 @@ fn draw_overlay(mut commands: Commands, mut living: ResMut<LivingWorld>, assets:
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
             mesh.insert_indices(Indices::U32(indices));
-            spawned.push(commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(assets.overlay.clone()), Transform::default())).id());
+            spawned.push(commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(assets.overlay.clone()), Transform::default(), bevy::light::NotShadowCaster, tile_bounds(&g, tx, tz), Visibility::Hidden)).id());
         }
     }
     living.overlay_tiles = spawned;
@@ -778,6 +847,22 @@ mod tests {
         let living = Living::new(7, ground, t.present.edge_blend);
         let seen = living.dig(x, z, soil + 1.0, 0.25);
         assert_eq!(seen, vec![mat::SOIL, mat::SUBSOIL, mat::STONE], "layers down a pit at ({x}, {z})");
+    }
+
+    #[test]
+    fn every_stream_and_river_runs_downhill_with_no_pits_along_it() {
+        // A small map holds only small streams: count those too.
+        let mut t = Tuning::shipped();
+        t.landform.living_map_size = 256.0;
+        t.shaping.shaping_years_max = 200.0;
+        t.shaping.stream_threshold = 200.0;
+        let w = history(7, &t, 1.2, None, |_, _, _| {});
+        let g = &w.ground;
+        let r = ecosystem::water::Routing::new(g);
+        let channels: Vec<usize> = (0..g.len()).filter(|&c| g.flow[c] >= t.shaping.stream_threshold && g.height[c] >= g.sea_level).collect();
+        assert!(channels.len() > 50, "only {} channel Columns", channels.len());
+        let pits = channels.iter().filter(|&&c| r.level[c] - g.height[c] > 1e-3).count();
+        assert_eq!(pits, 0, "{pits} of {} channel Columns lie in pits", channels.len());
     }
 
     #[test]

@@ -23,7 +23,7 @@ facet's voxels already hold a material per sample (`field.rs`: density `i8` + `M
 
 5. **Rain** falls on every Column each Season: `rain_mean` ± `rain_spread` from a smooth noise field, so the map has a wet side and a dry side.
 6. Each Season, water infiltrates the Column up to its Layers' Water capacity; the rest runs off. Runoff moves downhill on the Column grid (to lower neighbors, in proportion to the drop) and pools where it can't go lower.
-7. **Streams and rivers:** a Column whose yearly Flow passes `stream_threshold` is a Stream; past `river_threshold` a River. Their water surface is drawn; their channels are carved by erosion (R11), not placed.
+7. **Streams and rivers:** a Column whose yearly Flow passes `stream_threshold` is a Stream; past `river_threshold` a River. Their water surface is drawn; their channels are carved by erosion (R11), not placed, and cut through low dams across them so each runs as one continuous channel (O19).
 8. **Lakes:** pooled water that fills a basin up to its lowest rim is a Lake with a flat surface at that level; overflow continues downhill from the rim. Below sea level is Sea.
 9. **Moisture** of a Column, from 0 to 1, is its stored water over its capacity, plus a bonus within `shore_range` of a River, Lake or Sea. Plants read Moisture, not raw water.
 10. Water evaporates each Season by `evaporation` × Warmth factor, so warm dry sides stay dry.
