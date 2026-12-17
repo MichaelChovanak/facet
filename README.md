@@ -25,7 +25,7 @@ A flag the demo doesn't know gets a warning on stderr (the list is gathered from
 
 - `crates/facet`: the engine library (`FacetPlugin`)
   - `field`: chunked density + material samples, the single source of truth
-  - `generate`: `Generator` trait; `Hills` (terraced hills, ridges, beaches, caves), `Flat`
+  - `generate`: `Generator` trait; `Hills` (terraced hills, ridges, beaches; no caves), `Flat`
   - `mesher`: marching cubes → flat-shaded triangles with one color per face
   - `terrain`: `Terrain` resource; chunk streaming plus meshing on worker threads
   - `query`: `sculpt` brushes, `raycast`, capsule collision, floating-piece detection after carving
@@ -132,7 +132,7 @@ claws read as distinct gouges.
 
 Each facet gets baked ambient occlusion in the mesher. The density field is
 sampled in a wide cone just outside the facet, and enclosed facets are darkened:
-the notches between placed stones, the bases of walls and cliffs, and cave walls.
+the notches between placed stones, the bases of walls and cliffs, and the walls of dug tunnels.
 Open terrain is left untouched. Tune it with `Palette::ao_strength` and
 `ao_radius`. Every facet is still one flat color.
 
@@ -154,7 +154,7 @@ Because trees are terrain:
 
 - **Placement** (`Scatter`): one jittered candidate per 5.3 m cell, using
   the inner generator's `Generator::ground(x, z)` (height and material, or
-  `None` for water and cave mouths). Its chance to grow comes from a forest
+  `None` for water). Its chance to grow comes from a forest
   noise, so you get woods, clearings and lone trees. Ground steeper than
   `MAX_SLOPE` stays bare. Each trunk sinks to the lowest ground under it.
   - `TreeConfig::clearings` keeps areas empty (the demo clears 7 m around

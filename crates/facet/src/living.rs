@@ -6,7 +6,7 @@
 //!   sample below the shaped ground height is solid, with the material of
 //!   the Layer at that depth (Topsoil, Subsoil, Bedrock... in their own
 //!   colors, so a dig shows them). A Layer thinner than a voxel only colors
-//!   the surface sample. `Hills`' caves are carved after, as today. Outside
+//!   the surface sample. There are no caves (decision D12). Outside
 //!   the map it is plain `Hills`; over `edge_blend` m inside the edge the
 //!   shaped ground blends back into it, so there is no seam.
 //! - [`LivingPlugin`] runs the Present (Seasons of water and soil, on a
@@ -24,7 +24,7 @@ use std::sync::{Arc, RwLock};
 use ecosystem::{Ground, Kind, Surface, Tuning};
 
 use crate::field::*;
-use crate::generate::{CAVE_DEPTH, Generator, Hills, MIN_ROOF, surface_material};
+use crate::generate::{Generator, Hills, surface_material};
 use crate::palette::mat;
 
 pub use ecosystem;
@@ -149,13 +149,12 @@ impl Generator for Living {
                 hi = hi.max(h);
             }
         }
-        let roof = (2.5 * voxel).max(MIN_ROOF);
         let y0 = origin.y;
         let y1 = y0 + CHUNK as f32 * voxel;
         if y0 > hi + range {
             return ChunkData::air();
         }
-        if y1 < lo - CAVE_DEPTH - range {
+        if y1 < lo - range {
             return ChunkData::Uniform { density: i8::MAX, material: mat::STONE };
         }
         let mut dense = Dense::new(vec![0; SAMPLES3], vec![AIR; SAMPLES3]);
@@ -166,15 +165,8 @@ impl Generator for Living {
                     let k = lx + lz * SAMPLES;
                     let h = heights[k];
                     let depth = h - y;
-                    let p = Vec3::new(origin.x + lx as f32 * voxel, y, origin.z + lz as f32 * voxel);
-                    let mut d = self.hills.density(p, h, roof, range);
-                    // A one-sample sheet can't be meshed (see `Hills`).
-                    let solid = |d: f32| quantize(d / voxel) > 0;
-                    if solid(d) && d < 3.0 * voxel && !solid(self.hills.density(p + Vec3::Y * voxel, h, roof, range)) && !solid(self.hills.density(p - Vec3::Y * voxel, h, roof, range)) {
-                        d = -0.1 * voxel;
-                    }
                     let i = sample_index(IVec3::new(lx as i32, ly as i32, lz as i32));
-                    dense.density[i] = quantize(d / voxel);
+                    dense.density[i] = quantize(depth / voxel);
                     dense.material[i] = match columns[k] {
                         // The surface sample shows the top Layer, however thin.
                         Some(c) if depth < voxel => material(g.stack[c].top()),
@@ -198,7 +190,7 @@ impl Generator for Living {
             }
             return Some((h, material(g.stack[c].top())));
         }
-        if h < 0.5 || self.hills.cave(Vec3::new(x, h - 0.6, z)) < 1.0 {
+        if h < 0.5 {
             return None;
         }
         Some((h, surface_material(h)))

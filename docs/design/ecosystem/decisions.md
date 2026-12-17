@@ -23,6 +23,7 @@
 | O15 | Where sea level is | Hills' 0 m; the game's sea plane | | The game's sea plane, 1.2 m: below it is Sea, connected or not | Nothing |
 | O16 | `min_layer` merges thin Layers into the one below; does that apply to fresh Litter on top? | All Layers; all but the top | | All Layers (Ground edge cases): Litter under 2 cm merges into what's below it | Litter in slice 1 |
 | O17 | The Shaping takes about 100 s on the 2 km map on a 4-core machine, against `shaping_target` 60 s | Faster code; `shaping_step` 20; a smaller map | | Left as is: it runs once per seed and tuning (Snapshots) | Slice 0 check |
+| O18 | Can caves form naturally, as the Ground evolves, now that the noise caves are gone (D12)? | Dissolution caves: water soaking down through a soluble Bedrock kind (limestone) widens cracks into passages over the Shaping, and a Lake or River that drains into one leaves a sinkhole; sea caves: waves cut the foot of coastal cliffs; lava tubes from a volcanic Landform; none | | None: the Ground is solid to its Bedrock. Needs a 3D Bedrock store (the Columns are 2D) and groundwater, still open in Ground; worth a slice of its own after flora | Nothing yet |
 
 ## Provisional calls by Claude
 
@@ -54,3 +55,4 @@
 | D10 | Erosion slows to a crawl once life starts (Greening) and stops in the Present | 2026-12-17 | Michael | |
 | D11 | Simulate in Epochs on their own timescales; each settled Epoch is frozen and taken as given by the next | 2026-12-17 | Michael | Performance, and tuning one stage without redoing earlier ones |
 | D9 | Order: Ground first, then flora, then more complex life | 2026-12-17 | Michael | His note with the answers |
+| D12 | No noise caves: `Hills` is solid to the bottom, in every game (Dungeon Core, Living); Survivors' valley never had any | 2026-12-17 | Michael | The worm tunnels looked random and the Ground's water and erosion never saw them. Caves may come back from the simulation (O18) |

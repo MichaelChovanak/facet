@@ -6,7 +6,7 @@
 //! Generators think in METERS so the world keeps its shape and scale at any
 //! voxel size; only the triangle density changes.
 
-use bevy::math::{IVec3, Vec3};
+use bevy::math::IVec3;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin, RidgedMulti};
 
 use crate::field::*;
@@ -18,27 +18,20 @@ pub trait Generator: Send + Sync + 'static {
     fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData;
 
     /// Where scenery (trees) may root at world (x, z): the pristine surface
-    /// height (m) and its material, or `None` for nowhere (water, cave
-    /// mouths, or a generator that grows no scenery).
+    /// height (m) and its material, or `None` for nowhere (water, or a
+    /// generator that grows no scenery).
     fn ground(&self, _x: f32, _z: f32) -> Option<(f32, MaterialId)> {
         None
     }
 }
 
-/// Rolling hills, terraced ridges, beaches at sea level (y = 0) and worm
-/// caves. All units are meters.
+/// Rolling hills, terraced ridges and beaches at sea level (y = 0). No
+/// caves (a heightfield, solid all the way down). All units are meters.
 pub struct Hills {
     continent: Fbm<Perlin>,
     hills: Fbm<Perlin>,
     ridges: RidgedMulti<Perlin>,
-    cave_a: Perlin,
-    cave_b: Perlin,
 }
-
-/// Caves are only carved this many meters below the surface.
-pub(crate) const CAVE_DEPTH: f32 = 40.0;
-/// Thinnest cave roof (m) at full detail; coarser levels need 2.5 voxels.
-pub(crate) const MIN_ROOF: f32 = 1.0;
 
 impl Hills {
     pub fn new(seed: u32) -> Self {
@@ -46,8 +39,6 @@ impl Hills {
             continent: Fbm::<Perlin>::new(seed).set_octaves(4).set_frequency(0.0025),
             hills: Fbm::<Perlin>::new(seed.wrapping_add(1)).set_octaves(4).set_frequency(0.012),
             ridges: RidgedMulti::<Perlin>::new(seed.wrapping_add(2)).set_octaves(4).set_frequency(0.005),
-            cave_a: Perlin::new(seed.wrapping_add(3)),
-            cave_b: Perlin::new(seed.wrapping_add(4)),
         }
     }
 
@@ -63,36 +54,6 @@ impl Hills {
         let mountain = ridge * ridge * 75.0 * mask;
         // Terraces read as flat-topped facets once meshed: very low-poly.
         terrace(base + hills + mountain, 7.0, 0.65)
-    }
-
-    /// Signed distance-ish (m, positive inside) at `p` in a column whose
-    /// surface is at `h`: the ground, minus the caves. Near the surface a
-    /// tunnel widens steeply by however much its roof falls short of `roof`,
-    /// so a roof thinner than that is carved away (a clean cave mouth) and
-    /// a thicker one keeps a clear surface.
-    pub(crate) fn density(&self, p: Vec3, h: f32, roof: f32, range: f32) -> f32 {
-        let depth = h - p.y;
-        if depth <= -range || depth >= CAVE_DEPTH {
-            return depth;
-        }
-        let mut cave = self.cave(p);
-        if depth < roof {
-            // The noise isn't a distance: scale it to one (by its slope) so
-            // the roof is measured in meters.
-            let e = 0.05;
-            let grad = Vec3::new(self.cave(p + Vec3::X * e), self.cave(p + Vec3::Y * e), self.cave(p + Vec3::Z * e)) - Vec3::splat(cave);
-            cave /= (grad.length() / e).max(0.25);
-            cave -= 3.0 * (roof - depth);
-        }
-        depth.min(cave)
-    }
-
-    pub(crate) fn cave(&self, p: Vec3) -> f32 {
-        let q = [p.x as f64 * 0.028, p.y as f64 * 0.04, p.z as f64 * 0.028];
-        let a = self.cave_a.get(q) as f32;
-        let b = self.cave_b.get(q) as f32;
-        // Tunnels run where both noises cross zero; scale to ~meters.
-        ((a * a + b * b).sqrt() - 0.085) * 30.0
     }
 }
 
@@ -110,15 +71,12 @@ impl Generator for Hills {
                 hi = hi.max(h);
             }
         }
-        // A cave's roof is at least this thick (m), or it isn't there at all:
-        // anything thinner would mesh into a lace of holes and spikes.
-        let roof = (2.5 * voxel).max(MIN_ROOF);
         let y0 = origin.y;
         let y1 = y0 + CHUNK as f32 * voxel;
         if y0 > hi + range {
             return ChunkData::air();
         }
-        if y1 < lo - CAVE_DEPTH - range {
+        if y1 < lo - range {
             return ChunkData::Uniform { density: i8::MAX, material: mat::STONE };
         }
 
@@ -129,19 +87,8 @@ impl Generator for Hills {
                 for lx in 0..SAMPLES {
                     let h = heights[lx + lz * SAMPLES];
                     let depth = h - y;
-                    let p = Vec3::new(origin.x + lx as f32 * voxel, y, origin.z + lz as f32 * voxel);
-                    let mut d = self.density(p, h, roof, range);
-                    // A solid sample with air right above and below is a
-                    // sheet the grid can't hold (it would mesh into a lace of
-                    // specks and spikes): air. Only samples near a surface
-                    // can be one. A pure function of position, so chunks
-                    // sharing a sample agree.
-                    let solid = |d: f32| quantize(d / voxel) > 0;
-                    if solid(d) && d < 3.0 * voxel && !solid(self.density(p + Vec3::Y * voxel, h, roof, range)) && !solid(self.density(p - Vec3::Y * voxel, h, roof, range)) {
-                        d = -0.1 * voxel;
-                    }
                     let i = sample_index(IVec3::new(lx as i32, ly as i32, lz as i32));
-                    dense.density[i] = quantize(d / voxel);
+                    dense.density[i] = quantize(depth / voxel);
                     dense.material[i] = if depth > 4.0 { mat::STONE } else { surface_material(h) };
                 }
             }
@@ -151,8 +98,8 @@ impl Generator for Hills {
 
     fn ground(&self, x: f32, z: f32) -> Option<(f32, MaterialId)> {
         let h = self.height(x, z);
-        // Under the sea, or where a cave opens near the surface.
-        if h < 0.5 || self.cave(Vec3::new(x, h - 0.6, z)) < 1.0 {
+        // Nothing roots under the sea.
+        if h < 0.5 {
             return None;
         }
         Some((h, surface_material(h)))
@@ -335,47 +282,7 @@ fn terrace(h: f32, step: f32, strength: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// No cave leaves a roof too thin for the grid to hold: a sheet one
-    /// sample thick meshes into a lace of holes (looking into the cave) and
-    /// spikes. Roofs are either thick or broken open into a clean mouth.
-    #[test]
-    fn caves_leave_no_paper_thin_roofs() {
-        let g = Hills::new(7);
-        for voxel in [0.25f32, 1.0] {
-            let (mut columns, mut caves, mut thin) = (0, 0, Vec::new());
-            let r = if voxel < 0.5 { 3 } else { 2 };
-            for cz in -r..r {
-                for cx in -r..r {
-                    // The column's samples top down, through a stack of chunks.
-                    let stack: Vec<ChunkData> = (-4..6).rev().map(|cy| g.generate(IVec3::new(cx, cy, cz), voxel)).collect();
-                    for lz in 0..CHUNK {
-                        for lx in 0..CHUNK {
-                            columns += 1;
-                            let column = stack.iter().flat_map(|d| (0..CHUNK).rev().map(move |ly| d.get(IVec3::new(lx, ly, lz)).0 > 0));
-                            // Solid runs from the top: the first is the roof of whatever lies below.
-                            let runs: Vec<(bool, usize)> = column.fold(Vec::new(), |mut runs: Vec<(bool, usize)>, s| {
-                                match runs.last_mut() {
-                                    Some((k, n)) if *k == s => *n += 1,
-                                    _ => runs.push((s, 1)),
-                                }
-                                runs
-                            });
-                            // air, roof, air (a cave) ...
-                            if let [(false, _), (true, roof), (false, _), ..] = runs[..] {
-                                caves += 1;
-                                if roof < 2 {
-                                    thin.push(((cx * CHUNK + lx) as f32 * voxel, (cz * CHUNK + lz) as f32 * voxel));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            eprintln!("voxel {voxel}: {columns} columns, {caves} under a roof, {} paper-thin", thin.len());
-            assert!(thin.is_empty(), "voxel {voxel}: {} paper-thin cave roofs, e.g. at {:?}", thin.len(), &thin[..thin.len().min(5)]);
-        }
-    }
+    use bevy::math::Vec3;
 
     /// The valley: a floor you can walk along up -Z, and walls either side
     /// too steep to walk up (the player walks slopes with normal.y > 0.6).
