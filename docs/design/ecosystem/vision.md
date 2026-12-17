@@ -13,7 +13,7 @@
 ## Pillars
 
 1. **From the ground up.** Every living thing grows only where the Ground lets it: light, water, soil and warmth it can measure at its own spot. *Rejects:* placing forests and species by noise patches, the way facet's trees are placed today, even though it's cheap and already looks good.
-2. **Variety is grown, not authored.** Species arise by inheritance, mutation and splitting. Designers author Forms (how a plant is built) and Dials (what can vary), never a species list. *Rejects:* a hand-made catalog of 40 plant species, even though it would guarantee the look.
+2. **Variety is grown, not authored** (reworded for D14). Designers author types (Forms: how a plant or creature is built, what it eats, its job), Dials (what can vary) and a small starting palette of variants per type; the Ground sorts them, and inheritance, mutation and splitting grow the rest. Never the final species list. *Rejects:* a hand-made catalog of 40 species placed by hand, even though it would guarantee the look.
 3. **Life needs no one.** The ecosystem runs headless, deterministic per seed, with no player and no renderer; rendering only reads its state. *Rejects:* any player intervention for now (D3), and any rule that lives in render code, like leaves that exist only on screen.
 4. **Change you can see.** Every Dial shows in a plant's form, size or color. *Rejects:* hidden stat genes (+3% drought resistance with no visible sign), even though they'd make a deeper simulation.
 
