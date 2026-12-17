@@ -81,7 +81,7 @@ It has no brain and no behaviour. It is not even simulated as individuals: a Col
 ## Feel targets
 
 - In the Present on slice 0's map, Litter dropped beside a Colony is gone in a few Years, a dark Humus patch in its place; Litter dropped far away lies for decades until a Colony creeps over.
-- After the Greening, a dig in a wet broadleaf forest shows thick Humus under thin Litter; a dry pine wood keeps a deep, slow Litter mat, and burns more.
+- After the Greening, a dig in a wet, warm forest shows thick Humus under thin Litter; a dry or cold wood keeps a deep, slow Litter mat, and burns more.
 - Up close in a forest, small slimes creep over the leaf litter, more where it's wet.
 
 ## Open
