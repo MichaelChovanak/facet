@@ -47,11 +47,21 @@ pub struct TreeConfig {
     /// (species, xz, seed, age in years): when any are given, exactly these
     /// trees grow and no others (for looking at a tree design side by side).
     pub specimens: Vec<(Species, Vec2, u32, f32)>,
+    /// When set, the trees of each region come from here instead of the
+    /// noise patches (the living world's plants, `living`).
+    pub planted: Option<Planted>,
+    /// Regions whose trees changed since they were grown: the Forest drops
+    /// them (and the parts of their neighbours) from its cache before it
+    /// next generates, so a remeshed chunk shows the new trees.
+    pub stale: Option<Arc<Mutex<Vec<IVec2>>>>,
 }
+
+/// The trees rooted in one region, from outside the Forest.
+pub type Planted = Arc<dyn Fn(IVec2) -> Vec<Plant> + Send + Sync>;
 
 impl Default for TreeConfig {
     fn default() -> Self {
-        Self { seed: 0, density: 1.0, clearings: Vec::new(), shore: 0.0, specimens: Vec::new() }
+        Self { seed: 0, density: 1.0, clearings: Vec::new(), shore: 0.0, specimens: Vec::new(), planted: None, stale: None }
     }
 }
 
@@ -73,6 +83,23 @@ pub struct Plant {
     pub light: Vec3,
     /// Years grown (broadleaves: 40 is the ~9 m mature tree).
     pub age: f32,
+    /// How a living-world plant shows its Dials (flora R26); `None` for the
+    /// noise-placed trees, grown as they always were.
+    pub look: Option<Look>,
+}
+
+/// A living plant's looks (genome: Plant Dials): the tree is grown by its
+/// species' grower, then scaled to `height`, its foliage scaled by `leaf`
+/// and coloured in tone `tone`, with `fruits` fruits of `fruit_size` m in
+/// hue `bloom` hung on its crown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub height: f32,
+    pub leaf: f32,
+    pub tone: u8,
+    pub fruits: u32,
+    pub fruit_size: f32,
+    pub bloom: u8,
 }
 
 /// One candidate tree per cell this many meters across (jittered within it).
@@ -105,6 +132,9 @@ impl Scatter {
 
     /// The trees of one region (pure: same inputs, same trees).
     pub fn plants(&self, generator: &dyn Generator, region: IVec2, config: &TreeConfig) -> Vec<Plant> {
+        if let Some(planted) = &config.planted {
+            return planted(region);
+        }
         if !config.specimens.is_empty() {
             return config
                 .specimens
@@ -112,7 +142,7 @@ impl Scatter {
                 .filter(|(_, at, _, _)| region_of(Vec3::new(at.x, 0.0, at.y)) == region)
                 .filter_map(|&(species, at, seed, age)| {
                     let (h, _) = generator.ground(at.x, at.y)?;
-                    Some(Plant { species, root: Vec3::new(at.x, h - 0.08, at.y), seed, light: Vec3::Y, age })
+                    Some(Plant { species, root: Vec3::new(at.x, h - 0.08, at.y), seed, light: Vec3::Y, age, look: None })
                 })
                 .collect();
         }
@@ -176,7 +206,7 @@ impl Scatter {
                     let slope = Vec2::new(self.forest(x + e, z) - self.forest(x - e, z), self.forest(x, z + e) - self.forest(x, z - e)) / (2.0 * e);
                     let open = -slope.normalize_or_zero() * (slope.length() / 0.012).min(1.0) * 0.45;
                     let light = Vec3::new(open.x, 1.0, open.y).normalize();
-                    out.push(Plant { species, root: Vec3::new(x, low - 0.08, z), seed, light, age });
+                    out.push(Plant { species, root: Vec3::new(x, low - 0.08, z), seed, light, age, look: None });
                 }
             }
         }
@@ -329,6 +359,61 @@ pub fn grow(parts: &mut Vec<Part>, species: Species, root: Vec3, seed: u32, ligh
     }
 }
 
+/// The age at which a broadleaf reaches `height` m (`height_at`'s inverse),
+/// held to the grower's range.
+fn age_for_height(height: f32) -> f32 {
+    let k = 1.0 - (-40.0f32 / 30.0).exp();
+    let f = (height * k / 9.0).min(0.99);
+    (-30.0 * (1.0 - f).ln()).clamp(3.0, 150.0)
+}
+
+/// Grow one plant: as `grow`, then, for a living plant, its look (flora
+/// R26): scaled to its height about its root, foliage scaled and toned,
+/// fruit hung on the crown.
+pub fn grow_plant(parts: &mut Vec<Part>, plant: &Plant) {
+    let Some(look) = plant.look else {
+        grow(parts, plant.species, plant.root, plant.seed, plant.light, plant.age);
+        return;
+    };
+    let start = parts.len();
+    let age = if plant.species == Species::Broadleaf { age_for_height(look.height) } else { plant.age };
+    grow(parts, plant.species, plant.root, plant.seed, plant.light, age);
+    let top = parts[start..].iter().fold(plant.root.y, |t, p| t.max(p.hi.y));
+    let s = (look.height / (top - plant.root.y).max(0.1)).clamp(0.05, 4.0);
+    let tone = (look.tone as usize).min(3);
+    let root = plant.root;
+    let at = |p: Vec3| root + (p - root) * s;
+    for part in &mut parts[start..] {
+        let foliage = mat::is_foliage(part.material);
+        let k = if foliage { s * look.leaf } else { s };
+        let form = match part.form {
+            Form::Limb { a, b, ra, rb } => Form::Limb { a: at(a), b: at(b), ra: ra * k, rb: rb * k },
+            Form::Blob { center, radii } => Form::Blob { center: at(center), radii: radii * k },
+            Form::Cone { base, apex, radius } => Form::Cone { base: at(base), apex: at(apex), radius: radius * k },
+        };
+        let material = match part.material {
+            m if mat::LEAVES.contains(&m) => mat::LEAF_TONES[tone][mat::LEAVES.iter().position(|l| *l == m).unwrap_or(1)],
+            mat::NEEDLES => mat::NEEDLE_TONES[tone],
+            mat::FRONDS => mat::FROND_TONES[tone],
+            m => m,
+        };
+        *part = Part::new(form, material);
+    }
+    // Fruit: on the outside of random foliage parts, toward the sky.
+    let foliage: Vec<(Vec3, f32)> = parts[start..].iter().filter(|p| mat::is_foliage(p.material)).map(Part::bounding_sphere).collect();
+    if foliage.is_empty() || look.fruits == 0 {
+        return;
+    }
+    let mut rng = Rng(plant.seed.wrapping_mul(0x2545_f491) | 1);
+    let bloom = mat::BLOOM[(look.bloom as usize).min(mat::BLOOM.len() - 1)];
+    for _ in 0..look.fruits {
+        let (c, r) = foliage[(rng.next() as usize) % foliage.len()];
+        let a = rng.range(0.0, TAU);
+        let dir = Vec3::new(a.cos(), rng.range(-0.3, 0.6), a.sin()).normalize();
+        parts.push(Part::new(Form::Blob { center: c + dir * (r * 0.85), radii: Vec3::splat(look.fruit_size) }, bloom));
+    }
+}
+
 /// `dir` turned a random amount (up to `amount`) to a random side.
 fn wander(rng: &mut Rng, dir: Vec3, amount: f32) -> Vec3 {
     let (u, v) = dir.any_orthonormal_pair();
@@ -427,7 +512,7 @@ struct Grown {
 impl Grown {
     fn new(plant: Plant) -> Self {
         let mut parts = Vec::new();
-        grow(&mut parts, plant.species, plant.root, plant.seed, plant.light, plant.age);
+        grow_plant(&mut parts, &plant);
         let spheres = parts.iter().map(Part::bounding_sphere).collect();
         let lo = parts.iter().fold(Vec3::MAX, |lo, p| lo.min(p.lo));
         let hi = parts.iter().fold(Vec3::MIN, |hi, p| hi.max(p.hi));
@@ -444,8 +529,11 @@ impl Grown {
 
     /// Which of two touching trees grows: a fixed order (by seed), so every
     /// region makes the same call.
+    /// (Living plants: the taller one, so a canopy tree hides the
+    /// seedlings under it, not the other way round.)
     fn outranks(&self, other: &Grown) -> bool {
-        (self.plant.seed, self.plant.root.x.to_bits()) > (other.plant.seed, other.plant.root.x.to_bits())
+        let h = |g: &Grown| g.plant.look.map_or(0, |l| l.height.to_bits());
+        (h(self), self.plant.seed, self.plant.root.x.to_bits()) > (h(other), other.plant.seed, other.plant.root.x.to_bits())
     }
 }
 
@@ -474,6 +562,25 @@ impl<G: Generator> Forest<G> {
             inner,
             config,
             cache: Mutex::new(Cache::default()),
+        }
+    }
+
+    /// Drop regions whose trees changed (`TreeConfig::stale`) from the
+    /// cache: their candidates, and the parts of every region they reach.
+    fn forget_stale(&self) {
+        let Some(stale) = &self.config.stale else { return };
+        let regions = std::mem::take(&mut *stale.lock().unwrap());
+        if regions.is_empty() {
+            return;
+        }
+        let mut cache = self.cache.lock().unwrap();
+        for r in regions {
+            cache.candidates.remove(&r);
+            for z in -1..=1 {
+                for x in -1..=1 {
+                    cache.parts.remove(&(r + IVec2::new(x, z)));
+                }
+            }
         }
     }
 
@@ -537,6 +644,7 @@ impl<G: Generator> Forest<G> {
 
 impl<G: Generator> Generator for Forest<G> {
     fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData {
+        self.forget_stale();
         let mut data = self.inner.generate(chunk, voxel);
         let origin = chunk_origin(chunk).as_vec3() * voxel;
         let min_r = MIN_LIMB.max(voxel * 0.75);

@@ -48,6 +48,10 @@ impl Kind {
     }
 }
 
+/// Litter or Humus thinner than this (m) is only a trace and merges like a
+/// thin Layer (the exemption of decisions O41 is for real floors).
+pub const ORGANIC_TRACE: f32 = 1e-4;
+
 /// Most loose Layers a Column keeps; one more is merged into its neighbour.
 pub const MAX_LAYERS: usize = 6;
 
@@ -138,12 +142,16 @@ impl Stack {
 
     /// Merge Layers thinner than `min_layer` into the Layer below (the
     /// bottom one into Bedrock, returned), and neighbours of one kind.
+    /// Litter and Humus are never merged for being thin (decisions O41).
     pub fn tidy(&mut self, min_layer: f32) -> f32 {
         let mut to_bedrock = 0.0;
         let mut i = 0;
         while i < self.n as usize {
             let n = self.n as usize;
-            let thin = self.thick[i] < min_layer;
+            // Litter and Humus are kept however thin (decisions O41): a
+            // forest floor builds from a few mm a Year.
+            let organic = self.kind[i] == Kind::Litter as u8 || self.kind[i] == Kind::Humus as u8;
+            let thin = self.thick[i] < if organic { ORGANIC_TRACE } else { min_layer };
             let same = i > 0 && self.kind[i] == self.kind[i - 1];
             if thin || same {
                 if i == 0 {
@@ -422,12 +430,25 @@ mod tests {
     fn thin_layers_merge_into_the_layer_below() {
         let mut s = Stack::default();
         s.push(Kind::Subsoil, 1.0);
-        s.push(Kind::Humus, 0.01);
+        s.push(Kind::Sand, 0.01);
         s.push(Kind::Litter, 0.2);
         s.tidy(0.02);
         assert_eq!(s.n, 2);
         assert_eq!(s.kind_at_depth(0.1), Kind::Litter);
         assert!((s.amount(Kind::Subsoil) - 1.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_thin_forest_floor_is_kept_but_a_trace_is_not() {
+        let mut s = Stack::default();
+        s.push(Kind::Topsoil, 1.0);
+        s.push(Kind::Humus, 0.005);
+        s.push(Kind::Litter, 0.003);
+        s.tidy(0.02);
+        assert_eq!(s.n, 3);
+        s.thick[2] = ORGANIC_TRACE * 0.5;
+        s.tidy(0.02);
+        assert_eq!(s.top(), Kind::Humus);
     }
 
     #[test]

@@ -77,4 +77,4 @@
 
 ## Open
 
-See [decisions](../decisions.md#open) O19 to O31 for every question raised while drafting this, each with the fallback built.
+See [decisions](../decisions.md#open) O19 to O31 and O40 to O43 for every question raised while drafting this, each with the fallback built.

@@ -11,6 +11,9 @@
 //!   water soaks in, runs and dries; once a Year the Flow, Rivers, Lakes and
 //!   Moisture are updated and soil builds from Litter (Ground R14). Nothing
 //!   erodes (D10).
+//!   Flora (when there is any) steps once a Year after the Season that ends
+//!   it (flora R23, decisions O29): the caller runs `Flora::year` then.
+//! - The Greening is in `greening`.
 //! - [`world`] runs the history for a seed, reusing a Shaping Snapshot whose
 //!   key matches (epochs R4, see `snapshot`).
 

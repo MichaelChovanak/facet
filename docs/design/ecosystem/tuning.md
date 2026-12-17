@@ -67,11 +67,11 @@
 
 | Form | `max_height` m | `crown_ratio` | `crown_density` | `max_age` Years | `mature_years` | `growth` m/Year | `light_need` | `water_need` | `fertility_need` | `root_depth` m | `warmth_opt` °C | `warmth_width` °C | `seed_count` | `seed_range` m | `leaf_mass` kg/m² | `wood_mass` kg/m³ |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Grass | 0.5 | | 0 | | 1 | | 0.6 | 0.3 | 0.2 | 0.15 | 17 | 8 | (`grass_seeds`) | 6 | 0.3 | 0 |
-| Shrub | 2.5 | 0.5 | 0.6 | 40 | 4 | 0.4 | 0.4 | 0.4 | 0.3 | 0.4 | 17 | 6 | 6 | 8 | 0.5 | 3 |
-| Broadleaf | 14 | 0.35 | 0.8 | 220 | 15 | 0.5 | 0.35 | 0.6 | 0.5 | 1.0 | 17 | 6 | 8 | 20 | 0.5 | 0.5 |
-| Pine | 18 | 0.2 | 0.6 | 300 | 20 | 0.45 | 0.5 | 0.35 | 0.15 | 0.6 | 14 | 6 | 10 | 30 | 0.8 | 0.4 |
-| Palm | 9 | 0.35 | 0.5 | 90 | 8 | 0.6 | 0.6 | 0.5 | 0.1 | 0.5 | 20 | 5 | 4 | 12 | 0.4 | 0.6 |
+| Grass | 0.5 | | 0 | | 1 | | 0.6 | 0.3 | 0.2 | 0.1 | 17 | 8 | (`grass_seeds`) | 6 | 0.3 | 0 |
+| Shrub | 2.5 | 0.5 | 0.6 | 40 | 4 | 0.4 | 0.4 | 0.4 | 0.3 | 0.3 | 17 | 6 | 6 | 8 | 0.5 | 3 |
+| Broadleaf | 14 | 0.35 | 0.8 | 220 | 15 | 0.5 | 0.35 | 0.6 | 0.4 | 0.6 | 17 | 6 | 8 | 20 | 0.5 | 0.5 |
+| Pine | 18 | 0.2 | 0.6 | 300 | 20 | 0.45 | 0.5 | 0.35 | 0.15 | 0.4 | 14 | 6 | 10 | 30 | 0.8 | 0.4 |
+| Palm | 9 | 0.35 | 0.5 | 90 | 8 | 0.6 | 0.6 | 0.5 | 0.1 | 0.4 | 20 | 5 | 4 | 12 | 0.4 | 0.6 |
 
 Raising `max_height` makes that Form taller; `crown_density` darkens what grows under it; `light_need`, `water_need`, `fertility_need` and `root_depth` narrow where it grows; `warmth_width` widens it; `seed_count` and `seed_range` spread it faster.
 
@@ -86,6 +86,8 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `grass_dieback` | 0.3 | per Year | 0.05 to 1 | grass retreats faster when stressed | Flora R11 |
 | `grass_min_cover` | 0.02 | 0..1 | 0.005 to 0.1 | thin grass vanishes sooner | Flora R11 |
 | `grass_seeds` | 2 | per Year at full cover | 0.5 to 10 | grass spreads faster | Flora R16 |
+| `far_seeds` | 0.02 | share of seeds | 0 to 0.2 | faster colonization, less isolation | Flora R16, decisions O42 |
+| `far_range` | 400 | m | 50 to 2000 | seeds reach further | Flora R16, decisions O42 |
 | `grass_start` | 0.1 | 0..1 | 0.02 to 0.5 | a new Sward starts thicker | Flora R19, R20 |
 | `hard_vigor`, `hard_years` | 0.15, 3 | 0..1, Years | 0.05 to 0.4, 1 to 10 | plants starve sooner | Flora R12 |
 | `base_mortality` | 0.005 | per Year | 0 to 0.05 | more random deaths, more gaps | Flora R12 |
@@ -104,7 +106,8 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `founders_per_form` | 3 | | 1 to 20 | | Flora R22 |
 | `founder_vigor`, `founder_tries` | 0.3, 200 | 0..1, tries | | founders start in better spots | Flora R22 |
 | `founder_spread` | 0.1 | Dial | 0 to 0.5 | founders differ more | Flora R22 |
-| `greening_ground_years` | 10 | Years | 1 to 50 | the Ground's water and erosion update less often in the Greening | Decisions O21 |
+| `greening_ground_years` | 10 | Years | 1 to 50 | erosion updates less often in the Greening | Decisions O21 |
+| `greening_years_min` | 300 | Years | 0 to 1000 | the Greening runs longer before it may settle | Epochs R3, decisions O43 |
 | `share_settle` | 0.02 | share of land per century | 0.005 to 0.1 | the Greening ends sooner | Epochs R3, decisions O25 |
 
 ### Genome

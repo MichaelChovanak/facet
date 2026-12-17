@@ -28,13 +28,13 @@
 10. **Growth:** each Year a woody Plant's height grows by `growth` × vigor (slowed by its `wax` Dial) toward its maximum height (its Form's `max_height` scaled by `stature`), and its Age by one. It makes seeds once its Age reaches `mature_years` (scaled by `stature`).
 11. A Sward's cover grows by `grass_growth` × vigor × (1 − cover) and shrinks by `grass_dieback` × (1 − vigor) × cover each Year. A Sward under `grass_min_cover` is gone.
 12. **Death:** a woody Plant dies when its Age passes `max_age`, when it has had `hard_years` Years in a row with vigor under `hard_vigor`, or by chance: `base_mortality` a Year, and while it is a seedling (shorter than `seedling_height`) also (1 − vigor) × `seedling_mortality`.
-13. **Litter (Ground R14):** each Year a living plant drops `leaf_litter` m of Litter on every Column under its crown (a Sward: times its cover). A dying woody Plant drops `deadwood_litter` m per meter of its height, spread over its crown's Columns. A tall tree dying opens a gap in the canopy by itself (C7's treefall gaps): nothing more is needed.
+13. **Litter (Ground R14):** Litter takes the place of what is under it (decisions O40): the highest mineral Layer (Topsoil, Subsoil, Sand, Gravel), or the Bedrock if there is none, loses as much as the Litter adds, so life never moves the ground's height. Each Year a living plant drops `leaf_litter` m of Litter on every Column under its crown (a Sward: times its cover). A dying woody Plant drops `deadwood_litter` m per meter of its height, spread over its crown's Columns. A tall tree dying opens a gap in the canopy by itself (C7's treefall gaps): nothing more is needed.
 14. **Cover (Ground R15):** a Column's Cover is 1 − (1 − Sward cover) × (1 − `root_cover` × [a woody crown covers it]).
 15. **Shade (Ground R16):** a Column's Shade is the share of Light the crowns over it block before it reaches the ground (R6).
 
 ### Spread
 
-16. Each Year a mature woody Plant throws `seed_count` (scaled by its `seed` Dial) × vigor seeds; each lands at a random spot within `seed_range` (scaled by `seed`) of it. A Sward with cover over 0.5 throws `grass_seeds` × cover seeds within `seed_range`. Counts are rounded at random (1.4 seeds is 1, or 2 with chance 0.4).
+16. Each Year a mature woody Plant throws `seed_count` (scaled by its `seed` Dial) × vigor seeds; each lands at a random spot within `seed_range` (scaled by `seed`) of it, except that a share `far_seeds` of seeds (carried by wind or birds) land anywhere within `far_range` instead. A Sward with cover over 0.5 throws `grass_seeds` × cover seeds the same way. Counts are rounded at random (1.4 seeds is 1, or 2 with chance 0.4).
 17. A seed's Genome comes from Genome R4 and R6, with a mate searched for within `mate_range`.
 18. A woody seed sprouts if its Column is land, holds no woody Plant, and a seedling there would have vigor v (with the `seed` Dial's reserve): it sprouts with chance `establish` × v, at height `sprout_height`.
 19. A grass seed on a Column with no Sward starts one at cover `grass_start` with chance `establish` × v. On a Sward of another Species it takes the Column over with chance `establish` × (v − the resident's vigor) when that is positive. On its own Species, it adds nothing.
@@ -106,4 +106,4 @@
 
 ## Open
 
-See [decisions](../decisions.md#open) O19 to O31.
+See [decisions](../decisions.md#open) O19 to O31 and O40 to O43.

@@ -124,10 +124,123 @@ impl Shaping {
 pub struct Greening {
     pub greening_step: f32,
     pub greening_years_max: f32,
+    pub greening_years_min: f32,
     pub species_settle: f32,
+    pub share_settle: f32,
+    pub greening_ground_years: f32,
     pub life_erosion_scale: f32,
     pub litter_to_humus: f32,
     pub humus_to_topsoil: f32,
+    /// The Flora rules' numbers (flora R1 to R25).
+    pub flora: FloraTuning,
+    /// The Genome rules' numbers (genome R1 to R10, plant Dials).
+    pub genome: GenomeTuning,
+}
+
+/// One Form's row of the Forms table (flora R1).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormRow {
+    pub max_height: f32,
+    pub crown_ratio: f32,
+    pub crown_density: f32,
+    pub max_age: f32,
+    pub mature_years: f32,
+    pub growth: f32,
+    pub light_need: f32,
+    pub water_need: f32,
+    pub fertility_need: f32,
+    pub root_depth: f32,
+    pub warmth_opt: f32,
+    pub warmth_width: f32,
+    pub seed_count: f32,
+    pub seed_range: f32,
+    /// kg of leaf per m2 of crown (or of full Sward).
+    pub leaf_mass: f32,
+    /// kg of wood per m3 of height cubed.
+    pub wood_mass: f32,
+}
+
+/// The Forms table: one row per Form.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Forms {
+    pub grass: FormRow,
+    pub shrub: FormRow,
+    pub broadleaf: FormRow,
+    pub pine: FormRow,
+    pub palm: FormRow,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FloraTuning {
+    pub forms: Forms,
+    /// Tops of the lower three strata (m); above the last is the fourth.
+    pub strata: [f32; 3],
+    pub water_supply: f32,
+    pub grass_growth: f32,
+    pub grass_dieback: f32,
+    pub grass_min_cover: f32,
+    pub grass_seeds: f32,
+    pub grass_start: f32,
+    pub hard_vigor: f32,
+    pub hard_years: u32,
+    pub base_mortality: f32,
+    pub seedling_height: f32,
+    pub seedling_mortality: f32,
+    pub sprout_height: f32,
+    pub establish: f32,
+    pub far_seeds: f32,
+    pub far_range: f32,
+    pub leaf_litter: f32,
+    pub deadwood_litter: f32,
+    pub root_cover: f32,
+    pub fire_rate: f32,
+    pub fire_dryness: f32,
+    pub fire_spread: f32,
+    pub fire_kill: f32,
+    pub fire_kill_tall: f32,
+    pub fire_tall: f32,
+    pub graze_height: f32,
+    pub founders_per_form: u32,
+    pub founder_vigor: f32,
+    pub founder_tries: u32,
+    pub founder_spread: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenomeTuning {
+    pub mate_range: f32,
+    pub mutation_rate: f32,
+    pub mutation_size: f32,
+    pub species_check: u32,
+    pub split_rounds: u32,
+    pub species_distance: f32,
+    pub min_species_pop: u32,
+    pub stature_min: f32,
+    pub stature_water: f32,
+    pub leaf_shade: f32,
+    pub leaf_water: f32,
+    pub leaf_warmth: f32,
+    pub wax_water: f32,
+    pub wax_growth: f32,
+    pub seed_reserve: f32,
+    pub seed_count_spread: f32,
+}
+
+/// Placeholder plant looks (genome: Plant Dials, flora R26 to R28), sRGB
+/// 0..1: `tones` leaf colours per Form from green to waxy blue-grey, and
+/// `bloom_hues` flower and fruit colours.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantColors {
+    pub leaves: Vec<Rgb>,
+    pub needles: Vec<Rgb>,
+    pub fronds: Vec<Rgb>,
+    pub grass: Vec<Rgb>,
+    pub bloom: Vec<Rgb>,
 }
 
 pub type Rgb = (f32, f32, f32);
@@ -156,6 +269,9 @@ pub struct Present {
     pub brush_litter: f32,
     pub brush_radius: f32,
     pub colors: Colors,
+    pub plant_colors: PlantColors,
+    /// Heights a Plant is drawn at, from a seedling to its maximum (flora R27).
+    pub drawn_sizes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -163,6 +279,7 @@ pub struct Present {
 pub struct Checks {
     pub shaping_target: f32,
     pub headless_target: f32,
+    pub min_species_target: u32,
 }
 
 /// Which Epoch's Snapshot a key is for (each includes the ones before).
@@ -170,6 +287,22 @@ pub struct Checks {
 pub enum Through {
     Landform,
     Shaping,
+    Greening,
+}
+
+impl Greening {
+    /// The Forms table's row for `form`.
+    pub fn form(&self, form: crate::flora::Form) -> &FormRow {
+        use crate::flora::Form;
+        let f = &self.flora.forms;
+        match form {
+            Form::Grass => &f.grass,
+            Form::Shrub => &f.shrub,
+            Form::Broadleaf => &f.broadleaf,
+            Form::Pine => &f.pine,
+            Form::Palm => &f.palm,
+        }
+    }
 }
 
 impl Tuning {
@@ -194,6 +327,9 @@ impl Tuning {
         h.write(ron::to_string(&self.landform).expect("tuning serializes").as_bytes());
         if through >= Through::Shaping {
             h.write(ron::to_string(&self.shaping).expect("tuning serializes").as_bytes());
+        }
+        if through >= Through::Greening {
+            h.write(ron::to_string(&self.greening).expect("tuning serializes").as_bytes());
         }
         h.finish()
     }
@@ -243,6 +379,8 @@ mod tests {
         assert_eq!(t.shaping.shaping_step, 10.0);
         assert_eq!(t.shaping.layers.humus.capacity, 0.6);
         assert_eq!(t.checks.shaping_target, 60.0);
+        assert_eq!(t.greening.flora.forms.broadleaf.max_height, 14.0);
+        assert_eq!(t.greening.genome.species_distance, 0.15);
     }
 
     #[test]
@@ -252,6 +390,7 @@ mod tests {
         b.present.horizon_range += 10.0;
         b.greening.litter_to_humus += 0.1;
         assert_eq!(a.key(Through::Shaping), b.key(Through::Shaping));
+        assert_ne!(a.key(Through::Greening), b.key(Through::Greening));
         b.shaping.carry_rate *= 2.0;
         assert_ne!(a.key(Through::Shaping), b.key(Through::Shaping));
         assert_eq!(a.key(Through::Landform), b.key(Through::Landform));

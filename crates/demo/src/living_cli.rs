@@ -6,9 +6,13 @@
 //!   and `DIR/present/` hold a PNG map of every field (and `change.png`,
 //!   the ground worn down or built up since the Landform);
 //!   `DIR/shaping/frames/` is the Shaping's timelapse (F frames, 24 by
-//!   default); `DIR/report.txt` has the numbers; `DIR/index.html` shows it
-//!   all side by side. The Present runs Y Years (10). The Shaping is
-//!   reused from its Snapshot (in `target/living`) unless `--living-fresh`.
+//!   default); `DIR/greening/` adds the plant maps (Species, Forms,
+//!   canopy, vigor) and `DIR/greening/frames/` its timelapse;
+//!   `DIR/report.txt` has the numbers and every Species; `DIR/index.html`
+//!   shows it all side by side. The Greening runs until Settled, or
+//!   `--living-greening-years G`; the Present runs Y Years (10) with its
+//!   plants. The Shaping and the Greening are reused from their Snapshots
+//!   (in `target/living`) unless `--living-fresh`.
 //!   `--living-tuning PATH` reads another tuning file (both commands).
 //! - `--living-check`: the slice 0 acceptance checks
 //!   (`docs/design/ecosystem/roadmap.md`) on seeds 7 (the default), 11 and
@@ -21,7 +25,8 @@ use std::time::Instant;
 
 use facet::living::{self, Living, ecosystem};
 use ecosystem::epochs::{self, Present};
-use ecosystem::maps::{self, Field, Scales};
+use ecosystem::greening;
+use ecosystem::maps::{self, Field, FloraField, Scales};
 use ecosystem::{Ground, Kind, Tuning, WaterKind, stats};
 
 use crate::SEA_LEVEL;
@@ -128,19 +133,59 @@ fn shape(dir: &Path) {
         }
     }
 
+    // Greening.
+    let limit: Option<u32> = arg("--living-greening-years");
+    let green_years = limit.unwrap_or(t.greening.greening_years_max as u32).min(t.greening.greening_years_max as u32).max(1);
+    let green_every = (green_years / frames.max(1)).max(1);
+    let mut green_frames = Vec::new();
+    std::fs::create_dir_all(dir.join("greening/frames")).expect("output folder");
+    let start = Instant::now();
+    let (mut ground, mut flora, gr, reused) = greening::greened(&w.ground, &t, seed, living::HILLS_SOURCE, limit, cache.as_deref(), |g, f| {
+        if f.year.is_multiple_of(25) {
+            let pf = f.per_form();
+            eprintln!("  Greening: Year {}, {} Species alive, plants {:?}, {:.0} s", f.year, f.book.alive().count(), pf, start.elapsed().as_secs_f32());
+        }
+        if f.year.is_multiple_of(green_every) {
+            let name = format!("greening/frames/year-{:05}.png", f.year);
+            maps::write_png(&dir.join(&name), g.n, g.n, &maps::render_flora(g, f, FloraField::Species)).expect("frame");
+            green_frames.push(name);
+        }
+    });
+    if reused {
+        // A reused Greening has no frames of its own this run: keep the
+        // ones from the run that made it, if this folder has them.
+        let mut found: Vec<String> = std::fs::read_dir(dir.join("greening/frames")).map(|d| d.filter_map(|e| e.ok()).map(|e| format!("greening/frames/{}", e.file_name().to_string_lossy())).collect()).unwrap_or_default();
+        found.sort();
+        green_frames = found;
+    }
+    maps::write_epoch(&dir.join("greening"), &ground, &s, Some(&w.landform)).expect("greening maps");
+    maps::write_flora(&dir.join("greening"), &ground, &flora).expect("greening plant maps");
+    let _ = writeln!(report);
+    greening::describe(&gr, &flora, &mut report);
+    if reused {
+        let _ = writeln!(report, "  (reused from its Snapshot)");
+    }
+    stats::summarize(&ground, Some(&w.landform)).text(&mut report);
+
     // Present.
-    let mut ground = w.ground;
+    flora.evolve = false;
     let mut present = Present::new(&mut ground, &t, seed);
     for _ in 0..years * epochs::SEASONS_PER_YEAR as u32 {
         present.step(&mut ground, &t);
+        if present.season.is_multiple_of(epochs::SEASONS_PER_YEAR) {
+            flora.year(&mut ground, &t);
+        }
     }
     maps::write_epoch(&dir.join("present"), &ground, &s, Some(&w.landform)).expect("present maps");
-    let _ = writeln!(report, "\nPresent after {years} Years (water and soil only; heights frozen):");
+    maps::write_flora(&dir.join("present"), &ground, &flora).expect("present plant maps");
+    let _ = writeln!(report, "\nPresent after {years} Years (ecology only: no Mutation, heights frozen):");
+    let pf = flora.per_form();
+    let _ = writeln!(report, "  {} Species alive; plants: {} Swards, {} Shrubs, {} Broadleaves, {} Pines, {} Palms", flora.book.alive().count(), pf[0], pf[1], pf[2], pf[3], pf[4]);
     stats::summarize(&ground, Some(&w.landform)).text(&mut report);
 
-    let _ = writeln!(report, "\nNot yet simulated: Greening (slice 1), Wilding (slice 2).");
+    let _ = writeln!(report, "\nNot yet simulated: Wilding (slice 2).");
     std::fs::write(dir.join("report.txt"), &report).expect("report");
-    maps::write_viewer(dir, &["landform", "shaping", "present"], &frame_files, &report).expect("viewer");
+    maps::write_viewer(dir, &["landform", "shaping", "greening", "present"], &[("Shaping", frame_files), ("Greening (Species)", green_frames)], &report).expect("viewer");
     print!("{report}");
     println!("\nOpen {} to see every Epoch.", dir.join("index.html").display());
 }

@@ -34,17 +34,34 @@ pub mod mat {
     pub const HUMUS: MaterialId = 21;
     pub const LITTER: MaterialId = 22;
     pub const GRAVEL: MaterialId = 23;
+    /// Plants of the living world (`living`, flora R26 to R28): leaf tones
+    /// from green to waxy blue-grey (the `wax` Dial), each broadleaf tone in
+    /// three shades like `LEAVES`; needle and frond tones; flower and fruit
+    /// hues (the `bloom` Dial). Their looks come from the ecosystem tuning.
+    pub const LEAF_TONES: [[MaterialId; 3]; 4] = [[24, 25, 26], [27, 28, 29], [30, 31, 32], [33, 34, 35]];
+    pub const NEEDLE_TONES: [MaterialId; 4] = [36, 37, 38, 39];
+    pub const FROND_TONES: [MaterialId; 4] = [40, 41, 42, 43];
+    pub const BLOOM: [MaterialId; 6] = [44, 45, 46, 47, 48, 49];
+    /// The ground under a Sward, in its `wax` tone, and Topsoil with no
+    /// grass on it.
+    pub const GRASS_TONES: [MaterialId; 4] = [50, 51, 52, 53];
+    pub const BARE_SOIL: MaterialId = 54;
+
+    /// Foliage of any tree: a wisp to cut through.
+    pub fn is_foliage(m: MaterialId) -> bool {
+        matches!(m, NEEDLES | FRONDS) || LEAVES.contains(&m) || (LEAF_TONES[0][0]..=FROND_TONES[3]).contains(&m)
+    }
 
     /// Natural ground: what everything else stands on. A piece of the world
     /// that no longer touches any of it (a felled treetop, a cut-off wall)
     /// is floating.
     pub fn is_ground(m: MaterialId) -> bool {
-        matches!(m, SOIL | STONE | SAND | SNOW | SUBSOIL | HUMUS | LITTER | GRAVEL)
+        matches!(m, SOIL | STONE | SAND | SNOW | SUBSOIL | HUMUS | LITTER | GRAVEL | BARE_SOIL) || GRASS_TONES.contains(&m)
     }
 
     /// Grown by a tree: trunks, branches and foliage.
     pub fn is_tree(m: MaterialId) -> bool {
-        (BARK..=FRONDS).contains(&m)
+        (BARK..=FRONDS).contains(&m) || (LEAF_TONES[0][0]..=BLOOM[5]).contains(&m)
     }
 
     /// How packed a sample of `m` is, relative to soil (1): (see `give`)
@@ -52,8 +69,7 @@ pub mod mat {
     /// are packed.
     pub fn density(m: MaterialId) -> f32 {
         match m {
-            NEEDLES | FRONDS => 0.1,
-            m if LEAVES.contains(&m) => 0.1,
+            m if is_foliage(m) || BLOOM.contains(&m) => 0.1,
             THATCH => 0.15,
             SNOW => 0.3,
             WOOD | BARK | PALM_BARK => 0.8,
@@ -77,10 +93,10 @@ pub mod mat {
     /// worth of earth or rock.
     pub fn yield_of(m: MaterialId) -> f32 {
         match m {
-            NEEDLES | FRONDS => 0.02,
-            m if LEAVES.contains(&m) => 0.02,
+            m if is_foliage(m) || BLOOM.contains(&m) => 0.02,
             BARK | PALM_BARK => 0.5,
-            SOIL | SUBSOIL | HUMUS | LITTER | GRAVEL => 0.75,
+            SOIL | SUBSOIL | HUMUS | LITTER | GRAVEL | BARE_SOIL => 0.75,
+            m if GRASS_TONES.contains(&m) => 0.75,
             STONE => 0.8,
             _ => BUILT,
         }
@@ -177,6 +193,38 @@ impl Default for Palette {
                 look("humus", Color::srgb(0.27, 0.22, 0.15), Color::srgb(0.24, 0.18, 0.12)),
                 look("litter", Color::srgb(0.47, 0.36, 0.20), Color::srgb(0.40, 0.30, 0.18)),
                 look("gravel", Color::srgb(0.62, 0.60, 0.55), Color::srgb(0.55, 0.53, 0.49)),
+                // (Placeholders: `living` sets these from the tuning file.)
+                internal("leaves tone 1 dark", Color::srgb(0.26, 0.45, 0.17), Color::srgb(0.23, 0.40, 0.15)),
+                internal("leaves tone 1", Color::srgb(0.30, 0.52, 0.20), Color::srgb(0.27, 0.46, 0.18)),
+                internal("leaves tone 1 light", Color::srgb(0.35, 0.58, 0.23), Color::srgb(0.31, 0.52, 0.21)),
+                internal("leaves tone 2 dark", Color::srgb(0.28, 0.43, 0.26), Color::srgb(0.25, 0.38, 0.23)),
+                internal("leaves tone 2", Color::srgb(0.33, 0.50, 0.30), Color::srgb(0.29, 0.44, 0.27)),
+                internal("leaves tone 2 light", Color::srgb(0.38, 0.56, 0.34), Color::srgb(0.34, 0.50, 0.30)),
+                internal("leaves tone 3 dark", Color::srgb(0.32, 0.43, 0.34), Color::srgb(0.29, 0.38, 0.30)),
+                internal("leaves tone 3", Color::srgb(0.38, 0.50, 0.40), Color::srgb(0.34, 0.44, 0.36)),
+                internal("leaves tone 3 light", Color::srgb(0.44, 0.56, 0.46), Color::srgb(0.39, 0.50, 0.41)),
+                internal("leaves tone 4 dark", Color::srgb(0.38, 0.45, 0.42), Color::srgb(0.34, 0.40, 0.38)),
+                internal("leaves tone 4", Color::srgb(0.45, 0.53, 0.50), Color::srgb(0.40, 0.47, 0.45)),
+                internal("leaves tone 4 light", Color::srgb(0.52, 0.60, 0.57), Color::srgb(0.46, 0.53, 0.51)),
+                internal("needles tone 1", Color::srgb(0.16, 0.36, 0.20), Color::srgb(0.14, 0.32, 0.18)),
+                internal("needles tone 2", Color::srgb(0.18, 0.36, 0.27), Color::srgb(0.16, 0.32, 0.24)),
+                internal("needles tone 3", Color::srgb(0.22, 0.37, 0.34), Color::srgb(0.19, 0.33, 0.30)),
+                internal("needles tone 4", Color::srgb(0.30, 0.41, 0.42), Color::srgb(0.27, 0.36, 0.37)),
+                internal("fronds tone 1", Color::srgb(0.35, 0.58, 0.22), Color::srgb(0.31, 0.52, 0.20)),
+                internal("fronds tone 2", Color::srgb(0.38, 0.56, 0.32), Color::srgb(0.34, 0.50, 0.28)),
+                internal("fronds tone 3", Color::srgb(0.42, 0.55, 0.42), Color::srgb(0.37, 0.49, 0.37)),
+                internal("fronds tone 4", Color::srgb(0.50, 0.58, 0.52), Color::srgb(0.45, 0.52, 0.46)),
+                internal("bloom 1", Color::srgb(0.92, 0.90, 0.85), Color::srgb(0.85, 0.83, 0.78)),
+                internal("bloom 2", Color::srgb(0.95, 0.80, 0.20), Color::srgb(0.88, 0.73, 0.18)),
+                internal("bloom 3", Color::srgb(0.90, 0.45, 0.15), Color::srgb(0.83, 0.41, 0.13)),
+                internal("bloom 4", Color::srgb(0.80, 0.18, 0.20), Color::srgb(0.73, 0.16, 0.18)),
+                internal("bloom 5", Color::srgb(0.75, 0.35, 0.70), Color::srgb(0.68, 0.32, 0.64)),
+                internal("bloom 6", Color::srgb(0.35, 0.40, 0.85), Color::srgb(0.32, 0.36, 0.78)),
+                internal("grass tone 1", Color::srgb(0.40, 0.62, 0.24), Color::srgb(0.53, 0.39, 0.26)),
+                internal("grass tone 2", Color::srgb(0.43, 0.60, 0.33), Color::srgb(0.53, 0.39, 0.26)),
+                internal("grass tone 3", Color::srgb(0.48, 0.60, 0.42), Color::srgb(0.53, 0.39, 0.26)),
+                internal("grass tone 4", Color::srgb(0.55, 0.62, 0.52), Color::srgb(0.53, 0.39, 0.26)),
+                internal("bare soil", Color::srgb(0.55, 0.43, 0.29), Color::srgb(0.53, 0.39, 0.26)),
             ],
             top_threshold: 0.72,
             facet_jitter: 0.08,

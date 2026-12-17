@@ -4,11 +4,14 @@
 //! seeds compare by eye.
 //!
 //! [`write_epoch`] writes one folder of maps for one Epoch's Ground;
-//! [`write_viewer`] writes an `index.html` that lays every Epoch's maps
-//! side by side, with the Shaping's timelapse on a slider.
+//! [`write_flora`] adds the plant maps of an Epoch with life (Species,
+//! Forms, canopy height, vigor); [`write_viewer`] writes an `index.html`
+//! that lays every Epoch's maps side by side, with each timelapse (the
+//! Shaping's, the Greening's) on a slider.
 
 use std::path::Path;
 
+use crate::flora::{Flora, Form, NONE};
 use crate::ground::{Ground, WaterKind};
 
 pub type Rgb = [u8; 3];
@@ -192,10 +195,104 @@ pub fn write_epoch(dir: &Path, g: &Ground, s: &Scales, before: Option<&Ground>) 
     Ok(())
 }
 
-/// A static page showing each Epoch's maps in a row per field, the
-/// Shaping's timelapse frames on a slider, and the run's report.
-pub fn write_viewer(root: &Path, epochs: &[&str], frames: &[String], report: &str) -> std::io::Result<()> {
-    let mut fields: Vec<&str> = Field::ALL.iter().map(|f| f.file()).collect();
+/// The plant maps (flora: Observer input), with their file names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloraField {
+    /// Each Column in the colour of the Species with the most leaf over it.
+    Species,
+    /// The Form with the most leaf over it.
+    Forms,
+    /// The tallest crown's height.
+    Canopy,
+    /// Vigor of the plant rooted there (or the Sward).
+    Vigor,
+}
+
+impl FloraField {
+    pub const ALL: [FloraField; 4] = [FloraField::Species, FloraField::Forms, FloraField::Canopy, FloraField::Vigor];
+
+    pub fn file(self) -> &'static str {
+        match self {
+            FloraField::Species => "species",
+            FloraField::Forms => "forms",
+            FloraField::Canopy => "canopy",
+            FloraField::Vigor => "vigor",
+        }
+    }
+}
+
+/// A Form's colour on the maps (placeholder).
+pub fn form_color(f: Form) -> Rgb {
+    match f {
+        Form::Grass => [170, 200, 90],
+        Form::Shrub => [150, 140, 60],
+        Form::Broadleaf => [40, 130, 50],
+        Form::Pine => [20, 80, 70],
+        Form::Palm => [210, 170, 60],
+    }
+}
+
+/// A Species' colour: its Form's colour, turned by a hue from its id so
+/// relatives differ but stay near their Form.
+pub fn species_color(flora: &Flora, id: u32) -> Rgb {
+    let Some(s) = flora.book.get(id) else { return [0, 0, 0] };
+    let base = form_color(Form::from_u8(s.kind));
+    let mut h = (id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40;
+    let mut jitter = || {
+        h = h.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((h >> 33) % 120) as i32 - 60
+    };
+    let d = [jitter(), jitter(), jitter()];
+    [0, 1, 2].map(|k| (base[k] as i32 + d[k]).clamp(0, 255) as u8)
+}
+
+/// One Column's colour on a plant map.
+pub fn flora_color(g: &Ground, flora: &Flora, field: FloraField, i: usize) -> Rgb {
+    if let Some(w) = water_color(g.water_kind[i]).filter(|_| g.water_kind[i].is_water()) {
+        return shade(w, 0.75 + 0.25 * hillshade(g, i));
+    }
+    let bare = shade([120, 110, 100], hillshade(g, i));
+    let p = &flora.patches[i];
+    match field {
+        FloraField::Species => if p.species == NONE { bare } else { shade(species_color(flora, p.species), 0.6 + 0.4 * hillshade(g, i)) },
+        FloraField::Forms => {
+            let leaf: Vec<f32> = (0..crate::flora::FORMS).map(|k| p.leaf_low[k] + p.leaf_high[k]).collect();
+            let (k, most) = leaf.iter().enumerate().fold((0, 0.0f32), |b, (k, v)| if *v > b.1 { (k, *v) } else { b });
+            if most <= 0.0 { bare } else { shade(form_color(Form::ALL[k]), 0.6 + 0.4 * hillshade(g, i)) }
+        }
+        FloraField::Canopy => if p.canopy <= 0.0 { bare } else { ramp(&[[200, 230, 150], [60, 160, 60], [10, 60, 30], [0, 20, 10]], p.canopy / 25.0) },
+        FloraField::Vigor => {
+            let v = flora.plant_at(i).map(|p| p.vigor).or_else(|| (flora.sward_species[i] != NONE).then(|| flora.sward_vigor[i]));
+            match v {
+                Some(v) => ramp(&[[200, 40, 30], [230, 210, 60], [40, 170, 60]], v),
+                None => bare,
+            }
+        }
+    }
+}
+
+pub fn render_flora(g: &Ground, flora: &Flora, field: FloraField) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity(g.len() * 3);
+    for i in 0..g.len() {
+        rgb.extend_from_slice(&flora_color(g, flora, field, i));
+    }
+    rgb
+}
+
+/// Every plant map of one Epoch into `dir`.
+pub fn write_flora(dir: &Path, g: &Ground, flora: &Flora) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for f in FloraField::ALL {
+        write_png(&dir.join(format!("{}.png", f.file())), g.n, g.n, &render_flora(g, flora, f))?;
+    }
+    Ok(())
+}
+
+/// A static page showing each Epoch's maps in a row per field, each
+/// timelapse (title, frame files) on a slider, and the run's report.
+pub fn write_viewer(root: &Path, epochs: &[&str], timelapses: &[(&str, Vec<String>)], report: &str) -> std::io::Result<()> {
+    let mut fields: Vec<&str> = FloraField::ALL.iter().map(|f| f.file()).collect();
+    fields.extend(Field::ALL.iter().map(|f| f.file()));
     fields.push("change");
     let mut html = String::from(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Living map: Epochs</title><style>\
@@ -203,14 +300,15 @@ body{font:14px system-ui,sans-serif;margin:16px;background:#1b1d21;color:#ddd}h1
 table{border-collapse:collapse}td,th{padding:4px;vertical-align:top;text-align:center}\
 img{width:300px;image-rendering:pixelated;cursor:zoom-in;border:1px solid #333}img.big{width:900px}\
 pre{background:#111;padding:12px;overflow:auto;max-width:1400px}</style></head><body>\n<h1>Living map: Epochs</h1>\n\
-<p>Each column is one Epoch's result, each row one field (north is up; click a map to enlarge it). The scales are fixed, so maps compare across Epochs and seeds.</p>\n",
+<p>Each column is one Epoch's result, each row one field (north is up; click a map to enlarge it). The scales are fixed, so maps compare across Epochs and seeds. Plant maps: <b>species</b> colours each Column by the Species with the most leaf over it (relatives near their Form's colour), <b>forms</b> by Form (grass light green, shrub olive, broadleaf green, pine dark teal, palm gold), <b>canopy</b> by the tallest crown (light to dark up to 25 m), <b>vigor</b> red to green.</p>\n",
     );
-    if !frames.is_empty() {
-        html += "<h2>Shaping timelapse</h2>\n<p><input type=\"range\" id=\"t\" min=\"0\" max=\"";
-        html += &(frames.len() - 1).to_string();
-        html += "\" value=\"0\" style=\"width:600px\"> <span id=\"tl\"></span></p>\n<img id=\"ti\" class=\"big\">\n<script>const F=[";
+    for (k, (title, frames)) in timelapses.iter().enumerate() {
+        if frames.is_empty() {
+            continue;
+        }
+        html += &format!("<h2>{title} timelapse</h2>\n<p><input type=\"range\" id=\"t{k}\" min=\"0\" max=\"{}\" value=\"0\" style=\"width:600px\"> <span id=\"l{k}\"></span></p>\n<img id=\"i{k}\" class=\"big\">\n<script>(()=>{{const F=[", frames.len() - 1);
         html += &frames.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(",");
-        html += "];const t=document.getElementById('t'),i=document.getElementById('ti'),l=document.getElementById('tl');function s(){i.src=F[t.value];l.textContent=F[t.value]}t.oninput=s;s();</script>\n";
+        html += &format!("];const t=document.getElementById('t{k}'),i=document.getElementById('i{k}'),l=document.getElementById('l{k}');function s(){{i.src=F[t.value];l.textContent=F[t.value]}}t.oninput=s;s();}})();</script>\n");
     }
     html += "<h2>Maps by Epoch</h2>\n<table><tr><th></th>";
     for e in epochs {
@@ -218,6 +316,9 @@ pre{background:#111;padding:12px;overflow:auto;max-width:1400px}</style></head><
     }
     html += "</tr>\n";
     for f in &fields {
+        if !epochs.iter().any(|e| root.join(e).join(format!("{f}.png")).exists()) {
+            continue;
+        }
         html += &format!("<tr><th>{f}</th>");
         for e in epochs {
             let p = root.join(e).join(format!("{f}.png"));
