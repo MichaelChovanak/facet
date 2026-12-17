@@ -57,8 +57,8 @@
 ### Looks (pillar 4)
 
 26. A woody Plant is drawn by its Form's grower (C3): Broadleaf and Shrub as a broadleaf of its height, Pine as a conifer, Palm as a palm, all scaled to its height. Its Dials show as the genome table says: `stature` as height, `leaf` as the size of leaf clumps, needles and fronds, `wax` as one of `tones` leaf colours, `seed` as the size and number of fruits, `bloom` as their colour.
-27. A Plant is re-grown (its chunks rebuilt) only when its drawn height moves to a new one of `drawn_sizes` steps between a seedling and its maximum, or it dies (C3, Ground R21).
-28. A Sward is drawn as the colour of its Column's surface: a grass material in its `wax` tone, so meadows show their Species' tone. Its other Dials don't show yet (decisions O27).
+27. A Plant is re-grown (its chunks rebuilt) only when its drawn height moves to a new one of `drawn_sizes` steps between `seedling_height` and its maximum, when it starts bearing fruit, or when it dies (C3, Ground R21). A Plant under `seedling_height` isn't drawn.
+28. A Sward is drawn as the colour of its Column's surface: a grass material in its `wax` tone, so meadows show their Species' tone, once its cover reaches `grass_shown`. Land Topsoil with no Sward shown is drawn as bare soil. Its other Dials don't show yet (decisions O27).
 
 ## State
 

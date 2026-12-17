@@ -287,6 +287,14 @@ pub struct Present {
     pub plant_colors: PlantColors,
     /// Heights a Plant is drawn at, from a seedling to its maximum (flora R27).
     pub drawn_sizes: u32,
+    /// How a Plant's Dials are drawn (flora R26): leaf clump scale at
+    /// `leaf` 0 and 1, fruits on a mature crown at `seed` 0 and 1, and their
+    /// size (m) at `seed` 0 and 1.
+    pub look_leaf: (f32, f32),
+    pub look_fruits: (f32, f32),
+    pub look_fruit_size: (f32, f32),
+    /// A Sward shows as grass once its cover reaches this (flora R28).
+    pub grass_shown: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

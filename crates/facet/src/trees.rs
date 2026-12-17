@@ -489,9 +489,9 @@ fn palm(parts: &mut Vec<Part>, root: Vec3, rng: &mut Rng, light: Vec3) {
 // ── The forest generator ────────────────────────────────────────────────────
 
 /// Trees are placed by (seed, region) in squares this many meters across.
-const REGION: f32 = 32.0;
+pub const REGION: f32 = 32.0;
 /// How far (m) a tree's parts can reach horizontally from its root.
-const REACH: f32 = 10.0;
+pub const REACH: f32 = 10.0;
 /// Regions kept around (generation asks for the same regions over and over,
 /// once per chunk in each column).
 const CACHE_LIMIT: usize = 4096;

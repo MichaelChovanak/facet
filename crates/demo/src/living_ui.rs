@@ -6,12 +6,19 @@
 //! Shaping Snapshot is loaded from `target/living`; the first run of a
 //! seed takes a minute or two).
 //!
-//! Flags: `--living-epoch landform|shaping|present` opens the world on
-//! that Epoch's result (landform: the raw terrain, unshaped, with water
-//! run on it; shaping or present, the default: the shaped ground, with the
-//! Present running). `--overlay NAME` starts with a field draped over the
-//! ground (moisture, soil-depth, light, warmth, flow, water, height,
-//! relief, shade, cover). `--living-speed S`: Seasons per second (4).
+//! Then the Greening grows the plants (or loads its Snapshot; the first
+//! run of a seed takes a minute or two more).
+//!
+//! Flags: `--living-epoch landform|shaping|greening|present` opens the
+//! world on that Epoch's result (landform: the raw terrain, unshaped, with
+//! water run on it; shaping: the shaped ground, bare, with the Present
+//! running water and soil; greening: the grown plants, with the Present
+//! paused until Y; present, the default: the grown plants, with the
+//! Present running, plants growing, seeding and dying each Year).
+//! `--overlay NAME` starts with a field draped over the ground (moisture,
+//! soil-depth, light, warmth, flow, water, height, relief, shade, cover,
+//! or the plant maps species, forms, canopy, vigor). `--living-speed S`:
+//! Seasons per second (4).
 //! `--living-tuning PATH`: another tuning file (watched for changes like
 //! the shipped one).
 //!
@@ -22,7 +29,8 @@
 //! clicks); F again takes off.
 //!
 //! Keys: O cycles the overlay. U shows the Column under the crosshair
-//! (its Layers top down, water, Moisture, Light, Warmth). L drops test
+//! (its Layers top down, water, Moisture, Light, Warmth, and its plant and
+//! grass: Species and ancestry, age, height, vigor and what limits it). L drops test
 //! Litter around the crosshair (it becomes Humus over the Years).
 //! [ and ] slow down and speed up the Present; Y pauses it.
 
@@ -30,7 +38,8 @@ use bevy::prelude::*;
 use facet::living::ecosystem::epochs::Epoch;
 use facet::living::ecosystem::maps::Field;
 use facet::living::ecosystem::{self, Tuning};
-use facet::living::{self, Living, LivingSetup, LivingWorld};
+use facet::living::ecosystem::maps::FloraField;
+use facet::living::{self, Living, LivingSetup, LivingWorld, Overlay};
 use facet::{FirstPerson, FirstPersonCamera, Terrain};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -43,18 +52,22 @@ pub fn enabled() -> bool {
     flag("--living") || arg::<String>("--living-epoch").is_some()
 }
 
-const OVERLAYS: [Option<Field>; 11] = [
+const OVERLAYS: [Option<Overlay>; 15] = [
     None,
-    Some(Field::Moisture),
-    Some(Field::SoilDepth),
-    Some(Field::Light),
-    Some(Field::Warmth),
-    Some(Field::Flow),
-    Some(Field::Water),
-    Some(Field::Height),
-    Some(Field::Relief),
-    Some(Field::Shade),
-    Some(Field::Cover),
+    Some(Overlay::Flora(FloraField::Species)),
+    Some(Overlay::Flora(FloraField::Forms)),
+    Some(Overlay::Flora(FloraField::Canopy)),
+    Some(Overlay::Flora(FloraField::Vigor)),
+    Some(Overlay::Ground(Field::Moisture)),
+    Some(Overlay::Ground(Field::SoilDepth)),
+    Some(Overlay::Ground(Field::Light)),
+    Some(Overlay::Ground(Field::Warmth)),
+    Some(Overlay::Ground(Field::Flow)),
+    Some(Overlay::Ground(Field::Water)),
+    Some(Overlay::Ground(Field::Height)),
+    Some(Overlay::Ground(Field::Relief)),
+    Some(Overlay::Ground(Field::Shade)),
+    Some(Overlay::Ground(Field::Cover)),
 ];
 
 /// Run (or load) the World history and build the generator and plugin
@@ -67,14 +80,17 @@ pub fn prepare(seed: u32) -> (Living, LivingSetup) {
     });
     let epoch = match arg::<String>("--living-epoch") {
         Some(name) => Epoch::parse(&name).unwrap_or_else(|| {
-            eprintln!("living: no Epoch {name:?} (landform, shaping or present); opening the Present");
+            eprintln!("living: no Epoch {name:?} (landform, shaping, greening or present); opening the Present");
             Epoch::Present
         }),
         None => Epoch::Present,
     };
-    if matches!(epoch, Epoch::Greening | Epoch::Wilding) {
-        eprintln!("living: the {} isn't simulated yet (later slices); opening the Present", epoch.name());
-    }
+    let epoch = if epoch == Epoch::Wilding {
+        eprintln!("living: the Wilding isn't simulated yet (slice 2); opening the Present");
+        Epoch::Present
+    } else {
+        epoch
+    };
     let cache = Some(living::default_cache());
     eprintln!("living: World history for seed {seed} (a Shaping Snapshot is reused if one matches)...");
     let start = std::time::Instant::now();
@@ -84,10 +100,29 @@ pub fn prepare(seed: u32) -> (Living, LivingSetup) {
         }
     });
     eprintln!("living: ready in {:.1} s{}", start.elapsed().as_secs_f32(), if w.reused { " (Shaping from its Snapshot)" } else { "" });
-    let opened = if epoch >= Epoch::Shaping { w.ground } else { w.landform.clone() };
+    let looks = Arc::new(RwLock::new(tuning.clone()));
+    let (opened, flora) = if epoch >= Epoch::Greening {
+        eprintln!("living: the Greening (its Snapshot is reused if one matches)...");
+        let start = std::time::Instant::now();
+        let (g, mut f, report, reused) = ecosystem::greening::greened(&w.ground, &tuning, seed, living::HILLS_SOURCE, None, cache.as_deref(), |_, f| {
+            if f.year.is_multiple_of(50) {
+                eprintln!("  Greening: Year {}, {} Species", f.year, f.book.alive().count());
+            }
+        });
+        eprintln!("living: plants ready in {:.1} s ({} Years{}), {} Species", start.elapsed().as_secs_f32(), report.years, if reused { ", from its Snapshot" } else { "" }, f.book.alive().count());
+        f.evolve = false;
+        (g, Some(Arc::new(RwLock::new(f))))
+    } else if epoch >= Epoch::Shaping {
+        (w.ground, None)
+    } else {
+        (w.landform.clone(), None)
+    };
     let ground = Arc::new(RwLock::new(opened));
-    let generator = Living::new(seed, ground.clone(), tuning.present.edge_blend);
-    let overlay = arg::<String>("--overlay").and_then(|n| Field::parse(&n));
+    let mut generator = Living::new(seed, ground.clone(), tuning.present.edge_blend);
+    if let Some(f) = &flora {
+        generator = generator.with_flora(f.clone(), looks.clone());
+    }
+    let overlay = arg::<String>("--overlay").and_then(|n| Overlay::parse(&n));
     let setup = LivingSetup {
         seed,
         sea_level: SEA_LEVEL,
@@ -95,8 +130,11 @@ pub fn prepare(seed: u32) -> (Living, LivingSetup) {
         tuning,
         tuning_path,
         cache,
-        epoch: if epoch >= Epoch::Shaping { Epoch::Present } else { Epoch::Landform },
+        epoch,
         ground,
+        flora,
+        looks,
+        stale: generator.stale.clone(),
         landform: w.landform,
         overlay,
     };
@@ -200,7 +238,7 @@ fn panel(living: Res<LivingWorld>, inspect: Res<Inspect>, mut text: Query<&mut T
     } else {
         format!("Present, Year {year}, {season}  ({} Seasons/s{})", living.speed, if living.paused { ", paused" } else { "" })
     };
-    let overlay = living.overlay.map_or("none", |f| f.file());
+    let overlay = living.overlay.map_or("none", |o| o.name());
     let mut s = format!("Living map, seed {}\n{clock}\nOverlay: {overlay}\nO overlay  U inspect  L drop Litter  [ ] time  Y pause\nWASD fly  Space/Ctrl up/down  Shift fast  wheel speed  F land", living.seed);
     if let Some((note, _)) = &living.note {
         s += &format!("\n{note}");

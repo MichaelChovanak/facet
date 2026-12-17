@@ -21,11 +21,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 
-use ecosystem::{Ground, Kind, Surface, Tuning};
+use ecosystem::flora::{NONE, traits};
+use ecosystem::genome::Dial;
+use ecosystem::{Flora, Form as PlantForm, Ground, Kind, Surface, Tuning};
+use std::sync::Mutex;
 
 use crate::field::*;
 use crate::generate::{Generator, Hills, surface_material};
 use crate::palette::mat;
+use crate::trees::{self, Look, Planted};
 
 pub use ecosystem;
 
@@ -72,14 +76,52 @@ pub fn history(seed: u32, tuning: &Tuning, sea_level: f32, cache: Option<&std::p
 /// The generator: `Hills`, with the Living map's shaped Ground inside it.
 pub struct Living {
     hills: Hills,
+    seed: u32,
     pub ground: Arc<RwLock<Ground>>,
+    /// The plants, once the Greening has grown them (none before it).
+    pub flora: Option<Arc<RwLock<Flora>>>,
+    /// The tuning the plants and grass are drawn by (kept current on reload).
+    pub looks: Arc<RwLock<Tuning>>,
+    /// Tree regions whose plants changed, for the `Forest` to drop.
+    pub stale: Arc<Mutex<Vec<IVec2>>>,
     /// Width (m) of the band inside the map's edge where it blends into Hills.
     pub edge_blend: f32,
 }
 
 impl Living {
     pub fn new(seed: u32, ground: Arc<RwLock<Ground>>, edge_blend: f32) -> Self {
-        Self { hills: Hills::new(seed), ground, edge_blend }
+        Self { hills: Hills::new(seed), seed, ground, flora: None, looks: Arc::new(RwLock::new(Tuning::shipped())), stale: Arc::default(), edge_blend }
+    }
+
+    /// The same Living map with plants on it, drawn by `looks`.
+    pub fn with_flora(mut self, flora: Arc<RwLock<Flora>>, looks: Arc<RwLock<Tuning>>) -> Self {
+        self.flora = Some(flora);
+        self.looks = looks;
+        self
+    }
+
+    /// The woody plants of the Living map for the `Forest` (`TreeConfig::planted`).
+    pub fn planter(&self) -> Planted {
+        let me = Living { hills: Hills::new(self.seed), seed: self.seed, ground: self.ground.clone(), flora: self.flora.clone(), looks: self.looks.clone(), stale: self.stale.clone(), edge_blend: self.edge_blend };
+        Arc::new(move |region| me.planted(region))
+    }
+
+    /// The woody plants rooted in one tree region, as the trees grower
+    /// draws them (flora R26, R27).
+    pub fn planted(&self, region: IVec2) -> Vec<trees::Plant> {
+        let Some(flora) = &self.flora else { return Vec::new() };
+        let g = self.ground.read().unwrap();
+        let f = flora.read().unwrap();
+        let t = self.looks.read().unwrap();
+        let mut out = Vec::new();
+        for c in region_columns(&g, region) {
+            let Some(p) = f.plant_at(c) else { continue };
+            let Some((species, look)) = look_of(p, &t) else { continue };
+            let (x, z) = g.world(c);
+            let h = self.surface(&g, x, z).0;
+            out.push(trees::Plant { species, root: Vec3::new(x, h - 0.15, z), seed: p.id as u32, light: Vec3::Y, age: 40.0, look: Some(look) });
+        }
+        out
     }
 
     /// How much of the Living map's ground shows at (x, z): 1 inside, 0
@@ -135,6 +177,8 @@ impl Living {
 impl Generator for Living {
     fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData {
         let g = self.ground.read().unwrap();
+        let flora = self.flora.as_ref().map(|f| f.read().unwrap());
+        let looks = self.looks.read().unwrap();
         let origin = chunk_origin(chunk).as_vec3() * voxel;
         let range = DENSITY_RANGE * voxel;
         let mut heights = [0.0f32; SAMPLES * SAMPLES];
@@ -169,7 +213,7 @@ impl Generator for Living {
                     dense.density[i] = quantize(depth / voxel);
                     dense.material[i] = match columns[k] {
                         // The surface sample shows the top Layer, however thin.
-                        Some(c) if depth < voxel => material(g.stack[c].top()),
+                        Some(c) if depth < voxel => surface_look(&g, flora.as_deref(), &looks, c),
                         Some(c) => material(g.stack[c].kind_at_depth(depth)),
                         None if depth > 4.0 => mat::STONE,
                         None => surface_material(h),
@@ -188,7 +232,8 @@ impl Generator for Living {
             if g.water_kind[c] != ecosystem::WaterKind::None {
                 return None;
             }
-            return Some((h, material(g.stack[c].top())));
+            let flora = self.flora.as_ref().map(|f| f.read().unwrap());
+            return Some((h, surface_look(&g, flora.as_deref(), &self.looks.read().unwrap(), c)));
         }
         if h < 0.5 {
             return None;
@@ -197,6 +242,98 @@ impl Generator for Living {
     }
 }
 
+/// The material a Column's surface sample shows: its top Layer, or, once
+/// plants grow, its Sward's grass in its `wax` tone, and bare soil where
+/// Topsoil has no grass shown (flora R28).
+pub fn surface_look(g: &Ground, flora: Option<&Flora>, t: &Tuning, c: usize) -> MaterialId {
+    let top = g.stack[c].top();
+    let Some(f) = flora else { return material(top) };
+    if g.water_kind[c] != ecosystem::WaterKind::None {
+        return material(top);
+    }
+    if f.sward_species[c] != NONE && f.sward_cover[c] >= t.present.grass_shown {
+        return mat::GRASS_TONES[tone(f.sward_dials[c][Dial::Wax as usize])];
+    }
+    match top {
+        Kind::Topsoil => mat::BARE_SOIL,
+        k => material(k),
+    }
+}
+
+/// One of the 4 colour tones for a `wax` Dial value (flora R26, R28).
+fn tone(wax: f32) -> usize {
+    ((wax * 4.0) as usize).min(3)
+}
+
+/// The tree grower and looks a woody plant is drawn with, or `None` while
+/// it is under `seedling_height` (flora R26, R27).
+pub fn look_of(p: &ecosystem::flora::Plant, t: &Tuning) -> Option<(trees::Species, Look)> {
+    let low = t.greening.flora.seedling_height;
+    if p.height < low {
+        return None;
+    }
+    let tr = traits(t.greening.form(p.form), &p.dials, t);
+    let n = t.present.drawn_sizes.max(2) as f32 - 1.0;
+    let span = (tr.max_height - low).max(1e-3);
+    let step = (((p.height - low) / span).clamp(0.0, 1.0) * n).round();
+    let d = |k: Dial| p.dials[k as usize];
+    let lerp = |(a, b): (f32, f32), x: f32| a + (b - a) * x;
+    let p_ = &t.present;
+    let fruiting = p.age >= tr.mature;
+    let look = Look {
+        height: low + span * step / n,
+        leaf: lerp(p_.look_leaf, d(Dial::Leaf)),
+        tone: tone(d(Dial::Wax)) as u8,
+        fruits: if fruiting { lerp(p_.look_fruits, d(Dial::Seed)).round().max(0.0) as u32 } else { 0 },
+        fruit_size: lerp(p_.look_fruit_size, d(Dial::Seed)),
+        bloom: ((d(Dial::Bloom) * mat::BLOOM.len() as f32) as u8).min(mat::BLOOM.len() as u8 - 1),
+    };
+    let species = match p.form {
+        PlantForm::Pine => trees::Species::Pine,
+        PlantForm::Palm => trees::Species::Palm,
+        _ => trees::Species::Broadleaf,
+    };
+    Some((species, look))
+}
+
+/// The Columns whose centres lie in a tree region.
+fn region_columns(g: &Ground, region: IVec2) -> impl Iterator<Item = usize> + '_ {
+    let r = trees::REGION;
+    let span = |a: i32| {
+        let lo = ((a as f32 * r - g.origin) / g.cell).ceil().max(0.0) as usize;
+        let hi = (((a + 1) as f32 * r - g.origin) / g.cell).ceil().clamp(0.0, g.n as f32) as usize;
+        lo..hi.max(lo)
+    };
+    let (xs, zs) = (span(region.x), span(region.y));
+    zs.flat_map(move |z| xs.clone().map(move |x| g.index(x, z)))
+}
+
+/// What each tree region draws, hashed: its plants' drawn looks and its
+/// Columns' surface materials. Regions are numbered from the map's corner,
+/// `side` to a row; a changed hash means the region's chunks need redoing.
+fn drawn_hashes(g: &Ground, f: &Flora, t: &Tuning) -> (IVec2, usize, Vec<u64>) {
+    let r = trees::REGION;
+    let (lo, hi) = g.extent();
+    let r0 = IVec2::splat((lo / r).floor() as i32);
+    let side = ((hi / r).floor() as i32 - r0.x + 1) as usize;
+    let mut hashes = vec![0u64; side * side];
+    for (k, h) in hashes.iter_mut().enumerate() {
+        let region = r0 + IVec2::new((k % side) as i32, (k / side) as i32);
+        let mut fnv = ecosystem::tuning::Fnv::new();
+        for c in region_columns(g, region) {
+            fnv.write(&[surface_look(g, Some(f), t, c)]);
+            if let Some(p) = f.plant_at(c)
+                && let Some((_, look)) = look_of(p, t)
+            {
+                fnv.write(&p.id.to_le_bytes());
+                fnv.write(&look.height.to_le_bytes());
+                fnv.write(&[look.fruits as u8]);
+            }
+        }
+        *h = fnv.finish();
+    }
+    (r0, side, hashes)
+}
 
 // ---------------------------------------------------------------------------
 // The plugin: the Present, water surfaces, overlays, tuning reload.
@@ -209,7 +346,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 use std::collections::VecDeque;
 
 use ecosystem::epochs::{Epoch, Present};
-use ecosystem::maps::{Field, Scales};
+use ecosystem::maps::{Field, FloraField, Scales};
 use ecosystem::WaterKind;
 
 use crate::palette::Palette;
@@ -220,6 +357,26 @@ const TILE: usize = 64;
 /// How far above the ground the overlay is draped (m).
 const DRAPE: f32 = 0.3;
 
+/// A field draped over the ground: one of the Ground's, or a plant map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlay {
+    Ground(Field),
+    Flora(FloraField),
+}
+
+impl Overlay {
+    pub fn name(self) -> &'static str {
+        match self {
+            Overlay::Ground(f) => f.file(),
+            Overlay::Flora(f) => f.file(),
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Field::parse(s).map(Overlay::Ground).or_else(|| FloraField::parse(s).map(Overlay::Flora))
+    }
+}
+
 /// Everything `LivingPlugin` needs, prepared before the app starts.
 pub struct LivingSetup {
     pub seed: u32,
@@ -229,14 +386,22 @@ pub struct LivingSetup {
     pub tuning_path: PathBuf,
     /// Where Shaping Snapshots are kept.
     pub cache: Option<PathBuf>,
-    /// Which Epoch's result the world opens on: Landform (unshaped) or
-    /// Shaping (the default; the Present then runs on it).
+    /// Which Epoch's result the world opens on: Landform (unshaped),
+    /// Shaping (bare shaped ground; the Present runs water and soil),
+    /// Greening (the grown plants, the Present paused) or Present (the
+    /// default: the grown plants, with the Present running).
     pub epoch: Epoch,
     /// The Ground shared with the [`Living`] generator.
     pub ground: Arc<RwLock<Ground>>,
+    /// The plants (from the Greening on), shared with the generator.
+    pub flora: Option<Arc<RwLock<Flora>>>,
+    /// The generator's copy of the tuning, for drawing plants and grass.
+    pub looks: Arc<RwLock<Tuning>>,
+    /// Tree regions whose plants changed (the `Forest`'s `TreeConfig::stale`).
+    pub stale: Arc<Mutex<Vec<IVec2>>>,
     /// The Landform's heights, for the height-change overlay.
     pub landform: Ground,
-    pub overlay: Option<Field>,
+    pub overlay: Option<Overlay>,
     /// Seasons per second of game time.
     pub speed: f32,
 }
@@ -251,10 +416,13 @@ pub struct LivingWorld {
     pub cache: Option<PathBuf>,
     pub epoch: Epoch,
     pub ground: Arc<RwLock<Ground>>,
+    pub flora: Option<Arc<RwLock<Flora>>>,
+    pub looks: Arc<RwLock<Tuning>>,
+    pub stale: Arc<Mutex<Vec<IVec2>>>,
     pub landform: Ground,
     pub scales: Scales,
     /// The field draped over the ground, if any.
-    pub overlay: Option<Field>,
+    pub overlay: Option<Overlay>,
     /// Seasons per second; the clock stands still while `paused`.
     pub speed: f32,
     pub paused: bool,
@@ -263,8 +431,8 @@ pub struct LivingWorld {
     /// A note for the HUD (a reload, an error), with seconds left to show it.
     pub note: Option<(String, f32)>,
     present: Option<Present>,
-    stepping: Option<Task<(Present, Vec<usize>, bool)>>,
-    rebuilding: Option<Task<Result<(ecosystem::World, Tuning), String>>>,
+    stepping: Option<Task<(Present, Vec<usize>, bool, Vec<IVec2>)>>,
+    rebuilding: Option<Task<Result<Rebuilt, String>>>,
     owed: f32,
     remesh: VecDeque<(i32, i32)>,
     queued: HashSet<(i32, i32)>,
@@ -276,6 +444,10 @@ pub struct LivingWorld {
     tuning_check: f32,
 }
 
+/// A World history rerun after a tuning change: the World, and its
+/// Greening (Ground and plants) when the world has plants.
+type Rebuilt = (ecosystem::World, Option<(Ground, Flora)>, Tuning);
+
 impl LivingWorld {
     /// Year and Season of the Present.
     pub fn when(&self) -> (u64, &'static str) {
@@ -286,7 +458,50 @@ impl LivingWorld {
     /// The Column under world (x, z), described (see `stats::describe`).
     pub fn inspect(&self, x: f32, z: f32) -> Option<String> {
         let g = self.ground.read().unwrap();
-        g.column_at(x, z).map(|i| ecosystem::stats::describe(&g, i))
+        let i = g.column_at(x, z)?;
+        let mut s = ecosystem::stats::describe(&g, i);
+        if let Some(f) = &self.flora {
+            s += "\n";
+            s += &f.read().unwrap().describe(i);
+        }
+        Some(s)
+    }
+
+    /// Mark every tree region of the map stale and queue every loaded chunk
+    /// for a remesh (new plant looks, a new world).
+    fn redraw_all(&mut self, terrain: &Terrain) {
+        {
+            let g = self.ground.read().unwrap();
+            let (lo, hi) = g.extent();
+            let (r0, r1) = ((lo / trees::REGION).floor() as i32 - 1, (hi / trees::REGION).floor() as i32 + 1);
+            let mut stale = self.stale.lock().unwrap();
+            for z in r0..=r1 {
+                for x in r0..=r1 {
+                    stale.push(IVec2::new(x, z));
+                }
+            }
+        }
+        let voxel = terrain.voxel_size();
+        let columns: HashSet<(i32, i32)> = terrain.chunks.keys().map(|c| (c.x, c.z)).collect();
+        for (x, z) in columns {
+            let w = CHUNK as f32 * voxel;
+            self.queue_remesh(x as f32 * w + 1.0, z as f32 * w + 1.0);
+        }
+    }
+
+    /// Queue the chunks a tree region's plants can reach.
+    fn queue_region(&mut self, region: IVec2) {
+        let r = trees::REGION;
+        let (x0, z0) = (region.x as f32 * r - trees::REACH, region.y as f32 * r - trees::REACH);
+        let mut z = z0;
+        while z < z0 + r + 2.0 * trees::REACH + 8.0 {
+            let mut x = x0;
+            while x < x0 + r + 2.0 * trees::REACH + 8.0 {
+                self.queue_remesh(x, z);
+                x += 8.0;
+            }
+            z += 8.0;
+        }
     }
 
     /// The test brush: drop `brush_litter` m of Litter on the Columns within
@@ -345,6 +560,7 @@ impl LivingPlugin {
 impl Plugin for LivingPlugin {
     fn build(&self, app: &mut App) {
         let s = self.setup.lock().unwrap().take().expect("LivingPlugin is built once");
+        let paused = s.epoch == Epoch::Greening;
         let present = (s.epoch >= Epoch::Shaping).then(|| {
             let mut g = s.ground.write().unwrap();
             Present::new(&mut g, &s.tuning, s.seed)
@@ -363,11 +579,14 @@ impl Plugin for LivingPlugin {
             cache: s.cache,
             epoch: s.epoch,
             ground: s.ground,
+            flora: s.flora,
+            looks: s.looks,
+            stale: s.stale,
             landform: s.landform,
             scales,
             overlay: s.overlay,
             speed: s.speed,
-            paused: false,
+            paused,
             seasons: 0,
             note: None,
             present,
@@ -416,12 +635,45 @@ fn rgb(c: ecosystem::tuning::Rgb) -> Color {
 
 /// The Layer looks from the tuning file (Ground R3).
 fn apply_colors(living: Res<LivingWorld>, mut palette: ResMut<Palette>) {
-    let c = &living.tuning.present.colors;
-    for (m, (top, side)) in [(mat::SUBSOIL, c.subsoil), (mat::HUMUS, c.humus), (mat::LITTER, c.litter), (mat::GRAVEL, c.gravel)] {
+    set_colors(&living.tuning, &mut palette);
+}
+
+/// Set the Layer and plant colours of the palette from tuning (Ground R3,
+/// flora R26, R28).
+fn set_colors(t: &Tuning, palette: &mut Palette) {
+    let c = &t.present.colors;
+    let mut set = |m: MaterialId, top: Color, side: Color| {
         if let Some(look) = palette.looks.get_mut(m as usize) {
-            look.top = rgb(top);
-            look.side = rgb(side);
+            look.top = top;
+            look.side = side;
         }
+    };
+    for (m, (top, side)) in [(mat::SUBSOIL, c.subsoil), (mat::HUMUS, c.humus), (mat::LITTER, c.litter), (mat::GRAVEL, c.gravel)] {
+        set(m, rgb(top), rgb(side));
+    }
+    let p = &t.present.plant_colors;
+    let scaled = |c: ecosystem::tuning::Rgb, k: f32| Color::srgb(c.0 * k, c.1 * k, c.2 * k);
+    for k in 0..4 {
+        if let Some(&leaf) = p.leaves.get(k) {
+            // The three leaf materials of a tone: darker, plain, lighter.
+            for (j, shade) in [0.85, 1.0, 1.12].into_iter().enumerate() {
+                set(mat::LEAF_TONES[k][j], scaled(leaf, shade), scaled(leaf, shade * 0.85));
+            }
+        }
+        if let Some(&n) = p.needles.get(k) {
+            set(mat::NEEDLE_TONES[k], rgb(n), scaled(n, 0.85));
+        }
+        if let Some(&f) = p.fronds.get(k) {
+            set(mat::FROND_TONES[k], rgb(f), scaled(f, 0.85));
+        }
+        if let Some(&g) = p.grass.get(k) {
+            // Grass over soil: the blade colour on top, soil down the sides.
+            let soil = c.subsoil.0;
+            set(mat::GRASS_TONES[k], rgb(g), Color::srgb((g.0 + soil.0) * 0.5, (g.1 + soil.1) * 0.5, (g.2 + soil.2) * 0.5));
+        }
+    }
+    for (k, &b) in p.bloom.iter().enumerate().take(mat::BLOOM.len()) {
+        set(mat::BLOOM[k], rgb(b), scaled(b, 0.85));
     }
 }
 
@@ -458,39 +710,35 @@ fn reload_tuning(time: Res<Time>, mut living: ResMut<LivingWorld>, mut palette: 
         return;
     }
     use ecosystem::tuning::Through;
-    let reshape = new.key(Through::Shaping) != living.tuning.key(Through::Shaping);
+    let green = living.flora.is_some();
+    let through = if green { Through::Greening } else { Through::Shaping };
+    let reshape = new.key(through) != living.tuning.key(through);
     if reshape {
-        info!("living: Landform or Shaping tuning changed; rerunning the World history");
-        living.note = Some(("tuning changed: reshaping the world...".into(), 600.0));
+        info!("living: Landform, Shaping or Greening tuning changed; rerunning the World history");
+        living.note = Some(("tuning changed: rerunning the world's history...".into(), 600.0));
         let (seed, sea, cache, t) = (living.seed, living.sea_level, living.cache.clone(), new.clone());
         living.rebuilding = Some(AsyncComputeTaskPool::get().spawn(async move {
             let w = history(seed, &t, sea, cache.as_deref(), |_, _, _| {});
-            Ok((w, t))
+            let greened = green.then(|| {
+                let (g, f, _, _) = ecosystem::greening::greened(&w.ground, &t, seed, HILLS_SOURCE, None, cache.as_deref(), |_, _| {});
+                (g, f)
+            });
+            Ok((w, greened, t))
         }));
         return;
     }
     info!("living: tuning reloaded");
     living.note = Some(("tuning reloaded".into(), 4.0));
     living.tuning = new;
+    *living.looks.write().unwrap() = living.tuning.clone();
     {
         let t = living.tuning.clone();
         let mut g = living.ground.write().unwrap();
         ecosystem::light::light(&mut g, &t);
     }
-    let c = &living.tuning.present.colors;
-    for (m, (top, side)) in [(mat::SUBSOIL, c.subsoil), (mat::HUMUS, c.humus), (mat::LITTER, c.litter), (mat::GRAVEL, c.gravel)] {
-        if let Some(look) = palette.looks.get_mut(m as usize) {
-            look.top = rgb(top);
-            look.side = rgb(side);
-        }
-    }
-    // New colors show on chunks as they are remeshed.
-    let voxel = terrain.voxel_size();
-    let columns: HashSet<(i32, i32)> = terrain.chunks.keys().map(|c| (c.x, c.z)).collect();
-    for (x, z) in columns {
-        let w = CHUNK as f32 * voxel;
-        living.queue_remesh(x as f32 * w + 1.0, z as f32 * w + 1.0);
-    }
+    set_colors(&living.tuning, &mut palette);
+    // New colors and plant looks show on chunks as they are remeshed.
+    living.redraw_all(&terrain);
     living.water_dirty = true;
     living.overlay_dirty = true;
 }
@@ -500,7 +748,7 @@ fn finish_rebuild(mut living: ResMut<LivingWorld>, terrain: Res<Terrain>) {
     let Some(task) = &mut living.rebuilding else { return };
     let Some(result) = block_on(poll_once(task)) else { return };
     living.rebuilding = None;
-    let (mut w, t) = match result {
+    let (mut w, greened, t) = match result {
         Ok(r) => r,
         Err(e) => {
             living.note = Some((e, 8.0));
@@ -509,11 +757,18 @@ fn finish_rebuild(mut living: ResMut<LivingWorld>, terrain: Res<Terrain>) {
     };
     // Wait for a Season in flight, then replace everything.
     if let Some(task) = living.stepping.take() {
-        let (p, _, _) = block_on(task);
+        let (p, _, _, _) = block_on(task);
         living.present = Some(p);
     }
     let (seed, epoch) = (living.seed, living.epoch);
     let mut ground = if epoch >= Epoch::Shaping { w.ground } else { std::mem::replace(&mut w.landform, Ground::new(&t, w.ground.sea_level)) };
+    if let Some((g, mut f)) = greened
+        && let Some(flora) = &living.flora
+    {
+        ground = g;
+        f.evolve = false;
+        *flora.write().unwrap() = f;
+    }
     let present = if epoch >= Epoch::Shaping { Some(Present::new(&mut ground, &t, seed)) } else {
         ecosystem::epochs::derive(&mut ground, &t, seed);
         None
@@ -523,14 +778,10 @@ fn finish_rebuild(mut living: ResMut<LivingWorld>, terrain: Res<Terrain>) {
     living.seasons = 0;
     living.landform = if epoch >= Epoch::Shaping { w.landform } else { living.ground.read().unwrap().clone() };
     living.scales = Scales::for_run(&living.landform, &t);
+    *living.looks.write().unwrap() = t.clone();
     living.tuning = t;
     living.note = Some((format!("world reshaped ({})", if w.reused { "from a Snapshot" } else { "new Shaping" }), 6.0));
-    let voxel = terrain.voxel_size();
-    let columns: HashSet<(i32, i32)> = terrain.chunks.keys().map(|c| (c.x, c.z)).collect();
-    for (x, z) in columns {
-        let s = CHUNK as f32 * voxel;
-        living.queue_remesh(x as f32 * s + 1.0, z as f32 * s + 1.0);
-    }
+    living.redraw_all(&terrain);
     living.water_dirty = true;
     living.overlay_dirty = true;
 }
@@ -538,7 +789,7 @@ fn finish_rebuild(mut living: ResMut<LivingWorld>, terrain: Res<Terrain>) {
 /// Run the Present's Seasons on a worker, `speed` per second.
 fn run_present(time: Res<Time>, mut living: ResMut<LivingWorld>) {
     if let Some(task) = &mut living.stepping {
-        let Some((present, changed, new_year)) = block_on(poll_once(task)) else { return };
+        let Some((present, changed, new_year, regions)) = block_on(poll_once(task)) else { return };
         living.stepping = None;
         living.present = Some(present);
         living.seasons += 1;
@@ -549,9 +800,15 @@ fn run_present(time: Res<Time>, mut living: ResMut<LivingWorld>) {
         for (x, z) in cols {
             living.queue_remesh(x, z);
         }
+        if !regions.is_empty() {
+            living.stale.lock().unwrap().extend(regions.iter().copied());
+            for r in regions {
+                living.queue_region(r);
+            }
+        }
         if new_year {
             living.water_dirty = true;
-            living.overlay_dirty |= living.overlay.is_some_and(|f| matches!(f, Field::Moisture | Field::Water | Field::Flow | Field::Relief));
+            living.overlay_dirty |= living.overlay.is_some_and(|o| matches!(o, Overlay::Flora(_) | Overlay::Ground(Field::Moisture | Field::Water | Field::Flow | Field::Relief | Field::Shade)));
         }
     }
     if living.paused || living.present.is_none() || living.rebuilding.is_some() {
@@ -562,12 +819,22 @@ fn run_present(time: Res<Time>, mut living: ResMut<LivingWorld>) {
         return;
     }
     living.owed -= 1.0;
-    let (mut present, ground, tuning) = (living.present.take().unwrap(), living.ground.clone(), living.tuning.clone());
+    let (mut present, ground, flora, tuning) = (living.present.take().unwrap(), living.ground.clone(), living.flora.clone(), living.tuning.clone());
     living.stepping = Some(AsyncComputeTaskPool::get().spawn(async move {
         let mut g = ground.write().unwrap();
         let changed = present.step(&mut g, &tuning);
         let new_year = present.season.is_multiple_of(ecosystem::epochs::SEASONS_PER_YEAR);
-        (present, changed, new_year)
+        // A Year of plants after the Season that ends it (epochs R6: no
+        // Mutation in the Present), and the tree regions whose drawing moved.
+        let mut regions = Vec::new();
+        if new_year && let Some(flora) = flora {
+            let mut f = flora.write().unwrap();
+            let (r0, side, before) = drawn_hashes(&g, &f, &tuning);
+            f.year(&mut g, &tuning);
+            let (_, _, after) = drawn_hashes(&g, &f, &tuning);
+            regions = (0..before.len()).filter(|&k| before[k] != after[k]).map(|k| r0 + IVec2::new((k % side) as i32, (k / side) as i32)).collect();
+        }
+        (present, changed, new_year, regions)
     }));
 }
 
@@ -703,6 +970,8 @@ fn draw_overlay(mut commands: Commands, mut living: ResMut<LivingWorld>, assets:
     let Some(field) = living.overlay else { return };
     let ground = living.ground.clone();
     let g = ground.read().unwrap();
+    let flora_arc = living.flora.clone();
+    let flora = flora_arc.as_ref().map(|f| f.read().unwrap());
     let tiles = g.n.div_ceil(TILE);
     let mut spawned = Vec::new();
     for tz in 0..tiles {
@@ -718,7 +987,11 @@ fn draw_overlay(mut commands: Commands, mut living: ResMut<LivingWorld>, assets:
                     let (wx, wz) = g.world(i);
                     let top = g.height[i].max(if matches!(g.water_kind[i], WaterKind::Lake | WaterKind::Sea) { g.level[i] } else { f32::MIN });
                     positions.push([wx, top + DRAPE, wz]);
-                    let c = ecosystem::maps::color(&g, field, i, &living.scales);
+                    let c = match (field, &flora) {
+                        (Overlay::Ground(f), _) => ecosystem::maps::color(&g, f, i, &living.scales),
+                        (Overlay::Flora(f), Some(fl)) => ecosystem::maps::flora_color(&g, fl, f, i),
+                        (Overlay::Flora(_), None) => [128, 128, 128],
+                    };
                     colors.push(Color::srgba_u8(c[0], c[1], c[2], 150).to_linear().to_f32_array());
                 }
             }
@@ -744,7 +1017,7 @@ fn draw_overlay(mut commands: Commands, mut living: ResMut<LivingWorld>, assets:
 
 impl LivingWorld {
     /// Show `field` draped over the map (or nothing).
-    pub fn set_overlay(&mut self, field: Option<Field>) {
+    pub fn set_overlay(&mut self, field: Option<Overlay>) {
         self.overlay = field;
         self.overlay_dirty = true;
     }

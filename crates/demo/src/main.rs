@@ -171,8 +171,9 @@ fn main() {
 /// Voxel size sets the facet scale: bigger voxels = bigger, flatter triangles.
 fn terrain_plugin(seed: u32, living: Option<facet::living::Living>) -> FacetPlugin {
     let mut plugin = if let Some(generator) = living {
-        // The Living map: no trees until the Greening (slice 1) grows them.
-        let mut p = FacetPlugin::new(generator);
+        // The Living map: its trees are the Greening's plants (none before it).
+        let trees = TreeConfig { seed, planted: Some(generator.planter()), stale: Some(generator.stale.clone()), ..TreeConfig::default() };
+        let mut p = FacetPlugin::new(Forest::new(generator, trees));
         p.gameplay = facet::Gameplay::Living;
         p
     } else if let Some(n) = arg::<u32>("--specimens") {

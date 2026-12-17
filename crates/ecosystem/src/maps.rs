@@ -219,6 +219,10 @@ impl FloraField {
             FloraField::Vigor => "vigor",
         }
     }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.file() == s)
+    }
 }
 
 /// A Form's colour on the maps (placeholder).

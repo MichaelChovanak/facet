@@ -141,6 +141,9 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 | `tones` | 4 leaf colours per Form, from green to waxy blue-grey (placeholder sRGB in the data file) | Genome Plant Dials, Flora R26, R28 |
 | `bloom_hues` | 6 flower and fruit colours (placeholder sRGB) | Genome Plant Dials |
 | `drawn_sizes` | 6 heights a Plant is drawn at, between a seedling and its maximum | Flora R27 |
+| `look_leaf` | 0.7 to 1.3: leaf clump scale at `leaf` 0 and 1 | Flora R26 |
+| `look_fruits`, `look_fruit_size` | 8 to 2 fruits, 0.12 to 0.3 m, at `seed` 0 and 1, on a mature crown only | Flora R26 |
+| `grass_shown` | 0.3: Sward cover from which a Column shows as grass, not bare soil | Flora R28 |
 
 ## Change log
 
