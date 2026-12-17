@@ -420,7 +420,10 @@ Ground, the Landform and the Shaping; plants (the Greening) come next.
   (new materials `SUBSOIL`, `HUMUS`, `LITTER`, `GRAVEL`; Topsoil is `SOIL`,
   Bedrock `STONE`), so a dig shows the Layers; outside it is `Hills`, and
   the two blend over the map's last 64 m. `LivingPlugin` draws Rivers,
-  Streams and Lakes as water surfaces at their own heights, drapes a field
+  Streams and Lakes as water surfaces at their own heights (a Lake across
+  its whole basin, shallow rim included, with a skirt that runs under the
+  shore so the water meets the ground; only within the terrain's view
+  distance, and not in the edge band), drapes a field
   overlay over the ground, runs the Present on a worker thread and
   regenerates chunks whose surface Layer changed.
 

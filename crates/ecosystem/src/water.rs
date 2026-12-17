@@ -314,10 +314,9 @@ pub fn classify(g: &mut Ground, r: &Routing, tuning: &Tuning) {
             WaterKind::None
         };
         g.water_kind[c] = kind;
-        g.level[c] = match kind {
-            WaterKind::Sea | WaterKind::Lake => r.level[c],
-            _ => g.height[c],
-        };
+        // (Shallow pooled water, too thin for a Lake, keeps its level: the
+        // drawn water reaches the shore.)
+        g.level[c] = r.level[c];
     }
 }
 

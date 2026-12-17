@@ -1,7 +1,7 @@
 //! The World history (epochs R1 to R7): Landform, then the Shaping, then
 //! the Present. (The Greening and the Wilding come with later slices.)
 //!
-//! - [`shape`] runs rain, runoff, erosion, deposition and slumping at
+//! - [`shape`] runs rain, runoff, erosion, deposition, slumping and channel carving at
 //!   `shaping_step` Years per Step until the mean height change stays under
 //!   `shaping_settle` over `settle_window` Steps (Settled) or
 //!   `shaping_years_max` runs out (epochs R3, edge cases).
@@ -129,6 +129,7 @@ pub fn shape(g: &mut Ground, tuning: &Tuning, seed: u32, mut on_step: impl FnMut
         water::classify(g, r, tuning);
         erosion::erode(g, r, tuning, dt, 1.0);
         erosion::slump(g, tuning);
+        erosion::carve(g, &Routing::new(g), tuning);
         report.rates.push(mean_change(&g.height, &before) / dt * 100.0);
         before.copy_from_slice(&g.height);
         report.steps = step;
@@ -149,6 +150,11 @@ pub fn shape(g: &mut Ground, tuning: &Tuning, seed: u32, mut on_step: impl FnMut
     }
     let r = Routing::new(g);
     settle_water(g, tuning, &r);
+    // The steady Flow can make channels of Columns the last Step didn't
+    // carve: cut those too.
+    if erosion::carve(g, &r, tuning) > 0 {
+        settle_water(g, tuning, &Routing::new(g));
+    }
     light::warmth(g, tuning, seed);
     report.seconds = start.elapsed().as_secs_f32();
     report

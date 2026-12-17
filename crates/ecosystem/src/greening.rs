@@ -58,7 +58,7 @@ pub struct GreeningReport {
     pub light_seconds: f32,
 }
 
-/// Erosion and slumping over `years` with life on it, at
+/// Erosion, slumping and channel carving over `years` with life on it, at
 /// `life_erosion_scale` (D10). The Shaping froze Flow, Rivers, Lakes and
 /// Moisture's base (epochs R1, R2), so water isn't rerun: erosion reads the
 /// frozen Flow, and plants the frozen Moisture.
@@ -66,6 +66,8 @@ pub fn ground_years(g: &mut Ground, t: &Tuning, years: f32) {
     let r = Routing::new(g);
     erosion::erode(g, &r, t, years, t.greening.life_erosion_scale);
     erosion::slump(g, t);
+    // Keep the frozen Streams and Rivers one continuous cut (decisions O32).
+    erosion::carve(g, &Routing::new(g), t);
 }
 
 /// Run the Greening on a shaped Ground. `limit` caps it at that many Years

@@ -50,6 +50,8 @@
 | `topsoil_share` | 0.5 | 0..1 | 0.1 to 0.9 | more Topsoil, less Subsoil at the start | O3 |
 | Snow in the Layer table | fertility 0, capacity 0, erodibility 0.02 | | | | O2 |
 | `lake_min_depth` | 0.25 | m | 0.05 to 1 | fewer, deeper Lakes | O4 |
+| `carve_depth` | 2 | m | 0 to 10 | rivers cut through higher dams; fewer Lakes along them (0: no cutting) | O32 |
+| `carve_grade` | 0.01 | m per Column | 0.001 to 0.1 | steeper cuts | O32 |
 | `light_direct_share` | 0.5 | 0..1 | 0 to 1 | slope direction matters more than open sky | O5 |
 | `warmth_noise_scale` | 256 | m | 64 to 2048 | broader warm and cool patches | O6 |
 | `river_depth` | 0.4 | m | 0.1 to 2 | deeper-looking rivers | O7 |
@@ -151,6 +153,7 @@ Raising `max_height` makes that Form taller; `crown_density` darkens what grows 
 |---|---|---|---|
 | 2026-12-17 | `rain_mean` | 0.45 (0..1) → 0.8 m per Year | Water became a real quantity (D6, D7) |
 | 2026-12-17 | `river_threshold` | 50000 → 10000 m³ per Year | Building slice 0: on `Hills`, the biggest catchments carry 20 000 to 60 000 m³ a Year at the default rain, so at 50 000 almost no River formed |
+| 2026-12-17 | `carve_depth`, `carve_grade` | new: 2 m, 0.01 m per Column | Michael saw rivers as rows of holes; channels now cut through low dams (O32) |
 | 2026-12-17 | `bedrock_erodibility` | 0.02 → 0.002 | Building slice 0: at 0.02 channels cut bare rock about 2 m a century, slopes steepened instead of easing, and the Shaping never Settled within `shaping_years_max`; at 0.002 the 2 km map Settles after about 2000 Years |
 | 2026-12-17 | `grass_seeds`, `establish`, `seedling_mortality`, `far_seeds` | 2 → 6, 0.3 → 0.5, 0.5 → 0.3, 0.02 → 0.05 | Building slice 1, seed 7: from a few founders, much of the land was still bare after 300 Years |
 | 2026-12-17 | broadleaf `water_need` | (draft) → 0.45 | Building slice 1: Broadleaf died out by Year 44 on seed 7 |

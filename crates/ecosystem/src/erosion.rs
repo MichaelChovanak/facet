@@ -11,13 +11,17 @@
 //! uphill. Sediment dropped in a Lake or the Sea raises its bed (deltas);
 //! sediment carried off the map is gone.
 //!
+//! [`carve`] cuts Streams and Rivers through the low dams that the Step
+//! left across them (a slumped bank, a gravel bar), so a channel runs as
+//! one continuous cut instead of a row of pits.
+//!
 //! [`slump`] lets loose Layers slide wherever the drop to a neighbour is
 //! steeper than `talus_angle`; Bedrock never slumps.
 
 use crate::ground::{Ground, Kind, WaterKind};
 
 use crate::tuning::Tuning;
-use crate::water::{Cells, Routing};
+use crate::water::{Cells, NONE, Routing};
 
 /// One Step of `years` of running-water erosion; `scale` multiplies it
 /// (1 in the Shaping, `life_erosion_scale` in the Greening).
@@ -116,6 +120,99 @@ pub fn erode(g: &mut Ground, r: &Routing, tuning: &Tuning, years: f32, scale: f3
             *f = f.min(h);
         });
     });
+}
+
+/// Cut every Stream and River out of the pits it lies in (O32): from a
+/// pooled channel Column, follow the way its water would leave (the
+/// Routing's `parent`s) and lower each Column on it to just below the one
+/// before (`carve_grade` per Column), until the ground already falls away.
+/// A dam higher than `carve_depth` above the pit is left whole (the water
+/// stays a Lake). The lowest pits go first, so one cut drains the pits
+/// above it. Then a channel's diagonal steps are widened to run edge to
+/// edge. Material cut away is carried off. Returns the Columns cut.
+pub fn carve(g: &mut Ground, r: &Routing, tuning: &Tuning) -> usize {
+    let sh = &tuning.shaping;
+    if sh.carve_depth <= 0.0 {
+        return 0;
+    }
+    let n = g.n;
+    let mut pits: Vec<u32> = (0..g.len())
+        .filter(|&c| g.flow[c] >= sh.stream_threshold && g.height[c] >= g.sea_level && r.level[c] - g.height[c] > 1e-4)
+        .map(|c| c as u32)
+        .collect();
+    pits.sort_by(|&a, &b| g.height[a as usize].total_cmp(&g.height[b as usize]).then(a.cmp(&b)));
+    let mut path: Vec<(usize, f32)> = Vec::new();
+    let mut cut = 0;
+    for q in pits {
+        let q = q as usize;
+        path.clear();
+        let mut h = g.height[q];
+        let (mut k, mut prev, mut ok) = (r.parent[q], q, true);
+        while k != NONE {
+            let ku = k as usize;
+            let diag = ku.abs_diff(prev) != 1 && ku.abs_diff(prev) != n;
+            let target = h - sh.carve_grade * if diag { std::f32::consts::SQRT_2 } else { 1.0 };
+            if g.height[ku] <= target {
+                // Lower already: on through it if it's pooled too.
+                if r.level[ku] - g.height[ku] <= 1e-4 {
+                    break;
+                }
+                h = g.height[ku];
+                prev = ku;
+                k = r.parent[ku];
+                continue;
+            }
+            if g.height[ku] - target > sh.carve_depth || path.len() > 4096 {
+                ok = false;
+                break;
+            }
+            path.push((ku, target));
+            h = target;
+            prev = ku;
+            k = r.parent[ku];
+        }
+        if !ok {
+            continue;
+        }
+        for &(c, target) in &path {
+            let mut lower = g.height[c] - target;
+            if lower <= 0.0 {
+                continue;
+            }
+            lower -= g.stack[c].take(lower, |_, _| {});
+            g.bedrock[c] -= lower.max(0.0);
+            g.restack(c);
+            cut += 1;
+        }
+    }
+    // A channel that steps diagonally touches the next Column only at a
+    // corner, and the ground between them rises over the two banks either
+    // side: a row of dimples, not a cut. Lower the lower bank to halfway
+    // down the step, so the channel runs edge to edge.
+    for c in 0..g.len() {
+        if g.flow[c] < sh.stream_threshold || g.height[c] < g.sea_level {
+            continue;
+        }
+        let mut to = NONE as usize;
+        r.each(c, true, |nb, _| to = nb);
+        if to == NONE as usize || to.abs_diff(c) == 1 || to.abs_diff(c) == n {
+            continue;
+        }
+        let (x, z) = g.xz(c);
+        let (tx, tz) = g.xz(to);
+        let (a, b) = (g.index(tx, z), g.index(x, tz));
+        let bank = if g.height[a] <= g.height[b] { a } else { b };
+        let mid = 0.5 * (g.height[c] + g.height[to]);
+        let mut lower = g.height[bank] - mid;
+        if g.height[to] >= g.height[c] || lower <= 0.0 {
+            continue;
+        }
+        lower -= g.stack[bank].take(lower, |_, _| {});
+        g.bedrock[bank] -= lower.max(0.0);
+        g.restack(bank);
+        cut += 1;
+    }
+    cut
 }
 
 /// Slide loose material down slopes steeper than `talus_angle` (Ground
