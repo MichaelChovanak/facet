@@ -12,7 +12,7 @@
 |---|---|---|
 | [Ideas log](ideas.md) | 0 Capture | Michael's answers of 2026-12-17 triaged |
 | [Vision](vision.md) | 1 to 3 Seed, pillars, loops | Reworked for an observer, flora first, headless; pillars provisional |
-| [Life plan](life-plan.md) | 4 Systems (plan) | Proposed 2026-12-17: the creature layers from Litter slimes up, questions L1 to L8 |
+| [Life plan](life-plan.md) | 4 Systems (plan) | Proposed 2026-12-17: the creature layers from Litter slimes up, questions L1 to L9 |
 | [Systems](systems/AGENTS.md) | 4 Systems | [Ground](systems/ground.md) and [Epochs](systems/epochs.md) specced; [Fauna](systems/fauna.md) drafted for review; Flora and the rest scoped |
 | [Tuning](tuning.md) | 4 Numbers | Rough Ground values, in `assets/ecosystem/tuning.ron`; two changed and ten provisional ones added while building slice 0 |
 | `content.md` | 5 Content | Not started: plant forms come with the Flora spec |
