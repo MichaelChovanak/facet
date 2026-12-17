@@ -48,7 +48,7 @@ fn put_f32s(w: &mut impl Write, v: &[f32]) -> std::io::Result<()> {
 fn get_f32s(r: &mut impl Read, len: usize) -> std::io::Result<Vec<f32>> {
     let mut buf = vec![0u8; len * 4];
     r.read_exact(&mut buf)?;
-    Ok(buf.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+    Ok(buf.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect())
 }
 
 pub fn save(path: &Path, g: &Ground, report: &ShapingReport) -> std::io::Result<()> {
@@ -116,7 +116,7 @@ pub fn load(path: &Path) -> Option<(Ground, ShapingReport)> {
     r.read_exact(&mut bytes).ok()?;
     let mut stack = Vec::with_capacity(len);
     let mut kinds = Vec::with_capacity(len);
-    for rec in bytes.chunks_exact(1 + MAX_LAYERS * 5 + 1) {
+    for rec in bytes.as_chunks::<{ 1 + MAX_LAYERS * 5 + 1 }>().0 {
         let mut s = Stack { n: rec[0], ..Stack::default() };
         s.kind.copy_from_slice(&rec[1..1 + MAX_LAYERS]);
         for (k, t) in s.thick.iter_mut().enumerate() {
