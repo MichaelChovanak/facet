@@ -58,6 +58,85 @@
 | Layer colors (Subsoil, Humus, Litter, Gravel) | top and side sRGB | 0..1 | | | Placeholders |
 | `sun_azimuth`, `sun_elevation` | 180, 45 | degrees | | | `sun_direction` split in two; north is -Z |
 
+
+## Flora and Genome (drafted 2026-12-17)
+
+*Drafted with the [Flora](systems/flora.md) and [Genome](systems/genome.md) specs (C11): rough starting values, provisional like the rules. They sit in the `greening` section of the data file (the Greening is the first Epoch they change), except the looks, in `present`.*
+
+### Forms
+
+| Form | `max_height` m | `crown_ratio` | `crown_density` | `max_age` Years | `mature_years` | `growth` m/Year | `light_need` | `water_need` | `fertility_need` | `root_depth` m | `warmth_opt` °C | `warmth_width` °C | `seed_count` | `seed_range` m | `leaf_mass` kg/m² | `wood_mass` kg/m³ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Grass | 0.5 | | 0 | | 1 | | 0.6 | 0.3 | 0.2 | 0.15 | 17 | 8 | (`grass_seeds`) | 6 | 0.3 | 0 |
+| Shrub | 2.5 | 0.5 | 0.6 | 40 | 4 | 0.4 | 0.4 | 0.4 | 0.3 | 0.4 | 17 | 6 | 6 | 8 | 0.5 | 3 |
+| Broadleaf | 14 | 0.35 | 0.8 | 220 | 15 | 0.5 | 0.35 | 0.6 | 0.5 | 1.0 | 17 | 6 | 8 | 20 | 0.5 | 0.5 |
+| Pine | 18 | 0.2 | 0.6 | 300 | 20 | 0.45 | 0.5 | 0.35 | 0.15 | 0.6 | 14 | 6 | 10 | 30 | 0.8 | 0.4 |
+| Palm | 9 | 0.35 | 0.5 | 90 | 8 | 0.6 | 0.6 | 0.5 | 0.1 | 0.5 | 20 | 5 | 4 | 12 | 0.4 | 0.6 |
+
+Raising `max_height` makes that Form taller; `crown_density` darkens what grows under it; `light_need`, `water_need`, `fertility_need` and `root_depth` narrow where it grows; `warmth_width` widens it; `seed_count` and `seed_range` spread it faster.
+
+### Life
+
+| Name | Value | Unit | Range | Raising it... | Used by |
+|---|---|---|---|---|---|
+| `strata` | 0.5, 3, 10 | m | | moves the height bands crowns shade in | Flora R6 |
+| `water_supply` | 1.0 | water need per Column | 0.3 to 3 | less competition for water | Flora R7 |
+| `growth` scale | per Form | m per Year | | | Flora R10 |
+| `grass_growth` | 0.5 | per Year | 0.1 to 1 | meadows close faster | Flora R11 |
+| `grass_dieback` | 0.3 | per Year | 0.05 to 1 | grass retreats faster when stressed | Flora R11 |
+| `grass_min_cover` | 0.02 | 0..1 | 0.005 to 0.1 | thin grass vanishes sooner | Flora R11 |
+| `grass_seeds` | 2 | per Year at full cover | 0.5 to 10 | grass spreads faster | Flora R16 |
+| `grass_start` | 0.1 | 0..1 | 0.02 to 0.5 | a new Sward starts thicker | Flora R19, R20 |
+| `hard_vigor`, `hard_years` | 0.15, 3 | 0..1, Years | 0.05 to 0.4, 1 to 10 | plants starve sooner | Flora R12 |
+| `base_mortality` | 0.005 | per Year | 0 to 0.05 | more random deaths, more gaps | Flora R12 |
+| `seedling_height` | 1.0 | m | 0.3 to 3 | seedlings stay fragile longer | Flora R12 |
+| `seedling_mortality` | 0.5 | per Year at vigor 0 | 0 to 1 | fewer seedlings survive shade | Flora R12 |
+| `sprout_height` | 0.3 | m | 0.05 to 1 | | Flora R18 |
+| `establish` | 0.3 | 0..1 | 0.05 to 1 | more seeds take | Flora R18, R19 |
+| `leaf_litter` | 0.003 | m per Year under a full crown | 0.0005 to 0.01 | faster forest floor | Flora R13 |
+| `deadwood_litter` | 0.002 | m per m of height | 0 to 0.01 | | Flora R13 |
+| `root_cover` | 0.7 | 0..1 | 0.3 to 1 | woods hold soil better | Flora R14 |
+| `fire_rate` | 0.05 | fires per km² of land per Year | 0 to 1 | more fires, more meadow | Flora R20 |
+| `fire_dryness` | 0.35 | Moisture | 0.1 to 0.6 | more of the land can burn | Flora R20 |
+| `fire_spread` | 0.6 | 0..1 | 0.2 to 1 | bigger fires | Flora R20 |
+| `fire_kill`, `fire_kill_tall`, `fire_tall` | 0.9, 0.2, 6 | chance, chance, m | | | Flora R20 |
+| `graze_height` | 2 | m | 0.5 to 5 | more leaf counts as in reach | Flora R24, R25 |
+| `founders_per_form` | 3 | | 1 to 20 | | Flora R22 |
+| `founder_vigor`, `founder_tries` | 0.3, 200 | 0..1, tries | | founders start in better spots | Flora R22 |
+| `founder_spread` | 0.1 | Dial | 0 to 0.5 | founders differ more | Flora R22 |
+| `greening_ground_years` | 10 | Years | 1 to 50 | the Ground's water and erosion update less often in the Greening | Decisions O21 |
+| `share_settle` | 0.02 | share of land per century | 0.005 to 0.1 | the Greening ends sooner | Epochs R3, decisions O25 |
+
+### Genome
+
+| Name | Value | Unit | Range | Raising it... | Used by |
+|---|---|---|---|---|---|
+| `mate_range` | 30 | m | 5 to 200 | populations mix more, split less | Genome R4 |
+| `mutation_rate` | 0.1 | per Dial per newborn | 0.01 to 0.5 | faster drift | Genome R6 |
+| `mutation_size` | 0.05 | Dial | 0.01 to 0.2 | bigger jumps | Genome R6 |
+| `species_check` | 10 | Years | 1 to 50 | | Genome R8 |
+| `split_rounds` | 5 | | 1 to 20 | | Genome R8 |
+| `species_distance` | 0.15 | Dial distance | 0.05 to 0.5 | fewer, broader Species | Genome R8, D2 |
+| `min_species_pop` | 30 | members | 5 to 500 | fewer small Species | Genome R8 |
+| `min_species_target` | 10 | Species after 300 Years | 3 to 50 | | Slice 1 check |
+| `stature_min` | 0.5 | × | 0.2 to 0.9 | narrower range of heights | Genome Plant Dials |
+| `stature_water` | 0.4 | + × need | 0 to 1 | tall costs more water | Genome Plant Dials |
+| `leaf_shade` | 0.5 | × | 0 to 0.9 | big leaves cope better with shade | Genome Plant Dials |
+| `leaf_water` | 0.5 | + × need | 0 to 1 | big leaves cost more water | Genome Plant Dials |
+| `leaf_warmth` | 0.8 | × | 0 to 1.5 | leaf size matters more for Warmth | Genome Plant Dials |
+| `wax_water` | 0.5 | × | 0 to 0.9 | wax saves more water | Genome Plant Dials |
+| `wax_growth` | 0.4 | × | 0 to 0.9 | wax slows growth more | Genome Plant Dials |
+| `seed_reserve` | 0.5 | + factor | 0 to 1 | big seeds establish better | Genome Plant Dials |
+| `seed_count_spread` | 0.8 | × | 0 to 0.95 | seed size changes seed count more | Genome Plant Dials |
+
+### Looks (Present section)
+
+| Name | Value | Used by |
+|---|---|---|
+| `tones` | 4 leaf colours per Form, from green to waxy blue-grey (placeholder sRGB in the data file) | Genome Plant Dials, Flora R26, R28 |
+| `bloom_hues` | 6 flower and fruit colours (placeholder sRGB) | Genome Plant Dials |
+| `drawn_sizes` | 6 heights a Plant is drawn at, between a seedling and its maximum | Flora R27 |
+
 ## Change log
 
 | Date | Name | From → to | Why |

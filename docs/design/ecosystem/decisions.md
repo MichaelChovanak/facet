@@ -24,6 +24,19 @@
 | O16 | `min_layer` merges thin Layers into the one below; does that apply to fresh Litter on top? | All Layers; all but the top | | All Layers (Ground edge cases): Litter under 2 cm merges into what's below it | Litter in slice 1 |
 | O17 | The Shaping takes about 100 s on the 2 km map on a 4-core machine, against `shaping_target` 60 s | Faster code; `shaping_step` 20; a smaller map | | Left as is: it runs once per seed and tuning (Snapshots) | Slice 0 check |
 | O18 | Can caves form naturally, as the Ground evolves, now that the noise caves are gone (D12)? | Dissolution caves: water soaking down through a soluble Bedrock kind (limestone) widens cracks into passages over the Shaping, and a Lake or River that drains into one leaves a sinkhole; sea caves: waves cut the foot of coastal cliffs; lava tubes from a volcanic Landform; none | | None: the Ground is solid to its Bedrock. Needs a 3D Bedrock store (the Columns are 2D) and groundwater, still open in Ground; worth a slice of its own after flora | Nothing yet |
+| O19 | Warmth hardly varies over the Living map: `lapse_rate` over Hills' ~150 m of relief is about 1 °C, plus `warmth_noise`. So Warmth can barely separate pines from palms (flora R9) | A steeper lapse (mountain scale); a north-south gradient across the map; leave it | | Leave it: each Form's `warmth_opt` sits inside the map's range (14 to 20 °C), so Warmth tilts the odds, and Soil, water and Light do the sorting | Feel of slice 1 |
+| O20 | Do plants draw down the Ground's soil water, or only share Moisture between them (flora R7)? | Draw down (drier under forests); share only | | Share only: Moisture is read, never lowered by plants | Nothing |
+| O21 | How often the Ground's water, erosion and Light run during the Greening. One Year of water costs about 0.4 s on the 2 km map, so every Year would make 300 Years take 2 minutes against `headless_target` 30 s | Every Year; every few Years | | Every `greening_ground_years` (10) Years, with erosion at `life_erosion_scale` over those Years; soil building (Litter to Humus) every Year | `headless_target` |
+| O22 | Regions (D5): where does far-away life step coarse? | | | Nowhere yet: the 2 km map steps whole, at full grain, in the Greening and the Present (fast enough), so Regions wait for a bigger map | Nothing yet |
+| O23 | Persistence: what of the living world is saved? | | | The Greening's result is a Snapshot keyed by the seed and the tuning of every Epoch through the Greening (epochs R4); the Present is not saved | Nothing |
+| O24 | Does a whole Species that drifts past `species_distance` from its parent's look without splitting become a new Species (D2 reads either way)? | Yes (a chronospecies); no | | No: only a split (genome R8) makes a Species | Nothing |
+| O25 | What "the share of land each covers" means in the Greening's Settled measure (epochs R3) | | | Settled when, over `settle_window` Steps, the Species count changes by less than `species_settle` per century and no Species' share of the land changes by more than `share_settle` per century | Nothing |
+| O26 | Are a Form's founders one Species or one each (roadmap slice 1)? | One per Form; one per founder | | One per Form, so every extra Species is grown (pillar 2) | Slice 1 check |
+| O27 | Grass is drawn only as a surface colour, so only its `wax` Dial shows (pillar 4) | Grass tufts as geometry; colour only | | Colour only: one grass material per `wax` tone | Nothing |
+| O28 | `min_species_target`, `min_species_pop` and `species_distance` are named in the vision and roadmap but had no values | | | 10, 30 and 0.15 (tuning) | Slice 1 check |
+| O29 | Do plants grow by Season in the Present? | By Season; once a Year | | Once a Year, at the end of the fourth Season (flora R23) | Nothing |
+| O30 | Do Forms differ in how far pollen travels (wind for pines and grass, insects for broadleaves)? | Per Form; one range | | One `mate_range` for every Form | Nothing |
+| O31 | C7 proposes fire in dry places but gives no rule | | | Flora R20, with `fire_rate` 0.05 per km² per Year | Feel of slice 1 |
 
 ## Provisional calls by Claude
 
@@ -38,6 +51,7 @@
 | C6 | A World history is simulated before the world is opened; once open, time may run slower or pause (D4) | Michael's D4 answer |
 | C9 | The living world is its own `Gameplay::Living` mode (`--living`), with no Core, raids or waves (D1) | It's watched, not played (D3), and the Dungeon Core and Survivors games stay untouched |
 | C10 | Every Epoch can be looked at on its own: `--living-shape` writes each Epoch's field maps, a Shaping timelapse and a report into one HTML page; `--living-epoch` opens the game on the Landform's or the Shaping's result | Michael asked (2026-12-17) to judge each Epoch's quality and see which needs work |
+| C11 | The Flora and Genome specs were drafted by the flora build, not in a design session (Michael's go-ahead, 2026-12-17); every rule in them is provisional until he reviews it | He asked for flora to be built; the specs didn't exist |
 | C7 | Slice 1 includes two disturbances: treefall gaps (a big tree dies and leaves light) and fire in dry places | Real forests stay varied because of gaps; without them succession ends in one species |
 
 ## Decided
