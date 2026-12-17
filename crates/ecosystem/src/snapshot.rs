@@ -19,7 +19,7 @@ use crate::ground::{Ground, MAX_LAYERS, Stack, WaterKind};
 use crate::tuning::{Fnv, Through, Tuning};
 
 /// Bumped whenever the simulation changes what a Snapshot means.
-const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 3;
 const MAGIC: &[u8; 8] = b"LIVSNAP\0";
 
 /// The key of the Shaping for these inputs.

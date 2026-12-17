@@ -1286,7 +1286,9 @@ mod tests {
         let mut dead = Vec::new();
         f.fire(&mut g, &t, &mut dead);
         assert_eq!(f.last.burned, 0, "wet (Moisture 0.8)");
+        // Dry: little stored water and little rain to drink (D15).
         g.moisture.iter_mut().for_each(|m| *m = 0.05);
+        g.rain.iter_mut().for_each(|r| *r = 0.05);
         f.fire(&mut g, &t, &mut dead);
         assert!(f.last.burned > 50, "burned {}", f.last.burned);
         assert!(f.sward_cover.iter().any(|c| *c <= t.greening.flora.grass_start));

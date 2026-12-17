@@ -143,6 +143,9 @@ const MAGIC: &[u8; 8] = b"LIVGREN\0";
 pub fn key(seed: u32, sea_level: f32, source: &str, t: &Tuning, limit: Option<u32>) -> u64 {
     let mut h = Fnv::new();
     h.write(&FORMAT.to_le_bytes());
+    // The Shaping's code version too: a Greening grown on an older Shaping
+    // is stale with it.
+    h.write(&crate::snapshot::FORMAT.to_le_bytes());
     h.write(&seed.to_le_bytes());
     h.write(&sea_level.to_bits().to_le_bytes());
     h.write(source.as_bytes());
