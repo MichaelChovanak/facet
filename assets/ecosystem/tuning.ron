@@ -40,8 +40,8 @@
         carry_rate: 0.01, // (Ground R11)
         bedrock_erodibility: 0.002, // (Ground edge cases; the Layer table's Bedrock value is not used); was 0.02, see tuning.md's change log
         talus_angle: 38.0, // degrees (Ground R12)
-        carve_depth: 2.0, // m, provisional (O19): a Stream or River cuts through a dam up to this high rather than pool behind it
-        carve_grade: 0.01, // m per Column, provisional (O19): the least drop along a cut
+        carve_depth: 2.0, // m, provisional (O32): a Stream or River cuts through a dam up to this high rather than pool behind it
+        carve_grade: 0.01, // m per Column, provisional (O32): the least drop along a cut
         shaping_step: 10.0, // Years (Epochs R1)
         shaping_years_max: 5000.0, // Years (Epochs R1)
         shaping_settle: 0.01, // m per century, mean (Epochs R3)

@@ -122,7 +122,7 @@ pub fn erode(g: &mut Ground, r: &Routing, tuning: &Tuning, years: f32, scale: f3
     });
 }
 
-/// Cut every Stream and River out of the pits it lies in (O19): from a
+/// Cut every Stream and River out of the pits it lies in (O32): from a
 /// pooled channel Column, follow the way its water would leave (the
 /// Routing's `parent`s) and lower each Column on it to just below the one
 /// before (`carve_grade` per Column), until the ground already falls away.
