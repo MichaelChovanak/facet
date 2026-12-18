@@ -28,12 +28,18 @@ pub mod mat {
     /// into thatch. (Wood builds as `WOOD` planks, stone as `CUT_STONE`.)
     pub const EARTH: MaterialId = 18;
     pub const THATCH: MaterialId = 19;
+    /// Soil Layers of the living Ground (`living`): Topsoil is `SOIL` and
+    /// Bedrock `STONE`. Their looks come from the ecosystem tuning file.
+    pub const SUBSOIL: MaterialId = 20;
+    pub const HUMUS: MaterialId = 21;
+    pub const LITTER: MaterialId = 22;
+    pub const GRAVEL: MaterialId = 23;
 
     /// Natural ground: what everything else stands on. A piece of the world
     /// that no longer touches any of it (a felled treetop, a cut-off wall)
     /// is floating.
     pub fn is_ground(m: MaterialId) -> bool {
-        matches!(m, SOIL | STONE | SAND | SNOW)
+        matches!(m, SOIL | STONE | SAND | SNOW | SUBSOIL | HUMUS | LITTER | GRAVEL)
     }
 
     /// Grown by a tree: trunks, branches and foliage.
@@ -74,7 +80,7 @@ pub mod mat {
             NEEDLES | FRONDS => 0.02,
             m if LEAVES.contains(&m) => 0.02,
             BARK | PALM_BARK => 0.5,
-            SOIL => 0.75,
+            SOIL | SUBSOIL | HUMUS | LITTER | GRAVEL => 0.75,
             STONE => 0.8,
             _ => BUILT,
         }
@@ -166,6 +172,11 @@ impl Default for Palette {
                 internal("fronds", Color::srgb(0.38, 0.62, 0.22), Color::srgb(0.32, 0.55, 0.20)),
                 look("packed earth", Color::srgb(0.58, 0.44, 0.30), Color::srgb(0.50, 0.37, 0.25)),
                 look("thatch", Color::srgb(0.55, 0.58, 0.27), Color::srgb(0.47, 0.50, 0.23)),
+                // (Placeholders: `living` sets these from the tuning file.)
+                look("subsoil", Color::srgb(0.62, 0.50, 0.33), Color::srgb(0.70, 0.54, 0.34)),
+                look("humus", Color::srgb(0.27, 0.22, 0.15), Color::srgb(0.24, 0.18, 0.12)),
+                look("litter", Color::srgb(0.47, 0.36, 0.20), Color::srgb(0.40, 0.30, 0.18)),
+                look("gravel", Color::srgb(0.62, 0.60, 0.55), Color::srgb(0.55, 0.53, 0.49)),
             ],
             top_threshold: 0.72,
             facet_jitter: 0.08,

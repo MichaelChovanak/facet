@@ -236,6 +236,20 @@ impl Terrain {
         }
     }
 
+    /// Regenerate a loaded, unedited chunk from the generator (whose source
+    /// changed under it, see `living`) and queue it for meshing. Edited
+    /// chunks keep their edits; chunks not loaded regenerate when they load.
+    pub fn refresh(&mut self, c: IVec3) {
+        if self.chunks.get(&c).is_none_or(|s| s.edited) {
+            return;
+        }
+        let data = self.generator.generate(c, self.settings.voxel_size);
+        let version = self.next_version;
+        self.next_version += 1;
+        self.chunks.insert(c, Slot::new(Arc::new(data), version, false));
+        self.dirty.insert(c);
+    }
+
     /// Chunks changed since they were last meshed.
     pub fn dirty_chunks(&self) -> impl Iterator<Item = IVec3> + '_ {
         self.dirty.iter().copied()

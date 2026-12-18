@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/facet", "crates/demo"]
+members = ["crates/facet", "crates/demo", "crates/ecosystem"]
 default-members = ["crates/demo"]
 
 [workspace.dependencies]
@@ -28,4 +28,8 @@ opt-level = 3
 
 # Meshing and noise run on every chunk; always optimize the engine.
 [profile.dev.package.facet]
+opt-level = 3
+
+# The ecosystem simulates a million Columns per Step; tests run it too.
+[profile.dev.package.ecosystem]
 opt-level = 3

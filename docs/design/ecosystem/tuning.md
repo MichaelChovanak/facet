@@ -1,6 +1,6 @@
 # Tuning
 
-*Rough starting values. Code loads these from a reloadable data file.*
+*Rough starting values. Code loads these from a reloadable data file: `assets/ecosystem/tuning.ron` (the game reloads it when it changes; `--living-tuning PATH` reads another).*
 
 | Name | Value | Unit | Range | Raising it... | Used by |
 |---|---|---|---|---|---|
@@ -13,11 +13,11 @@
 | `rain_mean` | 0.8 | m per Year | 0.2 to 3 | wetter world, more rivers | Ground R5 |
 | `rain_spread` | 0.4 | m per Year | 0 to 1 | stronger wet and dry sides | Ground R5 |
 | `stream_threshold` | 2000 | m³ per Year | 200 to 20000 | fewer streams | Ground R7 |
-| `river_threshold` | 50000 | m³ per Year | 5000 to 500000 | fewer rivers | Ground R7 |
+| `river_threshold` | 10000 | m³ per Year | 5000 to 500000 | fewer rivers | Ground R7 |
 | `shore_range` | 8 | m | 2 to 30 | wider wet banks | Ground R9 |
 | `evaporation` | 0.4 | m per Year at 15 °C | 0 to 1.5 | drier world | Ground R10 |
 | `carry_rate` | 0.01 | | 0.001 to 0.1 | faster carving | Ground R11 |
-| `bedrock_erodibility` | 0.02 | | 0 to 0.1 | deeper gorges | Ground edge cases |
+| `bedrock_erodibility` | 0.002 | | 0 to 0.1 | deeper gorges | Ground edge cases; it is used for Bedrock instead of the Layer table's value |
 | `talus_angle` | 38 | degrees | 25 to 50 | steeper loose slopes hold | Ground R12 |
 | `shaping_step` | 10 | Years | 1 to 100 | faster, coarser Shaping | Epochs R1 |
 | `shaping_years_max` | 5000 | Years | 500 to 50000 | more carving if it hasn't settled | Epochs R1 |
@@ -41,8 +41,30 @@
 | `shaping_target` | 60 | s for the Shaping of the Living map, headless | 10 to 600 | | Slice 0 check |
 | `headless_target` | 30 | s for 300 Years of life on the Living map | 5 to 300 | | Slice 1 check |
 
+## Provisional (added while building slice 0)
+
+*Each is the fallback of an open question in [decisions](decisions.md#open); they live in the same data file.*
+
+| Name | Value | Unit | Range | Raising it... | Open question |
+|---|---|---|---|---|---|
+| `topsoil_share` | 0.5 | 0..1 | 0.1 to 0.9 | more Topsoil, less Subsoil at the start | O3 |
+| Snow in the Layer table | fertility 0, capacity 0, erodibility 0.02 | | | | O2 |
+| `lake_min_depth` | 0.25 | m | 0.05 to 1 | fewer, deeper Lakes | O4 |
+| `carve_depth` | 2 | m | 0 to 10 | rivers cut through higher dams; fewer Lakes along them (0: no cutting) | O32 |
+| `carve_grade` | 0.01 | m per Column | 0.001 to 0.1 | steeper cuts | O32 |
+| `light_direct_share` | 0.5 | 0..1 | 0 to 1 | slope direction matters more than open sky | O5 |
+| `warmth_noise_scale` | 256 | m | 64 to 2048 | broader warm and cool patches | O6 |
+| `river_depth` | 0.4 | m | 0.1 to 2 | deeper-looking rivers | O7 |
+| `edge_blend` | 64 | m | 8 to 256 | gentler edge of the Living map | O8 |
+| `brush_litter`, `brush_radius` | 0.1, 6 | m | | the test brush drops more, wider | Test tool |
+| Layer colors (Subsoil, Humus, Litter, Gravel) | top and side sRGB | 0..1 | | | Placeholders |
+| `sun_azimuth`, `sun_elevation` | 180, 45 | degrees | | | `sun_direction` split in two; north is -Z |
+
 ## Change log
 
 | Date | Name | From → to | Why |
 |---|---|---|---|
 | 2026-12-17 | `rain_mean` | 0.45 (0..1) → 0.8 m per Year | Water became a real quantity (D6, D7) |
+| 2026-12-17 | `river_threshold` | 50000 → 10000 m³ per Year | Building slice 0: on `Hills`, the biggest catchments carry 20 000 to 60 000 m³ a Year at the default rain, so at 50 000 almost no River formed |
+| 2026-12-17 | `carve_depth`, `carve_grade` | new: 2 m, 0.01 m per Column | Michael saw rivers as rows of holes; channels now cut through low dams (O32) |
+| 2026-12-17 | `bedrock_erodibility` | 0.02 → 0.002 | Building slice 0: at 0.02 channels cut bare rock about 2 m a century, slopes steepened instead of easing, and the Shaping never Settled within `shaping_years_max`; at 0.002 the 2 km map Settles after about 2000 Years |

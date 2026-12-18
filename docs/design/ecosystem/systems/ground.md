@@ -17,13 +17,13 @@ facet's voxels already hold a material per sample (`field.rs`: density `i8` + `M
 1. The Living map (D8 A, `living_map_size`) is a grid of Columns, `cell_size` on a side. A Column is a stack of Layers from the bottom up: Bedrock, Subsoil, Topsoil, Humus, Litter (and Sand, Gravel or Snow where they apply). Each Layer has a thickness in meters. The top of the stack is the ground height.
 2. At the start of the World history, each Column is filled from `Hills`: Bedrock up to the terrain height minus a starting soil depth that thins with Slope (`soil_depth_flat`, falling to 0 at `soil_slope_limit`), then Subsoil and Topsoil; beaches start as Sand, peaks above `snow_line` as Snow over Bedrock.
 3. Each Layer kind has fixed properties in the Layer table (tuning): Fertility, Water capacity, Erodibility, and its voxel material and color. Humus is the richest and holds the most water; Sand drains and erodes easily; Bedrock doesn't hold water and barely erodes.
-4. `Living` writes voxels from the Columns: every sample below the ground height is solid, with the material of the Layer at that depth. A Layer thinner than one voxel shows only as the color of the surface sample (a few centimeters of Litter tints the ground but adds no geometry). Caves from `Hills` are carved after, as today.
+4. `Living` writes voxels from the Columns: every sample below the ground height is solid, with the material of the Layer at that depth. A Layer thinner than one voxel shows only as the color of the surface sample (a few centimeters of Litter tints the ground but adds no geometry). There are no caves (D12).
 
 ### Water
 
 5. **Rain** falls on every Column each Season: `rain_mean` ± `rain_spread` from a smooth noise field, so the map has a wet side and a dry side.
 6. Each Season, water infiltrates the Column up to its Layers' Water capacity; the rest runs off. Runoff moves downhill on the Column grid (to lower neighbors, in proportion to the drop) and pools where it can't go lower.
-7. **Streams and rivers:** a Column whose yearly Flow passes `stream_threshold` is a Stream; past `river_threshold` a River. Their water surface is drawn; their channels are carved by erosion (R11), not placed.
+7. **Streams and rivers:** a Column whose yearly Flow passes `stream_threshold` is a Stream; past `river_threshold` a River. Their water surface is drawn; their channels are carved by erosion (R11), not placed, and cut through low dams across them so each runs as one continuous channel (O32).
 8. **Lakes:** pooled water that fills a basin up to its lowest rim is a Lake with a flat surface at that level; overflow continues downhill from the rim. Below sea level is Sea.
 9. **Moisture** of a Column, from 0 to 1, is its stored water over its capacity, plus a bonus within `shore_range` of a River, Lake or Sea. Plants read Moisture, not raw water.
 10. Water evaporates each Season by `evaporation` × Warmth factor, so warm dry sides stay dry.
@@ -76,7 +76,6 @@ facet's voxels already hold a material per sample (`field.rs`: density `i8` + `M
 
 - When erosion would cut below Bedrock, then it stops at Bedrock; Bedrock erodes only at `bedrock_erodibility`, so rivers deepen into gorges very slowly.
 - When a River runs into the edge of the Living map, then its water leaves the map; when a basin at the edge would fill, it overflows off the map.
-- When a Lake fills a basin that holds a cave mouth, then the cave is ignored for water (no underground water).
 - When the player later digs or builds (interaction is not in scope yet), then the edited voxels win over the Columns; how Columns learn of edits is a question for when interaction starts.
 - When a Layer thins to under `min_layer`, then it is merged into the Layer below.
 - When sediment is dropped into a Lake or Sea, then it raises the bed under the water (deltas form at river mouths).
