@@ -60,6 +60,31 @@
 | Layer colors (Subsoil, Humus, Litter, Gravel) | top and side sRGB | 0..1 | | | Placeholders |
 | `sun_azimuth`, `sun_elevation` | 180, 45 | degrees | | | `sun_direction` split in two; north is -Z |
 
+## Fauna: soil life (draft, for slice 1b)
+
+*Starting values for the [Fauna](systems/fauna.md) draft, on Claude's picks F1 to F8. Not in `assets/ecosystem/tuning.ron` until built. Rough: a well-fed forest Colony should eat a Year's leaf fall within one to three Years.*
+
+| Name | Value | Unit | Range | Raising it... | Used by |
+|---|---|---|---|---|---|
+| `colony_max` | 50 | g per m² | 5 to 500 | more Decomposers where food is rich | Fauna R1, R6 |
+| `colony_min` | 0.01 | g per m² | 0.001 to 0.1 | Colonies die out sooner | Fauna R7 |
+| `active_moisture_min`, `active_moisture` | 0.15, 0.5 | Moisture | 0 to 0.5, 0.3 to 1 | drier ground stays dead longer | Fauna R3 |
+| `active_warmth_min`, `active_warmth` | 0, 15 | °C | −5 to 8, 8 to 25 | cold ground stays dead longer | Fauna R3 |
+| `drowned_activity` | 0.1 | 0..1 | 0 to 0.5 | more decay under water | Fauna R3 |
+| `eat_rate` | 20 | g of Litter per g of Colony per Year | 5 to 100 | faster decay | Fauna R4 |
+| `litter_density` | 100 | kg per m³ | 30 to 300 | more food per cm of Litter | Fauna R4 |
+| `growth_yield` | 0.1 | g of Colony per g eaten | 0.02 to 0.3 | Colonies grow faster | Fauna R6 |
+| `upkeep` | 1.5 | per Year at full activity | 0.3 to 5 | Colonies need more food | Fauna R6 |
+| `dormant_upkeep` | 0.1 | per Year | 0 to 0.5 | dry spells kill more | Fauna R6, R8 |
+| `creep_share` | 0.1 | of a Colony per Year | 0 to 0.5 | faster spread | Fauna R9 |
+| `creep_climb` | 1 | m | 0.2 to 4 | climbs steeper ground | Fauna R9 |
+| `drift_share` | 0.05 | of a Colony per Year | 0 to 0.3 | rivers seed further | Fauna R10 |
+| `founder_colonies`, `founder_colony` | 20, 5 | Columns, g per m² | 1 to 200, 0.5 to 50 | faster colonization | Fauna R11 |
+| `decay_check_years` | 5 | Years | | | Slice 1b check |
+| `litter_decay_bare` | 0.01 | per Year | 0 to 0.05 | more crumbling with no slimes | Fauna R12 (replaces `litter_to_humus` in Ground R14, D13: no bacteria) |
+| `decomposer_draw_range` | 40 | m | 10 to 120 | more slimes drawn, slower | Fauna R16 |
+| `colony_per_slime`, `slimes_per_column` | 2, 8 | g per m², slimes | | more slimes drawn | Fauna R16 |
+
 ## Change log
 
 | Date | Name | From → to | Why |

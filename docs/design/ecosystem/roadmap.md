@@ -29,7 +29,24 @@
 - **Acceptance checks (outline):** at least `min_species_target` species alive after 300 Years on 3 seeds; no species covers more than half the land; the run meets `headless_target`.
 - **Playtest question:** Flying over it, does it feel like a real, varied forest, and can you tell why each place grew what it did?
 
+## Slice 1b: soil life (draft, not ready to build)
+
+*Riskiest question: does one dumb creature, eating Litter, visibly hold the forest floor up?* Spec: [Fauna](systems/fauna.md), on Claude's picks F1 to F8 until Michael answers. Buildable on slice 0 (F3); hooked to Flora's Litter once slice 1 lands.
+
+- **Playable goal:** on slice 0's map, seed a Colony and drop Litter with the brush: the Colony creeps toward it, the Litter turns into Humus where the ground is wet and warm, and lies where it is dry, cold or uncolonized. With slice 1, the Greening's forests build dark floors where Decomposers have arrived.
+- **Builds:** Fauna R1 to R17; Ground R14 split into abiotic decay and Decomposers (F4); Colony and decay overlays, inspect, the seed key; Colony maps in the `--living-shape` viewer; tiny slimes drawn near the observer.
+- **Acceptance checks (draft):**
+  - Same seed, same Colonies, byte for byte.
+  - A Column with a full Colony and wet, warm ground turns 5 cm of Litter into Humus within `decay_check_years` (5) Years; with no Colony it keeps most of it after 50 Years.
+  - A Colony at 0 Moisture or below `active_warmth_min` eats nothing and survives a year at `dormant_upkeep`.
+  - A Colony seeded at one edge of a Litter patch reaches the far side, about one Column a Year.
+  - A Colony on a River seeds Columns downstream first.
+  - The Colony adds under 10% to the Present's time per Season on the Living map.
+- **Playtest question (Michael):** watching a Colony eat its way across the brushed Litter, and flying over the result, does it read as the living thing that makes the forest floor, and what simple creature should come next?
+
 ## Later slices
 
-- **Slice 2:** grazers, then predators (parked fauna ideas).
+The creature layers after soil life, and their order, are proposed in the [life plan](life-plan.md).
+
+
 - **Slice 3:** interaction: the observer becomes a player (parked).

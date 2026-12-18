@@ -23,7 +23,7 @@ How you split the work into tasks, PRs and code structure is your call. Rules, n
 **Pillars.** Each one rejects a good idea, and that is what makes it a pillar:
 
 1. **From the ground up.** Every living thing grows only where the Ground lets it: the light, water, soil and warmth at its own spot. *Rejects* placing forests and species by noise patches, the way `trees::Forest` places them today.
-2. **Variety is grown, not authored.** Species arise by inheritance, mutation and splitting. Designers author Forms (how a plant is built: facet's broadleaf, pine and palm growers, plus grass and shrub) and Dials (what can vary), never a species list.
+2. **Variety is grown, not authored** (reworded for D14). Designers author Forms (how a plant is built: facet's broadleaf, pine and palm growers, plus grass and shrub; later, creature types), Dials (what can vary) and a small starting palette of variants per Form. The Ground sorts them; inheritance, mutation and splitting grow the rest. Never the final species list.
 3. **Life needs no one.** The simulation runs headless and deterministic with no player and no renderer. Rendering only reads its state. *Rejects* player intervention for now, and any rule that lives in render code.
 4. **Change you can see.** Every heritable Dial shows in form, size or color. *Rejects* hidden stat genes.
 

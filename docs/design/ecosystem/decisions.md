@@ -26,6 +26,19 @@
 | O18 | Can caves form naturally, as the Ground evolves, now that the noise caves are gone (D12)? | Dissolution caves: water soaking down through a soluble Bedrock kind (limestone) widens cracks into passages over the Shaping, and a Lake or River that drains into one leaves a sinkhole; sea caves: waves cut the foot of coastal cliffs; lava tubes from a volcanic Landform; none | | None: the Ground is solid to its Bedrock. Needs a 3D Bedrock store (the Columns are 2D) and groundwater, still open in Ground; worth a slice of its own after flora | Nothing yet |
 | O32 | What keeps a Stream or River one continuous cut? Erosion and slumping leave low dams across channels (a slumped bank, a gravel bar), and on 2026-12-17 36% of channel Columns on seed 7 lay in pits about 0.9 m deep, which read as a row of holes. A diagonal step also left a dimple between two banks | Cut through the dams; fill the pits with sediment; leave them (they are Lakes) | | After every Step, each pooled channel Column is cut out along the way its water leaves, by up to `carve_depth` 2 m at `carve_grade` 0.01 m per Column (a higher dam stays a Lake); a diagonal step lowers the lower bank to halfway down it. The cut material is carried off. Fewer Lakes result: on seed 7, 3600 Lake Columns instead of 13 300 | Nothing |
 
+## Fauna questions for Michael
+
+*Raised 2026-12-17 while reworking [Fauna](systems/fauna.md) around one basic Decomposer, on Michael's steer (start with a brainless keystone creature, like springtails eating leaf litter). Answer by letter; until then the spec is written on Claude's pick. F1 and F4 are decided (D13). The herd-and-hunter draft that came before is parked in [ideas](ideas.md#parking-lot).*
+
+| # | Question | Options | Pick | Why the pick |
+|---|---|---|---|---|
+| F2 | Does it evolve yet? | A: one species, no Dials. B: Dials now (dryness and cold tolerance, shown as colour), splitting by the Genome | A | Prove the keystone loop first; Dials are the next step |
+| F3 | When is it built? | A: now, as slice 1b on slice 0's map, fed by the test Litter brush and a seed key, then hooked to Flora's Litter. B: after flora is built | A | Its only input is Litter, which slice 0 already has; it can't block flora |
+| F5 | Do they eat Carcasses? | A: later, when something dies that leaves one. B: now | A | Nothing leaves a Carcass yet |
+| F6 | Does fire kill them? | A: no, it only burns their food. B: yes | A | They live in the soil |
+| F7 | What comes after them? | A: decide after Michael watches slice 1b; candidates are a brainless creature that eats Decomposers, or one that eats live plants. B: go back to the herd draft | A | Michael's order: work up from the simplest |
+| F8 | Individuals or a field? | A: a Colony amount per Column, drawn as slimes near the observer. B: individual creatures | A | Millions of tiny creatures over centuries need a field; individuals are only drawn |
+
 ## Provisional calls by Claude
 
 | # | Call | Why |
@@ -56,4 +69,6 @@
 | D10 | Erosion slows to a crawl once life starts (Greening) and stops in the Present | 2026-12-17 | Michael | |
 | D11 | Simulate in Epochs on their own timescales; each settled Epoch is frozen and taken as given by the next | 2026-12-17 | Michael | Performance, and tuning one stage without redoing earlier ones |
 | D9 | Order: Ground first, then flora, then more complex life | 2026-12-17 | Michael | His note with the answers |
+| D13 | There are no bacteria in this world: slimes are the native detritivore and the keystone species. Litter barely rots without them (fauna R12, so F1 and F4 are settled: a tiny slime, and decay is theirs) | 2026-12-17 | Michael | Start fauna with one basic creature that holds the ecosystem up, then work up |
+| D14 | Variety is a hybrid: types (Forms) and a small starting palette of variants per type are authored; the Ground sorts them, and evolution adds variants and new species on top (life plan L9, option D) | 2026-12-17 | Michael | Variety from Year 0 without waiting on slow tree generations; each seed still grows its own species |
 | D12 | No noise caves: `Hills` is solid to the bottom, in every game (Dungeon Core, Living); Survivors' valley never had any | 2026-12-17 | Michael | The worm tunnels looked random and the Ground's water and erosion never saw them. Caves may come back from the simulation (O18) |

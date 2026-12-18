@@ -12,11 +12,12 @@
 |---|---|---|
 | [Ideas log](ideas.md) | 0 Capture | Michael's answers of 2026-12-17 triaged |
 | [Vision](vision.md) | 1 to 3 Seed, pillars, loops | Reworked for an observer, flora first, headless; pillars provisional |
-| [Systems](systems/AGENTS.md) | 4 Systems | [Ground](systems/ground.md) and [Epochs](systems/epochs.md) specced; Flora and the rest scoped |
+| [Life plan](life-plan.md) | 4 Systems (plan) | Proposed 2026-12-17: the creature layers from Litter slimes up, questions L1 to L9 |
+| [Systems](systems/AGENTS.md) | 4 Systems | [Ground](systems/ground.md) and [Epochs](systems/epochs.md) specced; [Fauna](systems/fauna.md) drafted for review; Flora and the rest scoped |
 | [Tuning](tuning.md) | 4 Numbers | Rough Ground values, in `assets/ecosystem/tuning.ron`; two changed and ten provisional ones added while building slice 0 |
 | `content.md` | 5 Content | Not started: plant forms come with the Flora spec |
-| [Roadmap](roadmap.md) | 6 Slices | Slice 0 (Ground and the Shaping) built, awaiting Michael's playtest; slice 1 (bare to forest) outlined |
-| [Decisions](decisions.md) | All | 17 open from building slice 0, each running on its fallback; 11 decided |
+| [Roadmap](roadmap.md) | 6 Slices | Slice 0 (Ground and the Shaping) built, awaiting Michael's playtest; slice 1 (bare to forest) outlined; slice 1b (soil life) drafted |
+| [Decisions](decisions.md) | All | open questions from building slice 0, each running on its fallback; fauna questions F2, F3, F5 to F8 for Michael (D13 settled F1, F4); decided ones |
 | [Glossary](glossary.md) | 4 Terms | Current |
 
 Next: Michael's slice 0 playtest (`--living`, and `--living-shape` to judge each Epoch) and the open questions in decisions; meanwhile the Flora and Genome specs (the Greening and the Present) get written.
