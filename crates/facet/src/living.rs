@@ -190,10 +190,39 @@ impl Living {
 impl Generator for Living {
     fn generate(&self, chunk: IVec3, voxel: f32) -> ChunkData {
         let g = self.ground.read().unwrap();
-        let flora = self.flora.as_ref().map(|f| f.read().unwrap());
-        let looks = self.looks.read().unwrap();
         let origin = chunk_origin(chunk).as_vec3() * voxel;
         let range = DENSITY_RANGE * voxel;
+        let span = CHUNK as f32 * voxel;
+        let y0 = origin.y;
+        let y1 = y0 + span;
+        // Inside the unblended map, bilinear heights lie between the
+        // supporting Columns. Reject entire air/rock chunks with a handful
+        // of reads instead of interpolating all 33 x 33 sample positions.
+        let (min, max) = g.extent();
+        let edge = self.edge_blend.max(1e-3);
+        if span <= g.cell * 8.0 && origin.x.min(origin.z) >= min + edge && origin.x.max(origin.z) + span <= max - edge {
+            let bounds = |start: f32| {
+                let lo = ((start - g.origin) / g.cell).floor() as usize;
+                let hi = ((start + span - g.origin) / g.cell).ceil() as usize;
+                lo..=hi.min(g.n - 1)
+            };
+            let mut low = f32::MAX;
+            let mut high = f32::MIN;
+            for z in bounds(origin.z) {
+                for x in bounds(origin.x) {
+                    let h = g.height[g.index(x, z)];
+                    low = low.min(h);
+                    high = high.max(h);
+                }
+            }
+            // Keep a guard voxel for roundoff at exact grid boundaries.
+            if y0 > high + range + voxel {
+                return ChunkData::air();
+            }
+            if y1 < low - range - voxel {
+                return ChunkData::Uniform { density: i8::MAX, material: mat::STONE };
+            }
+        }
         let mut heights = [0.0f32; SAMPLES * SAMPLES];
         let mut columns = [None; SAMPLES * SAMPLES];
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
@@ -206,14 +235,15 @@ impl Generator for Living {
                 hi = hi.max(h);
             }
         }
-        let y0 = origin.y;
-        let y1 = y0 + CHUNK as f32 * voxel;
         if y0 > hi + range {
             return ChunkData::air();
         }
         if y1 < lo - range {
             return ChunkData::Uniform { density: i8::MAX, material: mat::STONE };
         }
+        let flora = self.flora.as_ref().map(|f| f.read().unwrap());
+        let looks = self.looks.read().unwrap();
+        let tops = columns.map(|c| c.map_or(AIR, |c| surface_look(&g, flora.as_deref(), &looks, c)));
         let mut dense = Dense::new(vec![0; SAMPLES3], vec![AIR; SAMPLES3]);
         for ly in 0..SAMPLES {
             let y = y0 + ly as f32 * voxel;
@@ -226,7 +256,7 @@ impl Generator for Living {
                     dense.density[i] = quantize(depth / voxel);
                     dense.material[i] = match columns[k] {
                         // The surface sample shows the top Layer, however thin.
-                        Some(c) if depth < voxel => surface_look(&g, flora.as_deref(), &looks, c),
+                        Some(_) if depth < voxel => tops[k],
                         Some(c) => material(g.stack[c].kind_at_depth(depth)),
                         None if depth > 4.0 => mat::STONE,
                         None => surface_material(h),
@@ -622,6 +652,8 @@ pub struct LivingWorld {
     owed: f32,
     remesh: VecDeque<(i32, i32)>,
     queued: HashSet<(i32, i32)>,
+    changed_columns: HashSet<usize>,
+    changed_regions: HashSet<IVec2>,
     water_dirty: bool,
     overlay_dirty: bool,
     water_tiles: HashMap<(usize, usize), (Entity, u64)>,
@@ -667,27 +699,29 @@ impl LivingWorld {
                 }
             }
         }
-        let voxel = terrain.voxel_size();
-        let columns: HashSet<(i32, i32)> = terrain.chunks.keys().map(|c| (c.x, c.z)).collect();
-        for (x, z) in columns {
-            let w = CHUNK as f32 * voxel;
-            self.queue_remesh(x as f32 * w + 1.0, z as f32 * w + 1.0);
+        for c in terrain.chunks.keys() {
+            self.queue_remesh((c.x, c.z));
         }
     }
 
-    /// Queue the chunks a tree region's plants can reach.
-    fn queue_region(&mut self, region: IVec2) {
-        let r = trees::REGION;
-        let (x0, z0) = (region.x as f32 * r - trees::REACH, region.y as f32 * r - trees::REACH);
-        let mut z = z0;
-        while z < z0 + r + 2.0 * trees::REACH + 8.0 {
-            let mut x = x0;
-            while x < x0 + r + 2.0 * trees::REACH + 8.0 {
-                self.queue_remesh(x, z);
-                x += 8.0;
-            }
-            z += 8.0;
+    /// Only loaded chunks need refreshing. Changes outside the view are
+    /// already reflected in the generator when those chunks first load.
+    fn queue_loaded(&mut self, terrain: &Terrain) {
+        if self.changed_columns.is_empty() && self.changed_regions.is_empty() {
+            return;
         }
+        let span = CHUNK as f32 * terrain.voxel_size();
+        let loaded: HashSet<_> = terrain.chunks.keys().map(|c| (c.x, c.z)).collect();
+        let ground = self.ground.clone();
+        let g = ground.read().unwrap();
+        for (x, z) in loaded {
+            let origin = Vec2::new(x as f32, z as f32) * span;
+            if needs_refresh(&g, origin, span, &self.changed_columns, &self.changed_regions) {
+                self.queue_remesh((x, z));
+            }
+        }
+        self.changed_columns.clear();
+        self.changed_regions.clear();
     }
 
     /// The test brush: drop `brush_litter` m of Litter on the Columns within
@@ -713,24 +747,40 @@ impl LivingWorld {
                     // (Heights stay frozen in the Present: the Litter is too
                     // thin to be geometry, it only colors the ground.)
                     g.stack[i].push(Kind::Litter, amount);
-                    touched.push(g.world(i));
+                    touched.push(i);
                 }
             }
         }
-        for &(x, z) in &touched {
-            self.queue_remesh(x, z);
-        }
+        self.changed_columns.extend(touched.iter().copied());
         self.overlay_dirty = true;
         touched.len()
     }
 
-    fn queue_remesh(&mut self, x: f32, z: f32) {
-        // Chunk columns hold 32 voxels; the remesh system finds their chunks.
-        let key = (x.div_euclid(8.0) as i32, z.div_euclid(8.0) as i32);
+    fn queue_remesh(&mut self, key: (i32, i32)) {
         if self.queued.insert(key) {
             self.remesh.push_back(key);
         }
     }
+}
+
+/// Include both copies of a sample at a shared chunk boundary. The nearest
+/// Ground Column supplies a sample's material, and nearby regions can put
+/// branches in the chunk even if their roots lie outside it.
+fn needs_refresh(g: &Ground, origin: Vec2, span: f32, columns: &HashSet<usize>, regions: &HashSet<IVec2>) -> bool {
+    if !regions.is_empty() {
+        let lo = ((origin - trees::REACH) / trees::REGION).floor().as_ivec2();
+        let hi = ((origin + span + trees::REACH) / trees::REGION).floor().as_ivec2();
+        if (lo.y..=hi.y).any(|z| (lo.x..=hi.x).any(|x| regions.contains(&IVec2::new(x, z)))) {
+            return true;
+        }
+    }
+    if columns.is_empty() {
+        return false;
+    }
+    let col = |p: Vec2| ((p - g.origin) / g.cell).round().as_ivec2();
+    let lo = col(origin).max(IVec2::ZERO);
+    let hi = col(origin + span).min(IVec2::splat(g.n as i32 - 1));
+    (lo.y..=hi.y).any(|z| (lo.x..=hi.x).any(|x| columns.contains(&g.index(x as usize, z as usize))))
 }
 
 pub struct LivingPlugin {
@@ -781,6 +831,8 @@ impl Plugin for LivingPlugin {
             owed: 0.0,
             remesh: VecDeque::new(),
             queued: HashSet::default(),
+            changed_columns: HashSet::default(),
+            changed_regions: HashSet::default(),
             water_dirty: true,
             overlay_dirty: true,
             water_tiles: HashMap::default(),
@@ -992,18 +1044,10 @@ fn run_present(time: Res<Time>, mut living: ResMut<LivingWorld>) {
         living.stepping = None;
         living.present = Some(present);
         living.seasons += 1;
-        let cols: Vec<(f32, f32)> = {
-            let g = living.ground.read().unwrap();
-            changed.iter().map(|&c| g.world(c)).collect()
-        };
-        for (x, z) in cols {
-            living.queue_remesh(x, z);
-        }
+        living.changed_columns.extend(changed);
         if !regions.is_empty() {
             living.stale.lock().unwrap().extend(regions.iter().copied());
-            for r in regions {
-                living.queue_region(r);
-            }
+            living.changed_regions.extend(regions);
         }
         if new_year {
             living.water_dirty = true;
@@ -1040,16 +1084,13 @@ fn run_present(time: Res<Time>, mut living: ResMut<LivingWorld>) {
 /// Regenerate chunks whose top Layer changed, `remesh_budget` chunk
 /// columns a frame (Ground R21).
 fn remesh(mut living: ResMut<LivingWorld>, mut terrain: ResMut<Terrain>) {
+    living.queue_loaded(&terrain);
     if living.remesh.is_empty() {
         return;
     }
-    let voxel = terrain.voxel_size();
-    let span = CHUNK as f32 * voxel;
     for _ in 0..living.tuning.present.remesh_budget.max(1) {
-        let Some((kx, kz)) = living.remesh.pop_front() else { break };
-        living.queued.remove(&(kx, kz));
-        let (x, z) = (kx as f32 * 8.0 + 4.0, kz as f32 * 8.0 + 4.0);
-        let (cx, cz) = ((x / span).floor() as i32, (z / span).floor() as i32);
+        let Some((cx, cz)) = living.remesh.pop_front() else { break };
+        living.queued.remove(&(cx, cz));
         let ys: Vec<i32> = terrain.chunks.keys().filter(|c| c.x == cx && c.z == cz).map(|c| c.y).collect();
         for y in ys {
             terrain.refresh(IVec3::new(cx, y, cz));
@@ -1269,6 +1310,32 @@ impl LivingWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn living_updates_reach_fine_chunks_and_both_sides_of_a_boundary() {
+        let mut t = Tuning::shipped();
+        t.landform.living_map_size = 256.0;
+        let g = Ground::new(&t, 0.0);
+        let mut columns = HashSet::default();
+        let mut regions = HashSet::default();
+        columns.insert(g.column_at(0.0, 0.0).unwrap());
+        for span in [8.0, 2.0, 1.0, 0.5] {
+            for x in [-span, 0.0] {
+                for z in [-span, 0.0] {
+                    assert!(needs_refresh(&g, Vec2::new(x, z), span, &columns, &regions));
+                }
+            }
+            assert!(!needs_refresh(&g, Vec2::splat(8.0), span, &columns, &regions));
+        }
+        columns.clear();
+        regions.insert(IVec2::new(-1, 0));
+        for x in 0..8 {
+            for z in 0..8 {
+                assert!(needs_refresh(&g, Vec2::new(x as f32, z as f32), 1.0, &columns, &regions));
+            }
+        }
+        assert!(!needs_refresh(&g, Vec2::splat(15.0), 1.0, &columns, &regions));
+    }
 
     fn small_world(seed: u32) -> (Tuning, ecosystem::World) {
         let mut t = Tuning::shipped();

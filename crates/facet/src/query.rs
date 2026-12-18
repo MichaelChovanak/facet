@@ -408,6 +408,22 @@ impl Terrain {
     /// The solid piece holding `start`: all its samples, or `Err` with what
     /// was visited once it proved anchored.
     ///
+    /// One chunk lookup covers all the neighbours of an interior sample.
+    /// At a boundary, consult the actual owners so unloaded stays unloaded.
+    fn neighbours(&self, g: IVec3) -> impl Fn(IVec3) -> Option<(i8, MaterialId)> + '_ {
+        let c = chunk_of(g);
+        let l = g - chunk_origin(c);
+        let local = if l.min_element() > 0 && l.max_element() < CHUNK - 1 {
+            self.chunks.get(&c)
+        } else {
+            None
+        };
+        move |d| match local {
+            Some(slot) => Some(slot.data.get(l + d)),
+            None => self.sample(g + d),
+        }
+    }
+
     /// Two tiers: whether it floats is decided strictly (only face-sharing
     /// samples thicker than a sliver connect, as drawn), but what goes with
     /// it is gathered loosely (every sliver touching it, even at a corner).
@@ -417,7 +433,8 @@ impl Terrain {
         let mut queue = VecDeque::from([start]);
         let mut piece = Vec::new();
         while let Some(g) = queue.pop_front() {
-            let Some((_, m)) = self.sample(g) else { return Err(seen) };
+            let at = self.neighbours(g);
+            let Some((_, m)) = at(IVec3::ZERO) else { return Err(seen) };
             if mat::is_ground(m) || piece.len() >= MAX_PIECE {
                 return Err(seen);
             }
@@ -427,7 +444,7 @@ impl Terrain {
                 if !seen.insert(n) {
                     continue;
                 }
-                match self.sample(n) {
+                match at(d) {
                     // Unloaded: can't tell, so assume it's held up.
                     None => return Err(seen),
                     Some((q, _)) if q > SLIVER => queue.push_back(n),
@@ -440,25 +457,28 @@ impl Terrain {
         // edge or corner go with it, or they'd stay drawn as a ghost outline.
         // (Its own record: the strict flood marked the slivers it looked at
         // and passed over as seen.)
-        let mut frontier: Vec<IVec3> = piece.iter().map(|(g, _)| *g).collect();
-        let mut taken: HashSet<IVec3> = frontier.iter().copied().collect();
+        // The strict interior cannot be a sliver, so only deduplicate the
+        // fringe. Walk each layer in the output vector in discovery order.
+        let mut taken = HashSet::<IVec3>::default();
+        let mut start = 0;
         for _ in 0..FRINGE_DEPTH {
-            let mut next = Vec::new();
-            for g in frontier {
+            let end = piece.len();
+            for i in start..end {
+                let g = piece[i].0;
+                let at = self.neighbours(g);
                 for d in TOUCHING {
                     let n = g + d;
-                    if let Some((q, m)) = self.sample(n)
+                    if let Some((q, m)) = at(d)
                         && q > 0
                         && q <= SLIVER
                         && !mat::is_ground(m)
                         && taken.insert(n)
                     {
                         piece.push((n, m));
-                        next.push(n);
                     }
                 }
             }
-            frontier = next;
+            start = end;
         }
         Ok(piece)
     }
@@ -474,6 +494,17 @@ impl Terrain {
         let g = p.floor();
         let f = p - g;
         let g = g.as_ivec3();
+        // Away from a chunk boundary all eight corners have a single
+        // owner. Reuse the mesher's trilinear read for this common case.
+        let c = chunk_of(g);
+        let l = g - chunk_origin(c);
+        if l.max_element() < CHUNK - 1 {
+            return match self.chunks.get(&c).map(|slot| &*slot.data) {
+                Some(ChunkData::Dense(d)) => crate::mesher::interpolate(&d.density, l, f),
+                Some(ChunkData::Uniform { density, .. }) => dequantize(*density),
+                None => -DENSITY_RANGE,
+            };
+        }
         let at = |dx, dy, dz| self.sample(g + IVec3::new(dx, dy, dz)).map_or(-DENSITY_RANGE, |(q, _)| dequantize(q));
         let x00 = at(0, 0, 0) + (at(1, 0, 0) - at(0, 0, 0)) * f.x;
         let x10 = at(0, 1, 0) + (at(1, 1, 0) - at(0, 1, 0)) * f.x;
@@ -521,6 +552,28 @@ impl Terrain {
         None
     }
 
+    /// Pick the closest independent surface along the ray. Callers can cap
+    /// the distance at the first terrain hit to keep buried surfaces hidden.
+    pub fn raycast_object(&self, origin: Vec3, dir: Vec3, mut limit: f32) -> Option<(Entity, Vec3)> {
+        let dir = dir.try_normalize()?;
+        let end = origin + dir * limit;
+        let mut hit = None;
+        for (&id, object) in &self.object_colliders {
+            if object.min.cmpgt(origin.max(end)).any() || object.max.cmplt(origin.min(end)).any() { continue; }
+            for tri in &object.triangles {
+                let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
+                let denom = dir.dot(n);
+                if denom.abs() < 1e-10 { continue; }
+                let t = (tri[0] - origin).dot(n) / denom;
+                if t >= 0. && t < limit && point_in_triangle(origin + t * dir, tri, n) {
+                    limit = t;
+                    hit = Some((id, origin + t * dir));
+                }
+            }
+        }
+        hit
+    }
+
     /// All surfaces a capsule (segment `a`–`b`, `radius`) penetrates, tested
     /// against the exact render triangles.
     pub fn capsule_contacts(&self, a: Vec3, b: Vec3, radius: f32, out: &mut Vec<Contact>) {
@@ -528,31 +581,40 @@ impl Terrain {
         let lo = a.min(b) - radius;
         let hi = a.max(b) + radius;
         let (c0, c1) = (self.chunk_at(lo), self.chunk_at(hi));
+        let mut check = |tris: &[[Vec3; 3]]| {
+            for t in tris {
+                let tlo = t[0].min(t[1]).min(t[2]);
+                let thi = t[0].max(t[1]).max(t[2]);
+                if tlo.cmpgt(hi).any() || thi.cmplt(lo).any() {
+                    continue;
+                }
+                let (ps, pt) = closest_segment_triangle(a, b, t);
+                let delta = ps - pt;
+                let dist = delta.length();
+                if dist >= radius {
+                    continue;
+                }
+                let face = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                let normal = if dist > 1e-5 { delta / dist } else { face };
+                // Ignore back-face hits (capsule already behind the surface).
+                if normal.dot(face) < -0.1 {
+                    continue;
+                }
+                out.push(Contact { normal, depth: radius - dist });
+            }
+        };
         for cy in c0.y..=c1.y {
             for cz in c0.z..=c1.z {
                 for cx in c0.x..=c1.x {
-                    let Some(tris) = self.colliders.get(&IVec3::new(cx, cy, cz)) else { continue };
-                    for t in tris.iter() {
-                        let tlo = t[0].min(t[1]).min(t[2]);
-                        let thi = t[0].max(t[1]).max(t[2]);
-                        if tlo.cmpgt(hi).any() || thi.cmplt(lo).any() {
-                            continue;
-                        }
-                        let (ps, pt) = closest_segment_triangle(a, b, t);
-                        let delta = ps - pt;
-                        let dist = delta.length();
-                        if dist >= radius {
-                            continue;
-                        }
-                        let face = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
-                        let normal = if dist > 1e-5 { delta / dist } else { face };
-                        // Ignore back-face hits (capsule already behind the surface).
-                        if normal.dot(face) < -0.1 {
-                            continue;
-                        }
-                        out.push(Contact { normal, depth: radius - dist });
+                    if let Some(tris) = self.colliders.get(&IVec3::new(cx, cy, cz)) {
+                        check(tris);
                     }
                 }
+            }
+        }
+        for object in self.object_colliders.values() {
+            if !object.min.cmpgt(hi).any() && !object.max.cmplt(lo).any() {
+                check(&object.triangles);
             }
         }
     }
@@ -670,6 +732,28 @@ fn closest_segment_segment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queries_keep_unloaded_neighbours_empty_and_use_their_owners_after_loading() {
+        let mut t = Terrain::new(std::sync::Arc::new(crate::generate::Flat { height: 3.0 }),
+            crate::MeshSettings { voxel_size: 0.125, interpolation: 1.0 });
+        let p = crate::Palette::default();
+        let left = IVec3::NEG_X;
+        t.load_now(left, &p);
+        let edge = IVec3::new(-1, 4, 4);
+        let world = (edge.as_vec3() + Vec3::X * 0.75) * t.voxel_size();
+        assert!(t.neighbours(edge)(IVec3::X).is_none());
+        assert_eq!(t.density(world), -1.0);
+        t.load_now(IVec3::ZERO, &p);
+        assert_eq!(t.density(world), DENSITY_RANGE);
+        for g in [edge, edge - IVec3::X, IVec3::new(0, 4, 4)] {
+            for d in TOUCHING {
+                assert_eq!(t.neighbours(g)(d), t.sample(g + d));
+            }
+        }
+        t.set_sample(IVec3::new(1, 4, 4), -127, AIR);
+        assert_eq!(t.density(Vec3::new(0.75, 4.0, 4.0) * t.voxel_size()), -1.0);
+    }
 
     #[test]
     fn capsule_above_triangle_hits_with_up_normal() {

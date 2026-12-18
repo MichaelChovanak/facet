@@ -9,8 +9,12 @@
 //! sampled in a cone just outside it, and enclosed facets (crevices, the
 //! notches where placed stones meet, cave walls) are darkened. Still one
 //! flat color per facet.
+//!
+//! A bit per sample marks solid corners. Combining four rows gives the
+//! cells that can cross zero, in the same x order as a full scan. Collision
+//! and distant scenery share the triangulation and skip unused outputs.
 
-use bevy::math::{IVec3, Vec3};
+use bevy::math::{IVec3, Vec3, Vec4};
 
 use crate::field::*;
 use crate::palette::Palette;
@@ -54,15 +58,48 @@ pub struct ChunkMesh {
 
 impl ChunkMesh {
     pub fn is_empty(&self) -> bool {
-        self.triangles.is_empty()
+        self.positions.is_empty() && self.triangles.is_empty()
     }
 }
 
 pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: MeshSettings) -> ChunkMesh {
-    let mut out = ChunkMesh::default();
-    if !data.has_surface() {
-        return out;
+    build::<true>(data, chunk, Some(palette), settings)
+}
+
+pub(crate) fn scenery(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: MeshSettings) -> ChunkMesh {
+    build::<false>(data, chunk, Some(palette), settings)
+}
+
+pub(crate) fn collision(data: &ChunkData, chunk: IVec3, settings: MeshSettings) -> Vec<[Vec3; 3]> {
+    build::<true>(data, chunk, None, settings).triangles
+}
+
+fn solid_rows(density: &[i8]) -> [u64; SAMPLES * SAMPLES] {
+    const { assert!(CHUNK <= 32) };
+    let mut rows = [0; SAMPLES * SAMPLES];
+    for (bits, row) in rows.iter_mut().zip(density.as_chunks::<SAMPLES>().0) {
+        for (x, &d) in row.iter().enumerate() {
+            *bits |= u64::from(d > 0) << x;
+        }
     }
+    rows
+}
+
+/// Bit x spans samples x and x+1 on all four rows. A mixed cell has
+/// at least one solid corner and at least one air corner.
+fn crossings(rows: &[u64], i: usize) -> u32 {
+    let (a, b, c, d) = (rows[i], rows[i + 1], rows[i + SAMPLES], rows[i + SAMPLES + 1]);
+    let some = a | b | c | d;
+    let all = a & b & c & d;
+    ((some | (some >> 1)) & !(all & (all >> 1))) as u32
+}
+
+// Specialize the three callers so collision never reads materials or shades faces.
+#[inline(always)]
+fn build<const COLLIDE: bool>(data: &ChunkData, chunk: IVec3, palette: Option<&Palette>, settings: MeshSettings) -> ChunkMesh {
+    let mut out = ChunkMesh::default();
+    let ChunkData::Dense(dense) = data else { return out };
+    let rows = solid_rows(&dense.density);
     let origin = chunk_origin(chunk).as_vec3();
     let s = settings.voxel_size;
 
@@ -73,21 +110,27 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
     let mut edge_stones = [NO_STONE; 12];
     for y in 0..CHUNK {
         for z in 0..CHUNK {
-            for x in 0..CHUNK {
+            let mut active = crossings(&rows, y as usize * SAMPLES + z as usize);
+            while active != 0 {
+                let x = active.trailing_zeros() as i32;
+                active &= active - 1;
                 let cell = IVec3::new(x, y, z);
                 let mut case = 0usize;
                 for (i, c) in CORNERS.iter().enumerate() {
-                    let (d, m) = data.get(cell + *c);
+                    let k = sample_index(cell + *c);
+                    let d = dense.density[k];
                     vals[i] = d as f32;
-                    mats[i] = m;
-                    corner_stones[i] = data.stone(cell + *c);
+                    if palette.is_some() {
+                        mats[i] = dense.material[k];
+                        if let Some(stones) = &dense.stones {
+                            corner_stones[i] = stones[k];
+                        }
+                    }
                     if d > 0 {
                         case |= 1 << i;
                     }
                 }
-                if case == 0 || case == 255 {
-                    continue;
-                }
+                debug_assert!(case != 0 && case != 255);
 
                 for (e, &(a, b)) in EDGES.iter().enumerate() {
                     let (va, vb) = (vals[a], vals[b]);
@@ -103,17 +146,7 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                     edge_stones[e] = if va > 0.0 { corner_stones[a] } else { corner_stones[b] };
                 }
 
-                let material = majority_solid(&mats, case);
-                let look = palette.look(material);
-                // Where a placed block meets natural ground, the seam facets take
-                // the ground's colors so walls rise cleanly out of the terrain.
-                let mut ground_case = 0;
-                for i in 0..8 {
-                    if case & (1 << i) != 0 && corner_stones[i] == NO_STONE {
-                        ground_case |= 1 << i;
-                    }
-                }
-                let ground_look = (ground_case != 0).then(|| palette.look(majority_solid(&mats, ground_case)));
+                let look = palette.map(|p| p.look(majority_solid(&mats, case)));
 
                 let tri = &TRI_TABLE[case];
                 let mut i = 0;
@@ -128,12 +161,24 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                         continue; // degenerate sliver
                     }
                     let (b, c) = (edge_pts[eb], edge_pts[ec]);
+                    if COLLIDE {
+                        out.triangles.push([a, b, c]);
+                    }
+                    let (Some(palette), Some(look)) = (palette, look) else { continue };
                     let n = n.normalize();
                     let owners = [edge_stones[ea], edge_stones[eb], edge_stones[ec]];
                     let seam_with_ground = owners.contains(&NO_STONE) && owners.iter().any(|&s| s != NO_STONE);
-                    let look = match ground_look {
-                        Some(g) if seam_with_ground => g,
-                        _ => look,
+                    // Only a seam needs a second material vote excluding masonry.
+                    let look = if seam_with_ground {
+                        let mut ground = case;
+                        for (i, &id) in corner_stones.iter().enumerate() {
+                            if id != NO_STONE {
+                                ground &= !(1 << i);
+                            }
+                        }
+                        palette.look(majority_solid(&mats, ground))
+                    } else {
+                        look
                     };
                     let base = if n.y > palette.top_threshold { look.top } else { look.side };
                     let lin = base.to_linear();
@@ -145,7 +190,7 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                         1.0 + palette.stone_jitter * hash_stone(stone)
                     };
                     let centroid = (a + b + c) / (3.0 * s) - origin;
-                    let ao = occlusion(data, centroid, n, palette.ao_radius / s);
+                    let ao = occlusion(&dense.density, centroid, n, palette.ao_radius / s);
                     let k = tint * (1.0 - palette.ao_strength * ao);
                     let color = [lin.red * k, lin.green * k, lin.blue * k, 1.0];
                     for p in [a, b, c] {
@@ -153,7 +198,6 @@ pub fn mesh_chunk(data: &ChunkData, chunk: IVec3, palette: &Palette, settings: M
                         out.normals.push(n.to_array());
                         out.colors.push(color);
                     }
-                    out.triangles.push([a, b, c]);
                 }
             }
         }
@@ -220,10 +264,7 @@ pub fn march(field: impl Fn(Vec3) -> f32, min: Vec3, dims: bevy::math::UVec3, ce
 /// facing `n`: how much of a cone just outside it is solid. 0 = open sky,
 /// 1 = fully enclosed. `radius` is in voxels. Samples beyond the chunk's
 /// border clamp to it (fine at this small radius).
-fn occlusion(data: &ChunkData, p: Vec3, n: Vec3, radius: f32) -> f32 {
-    if !matches!(data, ChunkData::Dense(_)) {
-        return 0.0;
-    }
+fn occlusion(density: &[i8], p: Vec3, n: Vec3, radius: f32) -> f32 {
     let (t1, t2) = n.any_orthonormal_pair();
     // Straight out, plus four directions tilted 60° (a wide cone catches walls
     // rising beside the facet).
@@ -233,7 +274,7 @@ fn occlusion(data: &ChunkData, p: Vec3, n: Vec3, radius: f32) -> f32 {
     for dir in dirs {
         for reach in [0.45, 1.0] {
             // A sample counts as fully solid once it's half a voxel inside.
-            occ += (density_at(data, p + dir * radius * reach) * 2.0).clamp(0.0, 1.0);
+            occ += (sample_dense(density, p + dir * radius * reach) * 2.0).clamp(0.0, 1.0);
         }
     }
     // Ease in: a little enclosure already reads as a recess.
@@ -243,17 +284,32 @@ fn occlusion(data: &ChunkData, p: Vec3, n: Vec3, radius: f32) -> f32 {
 /// Trilinear density (voxels) at chunk-local voxel coordinates (clamped to
 /// the chunk).
 pub(crate) fn density_at(data: &ChunkData, p: Vec3) -> f32 {
+    match data {
+        ChunkData::Uniform { density, .. } => dequantize(*density),
+        ChunkData::Dense(d) => sample_dense(&d.density, p),
+    }
+}
+
+/// Interpolate the four x edges together. AO reads no material or stone IDs.
+#[inline]
+fn sample_dense(density: &[i8], p: Vec3) -> f32 {
     let p = p.clamp(Vec3::ZERO, Vec3::splat(CHUNK as f32 - 0.001));
     let g = p.floor();
-    let f = p - g;
-    let g = g.as_ivec3();
-    let at = |x, y, z| dequantize(data.get(g + IVec3::new(x, y, z)).0);
-    let x00 = at(0, 0, 0) + (at(1, 0, 0) - at(0, 0, 0)) * f.x;
-    let x10 = at(0, 1, 0) + (at(1, 1, 0) - at(0, 1, 0)) * f.x;
-    let x01 = at(0, 0, 1) + (at(1, 0, 1) - at(0, 0, 1)) * f.x;
-    let x11 = at(0, 1, 1) + (at(1, 1, 1) - at(0, 1, 1)) * f.x;
-    let y0 = x00 + (x10 - x00) * f.y;
-    let y1 = x01 + (x11 - x01) * f.y;
+    interpolate(density, g.as_ivec3(), p - g)
+}
+
+/// Read a cell whose eight corners are in one dense chunk. Keep the
+/// fraction separate to preserve ray precision across the world origin.
+#[inline]
+pub(crate) fn interpolate(density: &[i8], cell: IVec3, f: Vec3) -> f32 {
+    const Y: usize = SAMPLES * SAMPLES;
+    let base = sample_index(cell);
+    let d = &density[base..base + Y + SAMPLES + 2];
+    let at = |x: usize| Vec4::new(d[x] as f32, d[x + Y] as f32, d[x + SAMPLES] as f32, d[x + Y + SAMPLES] as f32) / 127.0 * DENSITY_RANGE;
+    let left = at(0);
+    let x = left + (at(1) - left) * f.x;
+    let y0 = x.x + (x.y - x.x) * f.y;
+    let y1 = x.z + (x.w - x.z) * f.y;
     y0 + (y1 - y0) * f.z
 }
 
@@ -294,6 +350,60 @@ fn hash_signed(p: Vec3) -> f32 {
 mod tests {
     use super::*;
     use crate::generate::{Flat, Generator};
+
+    #[test]
+    fn row_masks_find_exactly_the_mixed_cells_including_the_last_column() {
+        let mut rng = crate::lowpoly::Rng(581);
+        let mut field = ChunkData::air();
+        for y in 0..=CHUNK {
+            for z in 0..=CHUNK {
+                for x in 0..=CHUNK {
+                    let d = match y {
+                        0..=3 => 1,
+                        4..=8 => 0,
+                        _ => (rng.next() % 3) as i8 - 1,
+                    };
+                    field.set(IVec3::new(x, y, z), d, 1);
+                }
+            }
+        }
+        let ChunkData::Dense(dense) = &field else { unreachable!() };
+        let rows = solid_rows(&dense.density);
+        for y in 0..CHUNK {
+            for z in 0..CHUNK {
+                let mask = crossings(&rows, y as usize * SAMPLES + z as usize);
+                for x in 0..CHUNK {
+                    let cell = IVec3::new(x, y, z);
+                    let mixed = CORNERS.iter().any(|&offset| (field.get(cell + offset).0 > 0) != (field.get(cell).0 > 0));
+                    assert_eq!((mask >> x) & 1 != 0, mixed, "cell {cell}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scenery_and_collision_match_the_complete_mesh_at_stone_seams() {
+        let mut data = Flat { height: 0.46 }.generate(IVec3::ZERO, 0.03125);
+        for y in 14..=18 {
+            for x in 0..=CHUNK {
+                let at = IVec3::new(x, y, 9);
+                data.set(at, 55, crate::mat::STONE);
+                data.set_stone(at, 1 + (x / 5) as u16);
+            }
+        }
+        let p = Palette::default();
+        for interpolation in [0.0, 0.61, 1.0] {
+            let s = MeshSettings { voxel_size: 0.03125, interpolation };
+            let c = IVec3::new(-3, 1, 7);
+            let full = mesh_chunk(&data, c, &p, s);
+            let far = scenery(&data, c, &p, s);
+            assert!(!far.is_empty() && far.triangles.is_empty());
+            assert_eq!(far.positions, full.positions);
+            assert_eq!(far.normals, full.normals);
+            assert_eq!(far.colors, full.colors);
+            assert_eq!(collision(&data, c, s), full.triangles);
+        }
+    }
 
     #[test]
     fn flat_ground_faces_up() {

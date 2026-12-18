@@ -696,8 +696,14 @@ fn rasterize(grid: &mut [(i8, MaterialId)], origin: Vec3, voxel: f32, part: &Par
         for z in lo.z..=hi.z {
             for x in lo.x..=hi.x {
                 let l = IVec3::new(x, y, z);
-                let q = quantize(-part.distance(origin + l.as_vec3() * voxel, min_r, margin, lumps) / voxel);
                 let cell = &mut grid[grid_index(l)];
+                if cell.0 == i8::MAX {
+                    continue;
+                }
+                // The box includes extra room for thickened limbs. Blob
+                // noise can only affect samples within the density band
+                // plus its own amplitude (accounted for by distance).
+                let q = quantize(-part.distance(origin + l.as_vec3() * voxel, min_r, DENSITY_RANGE * voxel, lumps) / voxel);
                 if q > cell.0 {
                     *cell = (q, part.material);
                 }

@@ -38,11 +38,18 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 
 use crate::field::*;
 use crate::generate::Generator;
-use crate::mesher::{ChunkMesh, MeshSettings, density_at, mesh_chunk};
+use crate::mesher::{ChunkMesh, MeshSettings, collision, density_at, mesh_chunk, scenery};
 use crate::palette::Palette;
 use crate::query::Debris;
 
 pub type Triangles = Arc<Vec<[Vec3; 3]>>;
+
+/// World-space surface of a separately editable field, cached until it moves or changes.
+pub struct ObjectCollider {
+    pub min: Vec3,
+    pub max: Vec3,
+    pub triangles: Vec<[Vec3; 3]>,
+}
 
 pub struct Slot {
     pub data: Arc<ChunkData>,
@@ -77,6 +84,8 @@ impl Slot {
 pub struct Terrain {
     pub chunks: HashMap<IVec3, Slot>,
     pub colliders: HashMap<IVec3, Triangles>,
+    /// Managed by the owners of independent meshes, outside chunk streaming.
+    pub object_colliders: HashMap<Entity, ObjectCollider>,
     /// Pieces that came loose (see `query`), waiting for their effects.
     pub debris: Vec<Debris>,
     /// Material just cut away by a carve (a slash, a dig), for effects.
@@ -106,6 +115,7 @@ impl Terrain {
         Self {
             chunks: HashMap::default(),
             colliders: HashMap::default(),
+            object_colliders: HashMap::default(),
             debris: Vec::new(),
             carved: Vec::new(),
             sculptor: None,
@@ -127,6 +137,12 @@ impl Terrain {
     /// The chunk containing a world-space point.
     pub fn chunk_at(&self, world: Vec3) -> IVec3 {
         chunk_of((world / self.voxel_size()).floor().as_ivec3())
+    }
+
+    /// Original surface supplied by the generator, before any edits.
+    /// Use as a search hint only. Gameplay queries still read the chunks.
+    pub fn generated_ground(&self, x: f32, z: f32) -> Option<(f32, MaterialId)> {
+        self.generator.ground(x, z)
     }
 
     /// A global sample, if its chunk is loaded.
@@ -225,14 +241,14 @@ impl Terrain {
     }
 
     /// Rebuild a loaded chunk's collision triangles on this thread.
-    pub fn remesh_now(&mut self, c: IVec3, palette: &Palette) {
+    pub fn remesh_now(&mut self, c: IVec3, _palette: &Palette) {
         let Some(slot) = self.chunks.get(&c) else { return };
-        let mesh = mesh_chunk(&slot.data, c, palette, self.settings);
+        let triangles = collision(&slot.data, c, self.settings);
         self.dirty.remove(&c);
-        if mesh.is_empty() {
+        if triangles.is_empty() {
             self.colliders.remove(&c);
         } else {
-            self.colliders.insert(c, Arc::new(mesh.triangles));
+            self.colliders.insert(c, Arc::new(triangles));
         }
     }
 
@@ -316,6 +332,16 @@ impl Default for TerrainConfig {
 }
 
 impl TerrainConfig {
+    /// Keep the farthest cells at roughly their previous world size when
+    /// refining the editable grid. One extra ring per halving prevents the
+    /// whole view volume from paying for finer nearby detail.
+    pub fn refine(&mut self, old_voxel: f32, voxel: f32) {
+        if voxel > 0.0 && voxel < old_voxel {
+            let levels = (old_voxel / voxel).log2().floor() as u8;
+            self.lod_levels = self.lod_levels.saturating_add(levels).min(30);
+        }
+    }
+
     /// Collision radius in chunks for a given voxel size.
     pub fn collision_radius(&self, voxel: f32) -> i32 {
         (self.collision_distance / (CHUNK as f32 * voxel)).ceil() as i32
@@ -506,19 +532,24 @@ fn stream(
     }
 
     // Start coarse chunks: generate (overlaying any edits) and mesh in one go.
+    if jobs.queue_coarse.is_empty() || jobs.coarse.len() >= config.max_mesh_tasks {
+        return;
+    }
     let palette = Arc::new(palette.clone());
+    // Scan the loaded slots once per batch, not once per distant chunk.
+    let edited: Vec<_> = terrain.chunks.iter().filter(|(_, s)| s.edited).map(|(&c, s)| (c, &s.data)).collect();
     while jobs.coarse.len() < config.max_mesh_tasks {
         let Some(key) = jobs.queue_coarse.pop() else { break };
         if jobs.entities.contains_key(&key) || jobs.coarse.contains_key(&key) {
             continue;
         }
-        let edits = edits_under(&terrain, key);
+        let edits = edits_under(&edited, key);
         let (generator, palette) = (terrain.generator.clone(), palette.clone());
         let settings = MeshSettings { voxel_size: voxel * (1u32 << key.lod) as f32, ..terrain.settings };
         let task = pool.spawn(async move {
             let mut data = generator.generate(key.pos, settings.voxel_size);
             overlay_edits(&mut data, key, &edits);
-            let mut mesh = mesh_chunk(&data, key.pos, &palette, settings);
+            let mut mesh = scenery(&data, key.pos, &palette, settings);
             add_skirts(&mut mesh, &data, key.pos, settings.voxel_size);
             mesh
         });
@@ -611,20 +642,18 @@ fn relayout(terrain: &mut Terrain, jobs: &mut Jobs, config: &TerrainConfig, anch
     for c in need {
         let slot = &terrain.chunks[&c];
         let (data, version, settings) = (slot.data.clone(), slot.version, terrain.settings);
-        let task = pool.spawn(async move { mesh_chunk(&data, c, &Palette::default(), settings).triangles });
+        let task = pool.spawn(async move { collision(&data, c, settings) });
         jobs.colliders.insert(c, (version, task));
     }
 }
 
 /// Edited full-detail chunks lying under a coarse chunk.
-fn edits_under(terrain: &Terrain, key: ChunkKey) -> Vec<(IVec3, Arc<ChunkData>)> {
+fn edits_under(edited: &[(IVec3, &Arc<ChunkData>)], key: ChunkKey) -> Vec<(IVec3, Arc<ChunkData>)> {
     let scale = 1i32 << key.lod;
     let (lo, hi) = (key.pos * scale, (key.pos + IVec3::ONE) * scale);
-    terrain
-        .chunks
-        .iter()
-        .filter(|(c, s)| s.edited && c.cmpge(lo - IVec3::ONE).all() && c.cmple(hi).all())
-        .map(|(c, s)| (*c, s.data.clone()))
+    edited.iter()
+        .filter(|(c, _)| c.cmpge(lo - IVec3::ONE).all() && c.cmple(hi).all())
+        .map(|(c, data)| (*c, Arc::clone(data)))
         .collect()
 }
 
@@ -636,13 +665,13 @@ fn overlay_edits(data: &mut ChunkData, key: ChunkKey, edits: &[(IVec3, Arc<Chunk
     let origin = chunk_origin(key.pos); // in coarse samples
     for (c, fine) in edits {
         let base = chunk_origin(*c); // in fine samples
-        for ly in 0..SAMPLES as i32 {
-            for lz in 0..SAMPLES as i32 {
-                for lx in 0..SAMPLES as i32 {
+        // Only visit samples shared with the coarse grid. At high LOD the
+        // coarse spacing can exceed an entire fine chunk.
+        let shared = |start: i32| ((-start).rem_euclid(scale)..=CHUNK).step_by(scale as usize);
+        for ly in shared(base.y) {
+            for lz in shared(base.z) {
+                for lx in shared(base.x) {
                     let g = base + IVec3::new(lx, ly, lz);
-                    if g.x.rem_euclid(scale) != 0 || g.y.rem_euclid(scale) != 0 || g.z.rem_euclid(scale) != 0 {
-                        continue;
-                    }
                     let l = g.div_euclid(IVec3::splat(scale)) - origin;
                     if l.cmplt(IVec3::ZERO).any() || l.cmpgt(IVec3::splat(CHUNK)).any() {
                         continue;
@@ -926,6 +955,44 @@ fn to_bevy_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finer_detail_keeps_the_same_distant_spacing_and_a_bounded_layout() {
+        let anchor = Vec3::new(0., 2., 0.);
+        for halves in 0..=4 {
+            let voxel = 0.25 / (1 << halves) as f32;
+            let mut config = TerrainConfig::default();
+            config.refine(0.25, voxel);
+            assert_eq!(span(voxel, config.lod_levels), 64.0);
+            let keys = layout(anchor, voxel, &config);
+            assert!(keys.len() < 12_000, "{} chunks at {voxel} m", keys.len());
+            assert!(keys.contains(&ChunkKey { pos: (anchor / span(voxel, 0)).floor().as_ivec3(), lod: 0 }));
+        }
+    }
+
+    #[test]
+    fn distant_edits_match_fine_samples_across_negative_and_shared_borders() {
+        let mut edit = ChunkData::air();
+        for z in 0..=CHUNK {
+            for x in 0..=CHUNK {
+                edit.set(IVec3::new(x, 0, z), (x + z + 1) as i8, crate::mat::BARK);
+            }
+        }
+        let fine = Arc::new(edit);
+        for lod in [1, 3, 5, 6, 7] {
+            let key = ChunkKey { pos: IVec3::new(-1, 0, -1), lod };
+            let mut data = ChunkData::air();
+            overlay_edits(&mut data, key, &[(IVec3::new(-1, 0, -1), fine.clone())]);
+            for z in 0..=CHUNK {
+                for x in 0..=CHUNK {
+                    let local = IVec3::new(x, 0, z);
+                    let f = (chunk_origin(key.pos) + local) * (1 << lod) + IVec3::new(CHUNK, 0, CHUNK);
+                    let expected = if f.min_element() < 0 { (-127, AIR) } else { fine.get(f) };
+                    assert_eq!(data.get(local), expected, "lod {lod} at {local}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn layout_tiles_space_with_no_overlaps_and_full_detail_near_the_anchor() {
