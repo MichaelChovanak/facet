@@ -46,9 +46,11 @@
 //!   a groove (`Stroke`) that follows the dot as you swing: narrow at the
 //!   start, swelling to its full STR width, as deep as the strength there,
 //!   and running on a little past the end of the swing to a point. What
-//!   the ray sweeps across is hit, weaker with distance. Both land once the
-//!   force has flown that far (`WAVE_SPEED`). A ring (`aim_marker`) shows
-//!   where the ray meets a surface in range.
+//!   the ray sweeps across is hit, weaker with distance: anywhere on a
+//!   body's capsule (`force_meets`), so wherever the trail crosses a body,
+//!   it's hit. Both land once the force has flown that far
+//!   (`WAVE_SPEED`). A ring (`aim_marker`) shows where the ray meets a
+//!   surface in range, and a gold ring every body a slash would hit now.
 
 use std::collections::VecDeque;
 
@@ -483,6 +485,10 @@ pub struct Combat {
     /// a slash is gripped: what effects draw the slash along.
     pub swept: Option<(Vec3, Vec3)>,
     pub prev_swept: Option<(Vec3, Vec3)>,
+    /// How strong the slash's force still is where `swept` ends, this
+    /// frame and last (0..1): the trail thins to match.
+    pub force: f32,
+    pub prev_force: f32,
     /// Aim ray slope per m of hand offset (`DOT_SCALE`; the demo keeps it
     /// matched to the dot it draws).
     pub dot_scale: f32,
@@ -545,6 +551,8 @@ impl Default for Combat {
             spent: false,
             swept: None,
             prev_swept: None,
+            force: 1.0,
+            prev_force: 1.0,
             dot_scale: DOT_SCALE,
             stroke: Stroke::default(),
             turned: 0.0,
@@ -1252,6 +1260,7 @@ impl Combat {
 
     fn wield(&mut self, input: WieldInput, dt: f32, view: &GlobalTransform, world: &mut Strikes) {
         self.prev_swept = self.swept.take();
+        self.prev_force = std::mem::replace(&mut self.force, 1.0);
         let c = self;
         c.time += dt;
         let (mouse_px, lmb_held) = (input.mouse, input.lmb);
@@ -1743,7 +1752,8 @@ fn sword_strike(c: &mut Combat, dt: f32, world: &mut Strikes, view: &GlobalTrans
     let end = ground.as_ref().map_or(ray_end, |h| h.point);
     let prev_end = c.swept.map(|(_, e)| e);
     c.swept = Some((tip, end));
-    let margin = BLADE_HIT_MARGIN * c.carve.max(1.0).sqrt();
+    c.force = c.strength_at((end - eye).dot(aim) - behind);
+    let margin = c.force_margin();
 
     for t in world.targets {
         let (e, h) = (t.entity, t.hittable);
@@ -1755,14 +1765,17 @@ fn sword_strike(c: &mut Combat, dt: f32, world: &mut Strikes, view: &GlobalTrans
         let steel = center.distance(hand_w) < SWING_HIT_RADIUS || blade_dist < h.radius + BLADE_HIT_MARGIN;
         // The ray's sweep since last frame (from the last end point to
         // this one), so a fast swing doesn't skip past.
-        let swept = (0..=3).any(|k| {
+        let swept = (0..=3).find_map(|k| {
             let to = prev_end.map_or(end, |p| p.lerp(end, k as f32 / 3.0));
-            crate::query::segment_distance(eye, to, center, center).0 < h.radius + margin
+            force_meets(t, eye, to, margin)
         });
-        if !steel && !swept {
+        if !steel && swept.is_none() {
             continue;
         }
-        let d = if steel { 0.0 } else { ((center - eye).dot(aim) - behind).max(0.0) };
+        let d = match swept {
+            Some(at) if !steel => ((at - eye).dot(aim) - behind).max(0.0),
+            _ => 0.0,
+        };
         let strength = c.strength_at(d) * pace;
         if strength < MIN_STRENGTH {
             continue;
@@ -1817,6 +1830,27 @@ fn sword_strike(c: &mut Combat, dt: f32, world: &mut Strikes, view: &GlobalTrans
     match c.stroke.last {
         Some(last) if last.at.distance(here.at) < (here.half_width * 0.75).max(0.08) => c.stroke.pending = Some(here),
         _ => c.plough(here),
+    }
+}
+
+/// Does a slash's force, flying from `eye` to `to`, meet this target? It
+/// meets the body's whole capsule (feet to head, `radius` + `margin`
+/// round), not just its middle, so wherever the trail is drawn across a
+/// body counts: a level slash over a small slime misses it, one into the
+/// ground at its feet doesn't. The point on the force's line nearest it.
+pub fn force_meets(t: &Target, eye: Vec3, to: Vec3, margin: f32) -> Option<Vec3> {
+    let h = t.hittable;
+    let r = h.radius.min(h.height * 0.5);
+    let (low, high) = (t.feet + Vec3::Y * r, t.feet + Vec3::Y * (h.height - r).max(r));
+    let (on_line, on_body) = crate::query::closest_points(eye, to, low, high);
+    (on_line.distance(on_body) < h.radius + margin).then_some(on_line)
+}
+
+impl Combat {
+    /// How close beside a slash's force a body can be and still be hit
+    /// (beyond its own radius): wider with STR.
+    pub fn force_margin(&self) -> f32 {
+        BLADE_HIT_MARGIN * self.carve.max(1.0).sqrt()
     }
 }
 
@@ -1944,6 +1978,9 @@ struct TrailPoint {
     /// Seconds until the force gets there (negative once it has).
     flight: f32,
     age: f32,
+    /// How strong the force still is there (0..1): out past the slash's
+    /// reach, where it weakens, the line thins with it.
+    force: f32,
 }
 
 impl TrailPoint {
@@ -1963,7 +2000,7 @@ impl TrailPoint {
     /// How thick it is now (0..1).
     fn thickness(&self, s: f32, idle: f32) -> f32 {
         let swell = ((self.age - self.flight) / TRAIL_SWELL).clamp(0.0, 1.0);
-        (0.3 + 0.7 * swell) * (1.0 - self.faded(s, idle))
+        (0.3 + 0.7 * swell) * (1.0 - self.faded(s, idle)) * (0.15 + 0.85 * self.force)
     }
 }
 
@@ -2008,6 +2045,7 @@ fn slash_trails(
     let dt = time.delta_secs().max(1e-4);
     for c in std::iter::once(&mut *combat).chain(armed.iter_mut().map(|a| &mut a.into_inner().combat)) {
         let (Some((tip1, end1)), Some((tip0, end0))) = (c.swept, c.prev_swept) else { continue };
+        let (force0, force1) = (c.prev_force, c.force);
         // Only a moving slash throws its force.
         let speed = (tip1.distance(tip0) / dt).max(end1.distance(end0) / dt);
         if c.pace() == 0.0 || speed < 2.0 {
@@ -2019,7 +2057,7 @@ fn slash_trails(
         let sample = |k: usize| {
             let s = k as f32 / steps as f32;
             let (from, at) = (tip0.lerp(tip1, s), end0.lerp(end1, s));
-            TrailPoint { at, flight: from.distance(at) / WAVE_SPEED, age: -dt * s }
+            TrailPoint { at, flight: from.distance(at) / WAVE_SPEED, age: -dt * s, force: force0 + (force1 - force0) * s }
         };
         match c.trail.and_then(|e| trails.get_mut(e).ok()) {
             Some(mut trail) => {
@@ -2108,7 +2146,16 @@ fn draw_trails(
 
 /// Where a slash would plough: a ring where the aim ray meets a surface
 /// within range, the groove's full width, fainter as the force weakens.
-fn aim_marker(combat: Res<Combat>, terrain: Res<Terrain>, players: Query<(&FirstPerson, &Transform)>, mut gizmos: Gizmos) {
+/// And what it would hit: a gold ring round every body the force would
+/// meet if it flew now (the same test the slash uses, `force_meets`), bright
+/// within reach, fading out to the end of its range; nothing past it.
+fn aim_marker(
+    combat: Res<Combat>,
+    terrain: Res<Terrain>,
+    players: Query<(&FirstPerson, &Transform)>,
+    targets: Query<(Entity, &GlobalTransform, &Hittable), (Without<FirstPerson>, Without<crate::dungeon::Mob>, Without<crate::dungeon::Core>)>,
+    mut gizmos: Gizmos,
+) {
     let _t = crate::profile::scope("combat: aim_marker");
     let c = &*combat;
     if !c.enabled || c.weapon != WeaponKind::Sword || c.swing == SwingPhase::ParryRecovery {
@@ -2119,7 +2166,20 @@ fn aim_marker(combat: Res<Combat>, terrain: Res<Terrain>, players: Query<(&First
     let (eye, aim) = c.aim_ray(&view);
     let (hand, _) = c.blade_line(&view);
     let behind = (hand - eye).dot(aim).max(0.0);
-    let Some(hit) = terrain.raycast(eye, aim, behind + c.range()) else { return };
+    let ground = terrain.raycast(eye, aim, behind + c.range());
+    let end = ground.as_ref().map_or(eye + aim * (behind + c.range()), |h| h.point);
+    let margin = c.force_margin();
+    for t in snapshot_targets(&targets) {
+        let Some(at) = force_meets(&t, eye, end, margin) else { continue };
+        let strength = c.strength_at((at - eye).dot(aim) - behind);
+        if strength < MIN_STRENGTH {
+            continue;
+        }
+        let center = t.hittable.center(t.feet);
+        let facing = Quat::from_rotation_arc(Vec3::Z, (eye - center).normalize_or(Vec3::Z));
+        gizmos.circle(Isometry3d::new(center, facing), t.hittable.radius + 0.05, Color::srgba(1.0, 0.82, 0.3, 0.25 + 0.65 * strength));
+    }
+    let Some(hit) = ground else { return };
     let strength = c.strength_at(hit.distance - behind);
     if strength < MIN_STRENGTH {
         return;
@@ -2773,5 +2833,34 @@ mod tests {
         assert!(hit(Vec3::new(0.0, -0.7, 0.7).normalize()).push_dir().z < -0.9);
         let p = hit(Vec3::X).push_dir();
         assert!(p.z < 0.0 && p.x > 0.5);
+    }
+
+    fn body(feet: Vec3, radius: f32, height: f32) -> Target {
+        Target { entity: Entity::PLACEHOLDER, feet, hittable: Hittable { radius, height } }
+    }
+
+    #[test]
+    fn a_slash_meets_the_whole_body_not_just_its_middle() {
+        let eye = Vec3::new(0.0, 1.65, 0.0);
+        let man = body(Vec3::new(0.0, 0.0, -2.0), 0.3, 1.8);
+        // Level at head height: the middle is 0.88 m below, but it's the body.
+        assert!(force_meets(&man, eye, eye + Vec3::NEG_Z * 3.0, 0.25).is_some());
+        // Over the top of his head: a miss.
+        let high = Vec3::new(0.0, 2.5, 0.0);
+        assert!(force_meets(&man, high, high + Vec3::NEG_Z * 3.0, 0.25).is_none());
+    }
+
+    #[test]
+    fn a_small_slime_is_hit_by_a_slash_at_its_feet_not_one_over_it() {
+        let eye = Vec3::new(0.0, 1.65, 0.0);
+        let slime = body(Vec3::new(0.0, 0.0, -1.8), 0.42 * 0.5, 0.7 * 0.5);
+        // A level slash flies well over it.
+        assert!(force_meets(&slime, eye, eye + Vec3::NEG_Z * 2.0, 0.25).is_none());
+        // Swung down into the ground where it sits: hit, near the ground.
+        let at = force_meets(&slime, eye, Vec3::new(0.0, 0.0, -1.9), 0.25).expect("hit");
+        assert!(at.y < 0.4, "met it low ({at})");
+        // Into the ground a little short of it still catches it (its radius + the margin).
+        assert!(force_meets(&slime, eye, Vec3::new(0.0, 0.0, -1.5), 0.25).is_some());
+        assert!(force_meets(&slime, eye, Vec3::new(0.0, 0.0, -0.9), 0.25).is_none());
     }
 }

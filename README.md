@@ -614,19 +614,29 @@ makes the same slash hit harder and carve a wider, deeper groove.
   past it (standing against a trunk), the cut leans on the aim direction
   instead, which always enters the surface. There's no minimum range.
 - **Hits:** what the aim ray sweeps across is hit, weaker with distance.
-  The steel itself still hits what it passes at full strength.
+  The force meets a body anywhere on its capsule, feet to head
+  (`combat::force_meets`, its radius + a margin that grows with STR), not
+  just near its middle: wherever the line crosses a body, it hits. So a
+  slash swung into the ground at a small slime's feet hits it, and a
+  level one over it doesn't. The steel itself still hits what it passes
+  at full strength.
 - **Bounce:** the steel bounces off terrain only when no groove is under
   way; while the force ploughs, the blade cuts on through.
 - **Aim ring:** `aim_marker` draws a ring where the aim ray meets a
   surface within range, at the groove's full width, fainter as the force
-  weakens.
+  weakens. It also rings every body the force would meet if it flew now
+  (gold, facing you), by the same test the slash uses: bright within
+  reach, fading to the end of its range, none past it. Sweep the ring
+  across what you want to cut.
 - **Force:** `slash_trails` draws one thin white line a slash
   (`SlashTrail`, one a grip) along the whole way it sweeps, where the force
   lands (the first surface the aim ray meets, or its range, so it shows
   how far INT reaches). Each bit shows once the force has flown there from
   the steel's tip and stays while the slash goes on (up to half a
   second); once the slash ends the line thins away, oldest end first. Drawn
-  facing the camera, pointed at both ends; thicker with STR.
+  facing the camera, pointed at both ends; thicker with STR, and thinning
+  where the force weakens (out past the reach), so a line that has gone
+  faint in the air has run out of strength.
 - **Spray:** every carve queues the material it cut away
   (`Terrain::carved`). It bursts out as particles in its own colors, so a
   big crater throws a spray of dirt and grass, and a dig does too.
