@@ -1,0 +1,24 @@
+# Living ecosystem: design
+
+*A feature for facet, run through the [pre-code design process](https://github.com/MichaelChovanak/ai-research/blob/main/notes/game-development/design-process/process.md). It lives in `docs/design/ecosystem/`, beside the Dungeon Core design (`docs/design.md`), without touching it.*
+
+**Give the world bare ground, water and sun, and it fills itself with life: plants spread, compete and branch into new species until it's as varied as a real forest or jungle.**
+
+**For coding agents:** build only from these documents. When a question is not answered here, use the fallback the spec gives; with none, add it to [decisions](decisions.md) under Open, build the simplest version that keeps it open, and say so in your PR. Rules, numbers and feel are design's; architecture is yours.
+
+**Start with [the handoff](HANDOFF.md)**: the whole ask, every decision and slice 0 on one page.
+
+| Document | Stage | Status (2026-12-17) |
+|---|---|---|
+| [Ideas log](ideas.md) | 0 Capture | Michael's answers of 2026-12-17 triaged |
+| [Vision](vision.md) | 1 to 3 Seed, pillars, loops | Reworked for an observer, flora first, headless; pillars provisional |
+| [Systems](systems/AGENTS.md) | 4 Systems | [Ground](systems/ground.md) and [Epochs](systems/epochs.md) specced; Flora and the rest scoped |
+| [Tuning](tuning.md) | 4 Numbers | Rough Ground values |
+| `content.md` | 5 Content | Not started: plant forms come with the Flora spec |
+| [Roadmap](roadmap.md) | 6 Slices | Slice 0 (Ground and the Shaping) ready to hand off; slice 1 (bare to forest) outlined |
+| [Decisions](decisions.md) | All | None open; 11 decided |
+| [Glossary](glossary.md) | 4 Terms | Current |
+
+Next: slice 0 can be handed to a coding agent; meanwhile the Flora and Genome specs (the Greening and the Present) get written.
+
+Earlier research worth reading before the Flora and Fauna specs: the [Dungeon Core Zettelkasten map](https://github.com/MichaelChovanak/ai-research/blob/main/notes/zettelkasten/maps/20260408154500-dungeon-core-game-design.md), especially the minimal viable ecosystem rule set and the note on balance versus collapse in ecosystem simulators.
