@@ -6,13 +6,21 @@
 //!   and `DIR/present/` hold a PNG map of every field (and `change.png`,
 //!   the ground worn down or built up since the Landform);
 //!   `DIR/shaping/frames/` is the Shaping's timelapse (F frames, 24 by
-//!   default); `DIR/report.txt` has the numbers; `DIR/index.html` shows it
-//!   all side by side. The Present runs Y Years (10). The Shaping is
-//!   reused from its Snapshot (in `target/living`) unless `--living-fresh`.
+//!   default); `DIR/greening/` adds the plant maps (Species, Forms,
+//!   canopy, vigor) and `DIR/greening/frames/` its timelapse;
+//!   `DIR/report.txt` has the numbers and every Species; `DIR/index.html`
+//!   shows it all side by side. The Greening runs until Settled, or
+//!   `--living-greening-years G`; the Present runs Y Years (10) with its
+//!   plants. The Shaping and the Greening are reused from their Snapshots
+//!   (in `target/living`) unless `--living-fresh`.
 //!   `--living-tuning PATH` reads another tuning file (both commands).
 //! - `--living-check`: the slice 0 acceptance checks
 //!   (`docs/design/ecosystem/roadmap.md`) on seeds 7 (the default), 11 and
 //!   23, each printed PASS or FAIL with its numbers. Takes a few minutes.
+//! - `--living-check-flora`: the slice 1 (plants) acceptance checks on the
+//!   same seeds, each Greening run 300 Years (Snapshots reused, unless
+//!   `--living-fresh` for the Greenings). Takes several minutes per seed on
+//!   its first run.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -21,7 +29,8 @@ use std::time::Instant;
 
 use facet::living::{self, Living, ecosystem};
 use ecosystem::epochs::{self, Present};
-use ecosystem::maps::{self, Field, Scales};
+use ecosystem::greening;
+use ecosystem::maps::{self, Field, FloraField, Scales};
 use ecosystem::{Ground, Kind, Tuning, WaterKind, stats};
 
 use crate::SEA_LEVEL;
@@ -44,6 +53,8 @@ pub fn run() -> bool {
         true
     } else if flag("--living-check") {
         std::process::exit(if check() { 0 } else { 1 });
+    } else if flag("--living-check-flora") {
+        std::process::exit(if check_flora() { 0 } else { 1 });
     } else {
         false
     }
@@ -128,19 +139,59 @@ fn shape(dir: &Path) {
         }
     }
 
+    // Greening.
+    let limit: Option<u32> = arg("--living-greening-years");
+    let green_years = limit.unwrap_or(t.greening.greening_years_max as u32).min(t.greening.greening_years_max as u32).max(1);
+    let green_every = (green_years / frames.max(1)).max(1);
+    let mut green_frames = Vec::new();
+    std::fs::create_dir_all(dir.join("greening/frames")).expect("output folder");
+    let start = Instant::now();
+    let (mut ground, mut flora, gr, reused) = greening::greened(&w.ground, &t, seed, living::HILLS_SOURCE, limit, cache.as_deref(), |g, f| {
+        if f.year.is_multiple_of(25) {
+            let pf = f.per_form();
+            eprintln!("  Greening: Year {}, {} Species alive, plants {:?}, {:.0} s", f.year, f.book.alive().count(), pf, start.elapsed().as_secs_f32());
+        }
+        if f.year.is_multiple_of(green_every) {
+            let name = format!("greening/frames/year-{:05}.png", f.year);
+            maps::write_png(&dir.join(&name), g.n, g.n, &maps::render_flora(g, f, FloraField::Species)).expect("frame");
+            green_frames.push(name);
+        }
+    });
+    if reused {
+        // A reused Greening has no frames of its own this run: keep the
+        // ones from the run that made it, if this folder has them.
+        let mut found: Vec<String> = std::fs::read_dir(dir.join("greening/frames")).map(|d| d.filter_map(|e| e.ok()).map(|e| format!("greening/frames/{}", e.file_name().to_string_lossy())).collect()).unwrap_or_default();
+        found.sort();
+        green_frames = found;
+    }
+    maps::write_epoch(&dir.join("greening"), &ground, &s, Some(&w.landform)).expect("greening maps");
+    maps::write_flora(&dir.join("greening"), &ground, &flora).expect("greening plant maps");
+    let _ = writeln!(report);
+    greening::describe(&gr, &flora, &mut report);
+    if reused {
+        let _ = writeln!(report, "  (reused from its Snapshot)");
+    }
+    stats::summarize(&ground, Some(&w.landform)).text(&mut report);
+
     // Present.
-    let mut ground = w.ground;
+    flora.evolve = false;
     let mut present = Present::new(&mut ground, &t, seed);
     for _ in 0..years * epochs::SEASONS_PER_YEAR as u32 {
         present.step(&mut ground, &t);
+        if present.season.is_multiple_of(epochs::SEASONS_PER_YEAR) {
+            flora.year(&mut ground, &t);
+        }
     }
     maps::write_epoch(&dir.join("present"), &ground, &s, Some(&w.landform)).expect("present maps");
-    let _ = writeln!(report, "\nPresent after {years} Years (water and soil only; heights frozen):");
+    maps::write_flora(&dir.join("present"), &ground, &flora).expect("present plant maps");
+    let _ = writeln!(report, "\nPresent after {years} Years (ecology only: no Mutation, heights frozen):");
+    let pf = flora.per_form();
+    let _ = writeln!(report, "  {} Species alive; plants: {} Swards, {} Flowers, {} Bushes, {} Trees, {} Vines", flora.book.alive().count(), pf[0], pf[1], pf[2], pf[3], pf[4]);
     stats::summarize(&ground, Some(&w.landform)).text(&mut report);
 
-    let _ = writeln!(report, "\nNot yet simulated: Greening (slice 1), Wilding (slice 2).");
+    let _ = writeln!(report, "\nNot yet simulated: Wilding (slice 2).");
     std::fs::write(dir.join("report.txt"), &report).expect("report");
-    maps::write_viewer(dir, &["landform", "shaping", "present"], &frame_files, &report).expect("viewer");
+    maps::write_viewer(dir, &["landform", "shaping", "greening", "present"], &[("Shaping", frame_files), ("Greening (Species)", green_frames)], &report).expect("viewer");
     print!("{report}");
     println!("\nOpen {} to see every Epoch.", dir.join("index.html").display());
 }
@@ -259,5 +310,96 @@ fn check() -> bool {
     }
     let _ = std::fs::remove_dir_all(&cache);
     println!("\n{}", if c.all { "All slice 0 checks PASS." } else { "Some slice 0 checks FAIL." });
+    c.all
+}
+
+/// The mean of `f` over the land Columns where `keep` holds.
+fn mean_where(g: &Ground, keep: impl Fn(usize) -> bool, f: impl Fn(usize) -> f32) -> f32 {
+    let (mut sum, mut n) = (0.0f64, 0u32);
+    for i in 0..g.len() {
+        if g.water_kind[i] == WaterKind::None && keep(i) {
+            sum += f(i) as f64;
+            n += 1;
+        }
+    }
+    if n == 0 { f32::NAN } else { (sum / n as f64) as f32 }
+}
+
+/// The slice 1 acceptance checks (`docs/design/ecosystem/roadmap.md`).
+fn check_flora() -> bool {
+    use ecosystem::flora::{Flora, Form};
+    let t = tuning();
+    let mut c = Checks { all: true };
+    let cache = Some(living::default_cache());
+    let years = t.greening.greening_years_min.max(1.0) as u32;
+    let seeds = [7u32, 11, 23];
+    for (k, &seed) in seeds.iter().enumerate() {
+        println!("\nSeed {seed}:");
+        let w = living::history(seed, &t, SEA_LEVEL, cache.as_deref(), |_, step, rate| progress(step, rate, step as f32 * t.shaping.shaping_step));
+        let fresh = flag("--living-fresh");
+        let (mut g, mut f, r, reused) = greening::greened(&w.ground, &t, seed, living::HILLS_SOURCE, Some(years), if fresh { None } else { cache.as_deref() }, |_, f: &Flora| {
+            if f.year.is_multiple_of(50) {
+                eprintln!("  Greening: Year {}, {} Species", f.year, f.book.alive().count());
+            }
+        });
+        let alive = f.book.alive().count() as u32;
+        let born = f.book.alive().filter(|s| s.parent.is_some()).count() as u32;
+        c.say(alive >= t.checks.min_species_target, "at least min_species_target Species alive", format!("{alive} after {} Years (target {})", r.years, t.checks.min_species_target));
+        c.say(born >= t.checks.min_born_species, "at least min_born_species of them born by Mutation", format!("{born} (target {})", t.checks.min_born_species));
+        let shares = f.shares(&g);
+        let (top, share) = shares.iter().enumerate().fold((0, 0.0f32), |b, (i, s)| if *s > b.1 { (i, *s) } else { b });
+        let name = f.book.get(top as u32).map_or("none".into(), |s| s.name.clone());
+        c.say(share <= 0.5, "no Species covers more than half the land", format!("the widest, {name}, covers {:.0}%", share * 100.0));
+        let pf = f.per_form();
+        c.say(pf.iter().all(|n| *n > 0), "every Form is alive", format!("{} Swards, {} Flowers, {} Bushes, {} Trees, {} Vines", pf[0], pf[1], pf[2], pf[3], pf[4]));
+        let fr = &f;
+        // Tree Species sorted by the water where they stand (flora R7).
+        let mut water: std::collections::HashMap<u32, (f64, u32)> = Default::default();
+        for p in f.plants.iter().filter(|p| p.form == Form::Tree) {
+            let e = water.entry(p.species).or_default();
+            e.0 += ecosystem::flora::wetness(&g, p.col as usize, &t) as f64;
+            e.1 += 1;
+        }
+        let means: Vec<f32> = water.values().filter(|(_, n)| *n >= t.greening.genome.min_species_pop).map(|(w, n)| (*w / *n as f64) as f32).collect();
+        let (dry, wet) = means.iter().fold((f32::MAX, f32::MIN), |(lo, hi), m| (lo.min(*m), hi.max(*m)));
+        c.say(means.len() >= 2 && wet - dry >= 0.05, "Tree Species sort by water: wettest and driest differ by 0.05 or more", format!("{} Tree Species, mean water {dry:.2} to {wet:.2}", means.len()));
+        let creeper = t.greening.form(Form::Vine).max_height;
+        let climbing: Vec<_> = f.plants.iter().filter(|p| p.form == Form::Vine && p.height > creeper).collect();
+        let hosted = climbing.iter().filter(|p| f.host(&g, p.col as usize).is_some()).count();
+        c.say(!climbing.is_empty() && hosted * 2 > climbing.len(), "Vines climb: most Vines taller than a creeper stand next to a Tree", format!("{hosted} of {} climbing Vines", climbing.len()));
+        let wooded = |i: usize| fr.patches[i].canopy >= 3.0;
+        let (hw, ho) = (mean_where(&g, wooded, |i| g.stack[i].amount(Kind::Humus)), mean_where(&g, |i| !wooded(i), |i| g.stack[i].amount(Kind::Humus)));
+        c.say(hw > ho, "more Humus under woods than in the open", format!("{:.1} mm under crowns 3 m and taller, {:.1} mm elsewhere", hw * 1000.0, ho * 1000.0));
+        if k > 0 {
+            continue;
+        }
+        // The default seed: everything else.
+        if reused {
+            println!("SKIP 300 Years of life within headless_target: the Greening came from its Snapshot (add --living-fresh to time it)");
+        } else {
+            c.say(r.seconds <= t.checks.headless_target, "300 Years of life within headless_target", format!("{:.1} s (target {} s)", r.seconds, t.checks.headless_target));
+        }
+        let short = |s: u32| {
+            let (_, f, _, _) = greening::greened(&w.ground, &t, s, living::HILLS_SOURCE, Some(20), None, |_, _| {});
+            f.plants.iter().map(|p| (p.col, p.species, p.height.to_bits(), p.dials.map(f32::to_bits))).collect::<Vec<_>>()
+        };
+        c.say(short(seed) == short(seed), "the same seed grows the same plants", "two fresh 20-Year Greenings compared".into());
+        // The Present: no new Species, plants still grow and die.
+        f.evolve = false;
+        let ever = f.book.species.len();
+        let mut p = Present::new(&mut g, &t, seed);
+        let (mut sprouts, mut deaths) = (0, 0);
+        for _ in 0..10 * epochs::SEASONS_PER_YEAR {
+            p.step(&mut g, &t);
+            if p.season.is_multiple_of(epochs::SEASONS_PER_YEAR) {
+                f.year(&mut g, &t);
+                sprouts += f.last.sprouts;
+                deaths += f.last.deaths;
+            }
+        }
+        c.say(f.book.species.len() == ever, "no new Species in the Present", format!("{ever} before 10 Years, {} after", f.book.species.len()));
+        c.say(sprouts > 0 && deaths > 0, "plants still grow and die in the Present", format!("{sprouts} sprouts and {deaths} deaths in 10 Years"));
+    }
+    println!("\n{}", if c.all { "All slice 1 checks pass." } else { "Some slice 1 checks fail." });
     c.all
 }

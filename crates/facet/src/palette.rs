@@ -34,17 +34,50 @@ pub mod mat {
     pub const HUMUS: MaterialId = 21;
     pub const LITTER: MaterialId = 22;
     pub const GRAVEL: MaterialId = 23;
+    /// Plants of the living world (`living`, flora R26 to R28, D16):
+    /// `LEAF_HUES` leaf colours (the `hue` Dial), each in `LEAF_SHADES`
+    /// shades from fresh to waxy (the `wax` Dial); flower and fruit hues
+    /// (`bloom`); bark tones (`bark`); the ground tint under grass of each
+    /// leaf hue; and Topsoil with no grass. `living` sets their colours from
+    /// the ecosystem tuning.
+    pub const LEAF_HUES: usize = 16;
+    pub const LEAF_SHADES: usize = 4;
+    pub const PLANT_LEAF: MaterialId = 24;
+    pub const BLOOMS: usize = 16;
+    pub const PLANT_BLOOM: MaterialId = PLANT_LEAF + (LEAF_HUES * LEAF_SHADES) as MaterialId;
+    pub const BARKS: usize = 8;
+    pub const PLANT_BARK: MaterialId = PLANT_BLOOM + BLOOMS as MaterialId;
+    pub const GRASS_TINT: MaterialId = PLANT_BARK + BARKS as MaterialId;
+    pub const BARE_SOIL: MaterialId = GRASS_TINT + LEAF_HUES as MaterialId;
+
+    /// The leaf material of hue `h` and shade `s`.
+    pub fn plant_leaf(h: usize, s: usize) -> MaterialId {
+        PLANT_LEAF + (h.min(LEAF_HUES - 1) * LEAF_SHADES + s.min(LEAF_SHADES - 1)) as MaterialId
+    }
+
+    pub fn is_bloom(m: MaterialId) -> bool {
+        (PLANT_BLOOM..PLANT_BARK).contains(&m)
+    }
+
+    pub fn is_grass_tint(m: MaterialId) -> bool {
+        (GRASS_TINT..BARE_SOIL).contains(&m)
+    }
+
+    /// Foliage of any tree: a wisp to cut through.
+    pub fn is_foliage(m: MaterialId) -> bool {
+        matches!(m, NEEDLES | FRONDS) || LEAVES.contains(&m) || (PLANT_LEAF..PLANT_BLOOM).contains(&m)
+    }
 
     /// Natural ground: what everything else stands on. A piece of the world
     /// that no longer touches any of it (a felled treetop, a cut-off wall)
     /// is floating.
     pub fn is_ground(m: MaterialId) -> bool {
-        matches!(m, SOIL | STONE | SAND | SNOW | SUBSOIL | HUMUS | LITTER | GRAVEL)
+        matches!(m, SOIL | STONE | SAND | SNOW | SUBSOIL | HUMUS | LITTER | GRAVEL | BARE_SOIL) || is_grass_tint(m)
     }
 
     /// Grown by a tree: trunks, branches and foliage.
     pub fn is_tree(m: MaterialId) -> bool {
-        (BARK..=FRONDS).contains(&m)
+        (BARK..=FRONDS).contains(&m) || (PLANT_LEAF..GRASS_TINT).contains(&m)
     }
 
     /// How packed a sample of `m` is, relative to soil (1): (see `give`)
@@ -52,11 +85,11 @@ pub mod mat {
     /// are packed.
     pub fn density(m: MaterialId) -> f32 {
         match m {
-            NEEDLES | FRONDS => 0.1,
-            m if LEAVES.contains(&m) => 0.1,
+            m if is_foliage(m) || is_bloom(m) => 0.1,
             THATCH => 0.15,
             SNOW => 0.3,
             WOOD | BARK | PALM_BARK => 0.8,
+            m if (PLANT_BARK..GRASS_TINT).contains(&m) => 0.8,
             SAND => 0.9,
             EARTH => 1.2,
             BRICK => 2.0,
@@ -77,10 +110,11 @@ pub mod mat {
     /// worth of earth or rock.
     pub fn yield_of(m: MaterialId) -> f32 {
         match m {
-            NEEDLES | FRONDS => 0.02,
-            m if LEAVES.contains(&m) => 0.02,
+            m if is_foliage(m) || is_bloom(m) => 0.02,
             BARK | PALM_BARK => 0.5,
-            SOIL | SUBSOIL | HUMUS | LITTER | GRAVEL => 0.75,
+            m if (PLANT_BARK..GRASS_TINT).contains(&m) => 0.5,
+            SOIL | SUBSOIL | HUMUS | LITTER | GRAVEL | BARE_SOIL => 0.75,
+            m if is_grass_tint(m) => 0.75,
             STONE => 0.8,
             _ => BUILT,
         }
@@ -150,8 +184,7 @@ impl Default for Palette {
         let internal = |name, top: Color, side: Color| MaterialLook { name, top, side, hidden: true };
         let cut = |name, r: f32, g: f32, b: f32| internal(name, Color::srgb(r + 0.04, g + 0.04, b + 0.04), Color::srgb(r, g, b));
         let rock = Color::srgb(0.50, 0.49, 0.52);
-        Self {
-            looks: vec![
+        let mut looks = vec![
                 look("air", Color::NONE, Color::NONE),
                 look("soil", Color::srgb(0.45, 0.66, 0.31), Color::srgb(0.53, 0.39, 0.26)),
                 look("stone", Color::srgb(0.58, 0.57, 0.59), rock),
@@ -177,7 +210,17 @@ impl Default for Palette {
                 look("humus", Color::srgb(0.27, 0.22, 0.15), Color::srgb(0.24, 0.18, 0.12)),
                 look("litter", Color::srgb(0.47, 0.36, 0.20), Color::srgb(0.40, 0.30, 0.18)),
                 look("gravel", Color::srgb(0.62, 0.60, 0.55), Color::srgb(0.55, 0.53, 0.49)),
-            ],
+            ];
+        // The living world's plants (placeholders: `living` sets these from
+        // the tuning file).
+        let green = (Color::srgb(0.32, 0.52, 0.22), Color::srgb(0.28, 0.46, 0.20));
+        looks.extend((0..mat::LEAF_HUES * mat::LEAF_SHADES).map(|_| internal("plant leaves", green.0, green.1)));
+        looks.extend((0..mat::BLOOMS).map(|_| internal("plant bloom", Color::srgb(0.9, 0.5, 0.6), Color::srgb(0.8, 0.45, 0.55))));
+        looks.extend((0..mat::BARKS).map(|_| internal("plant bark", Color::srgb(0.45, 0.34, 0.24), Color::srgb(0.40, 0.30, 0.21))));
+        looks.extend((0..mat::LEAF_HUES).map(|_| internal("grass", green.0, Color::srgb(0.53, 0.39, 0.26))));
+        looks.push(internal("bare soil", Color::srgb(0.55, 0.43, 0.29), Color::srgb(0.53, 0.39, 0.26)));
+        Self {
+            looks,
             top_threshold: 0.72,
             facet_jitter: 0.08,
             stone_jitter: 0.0,

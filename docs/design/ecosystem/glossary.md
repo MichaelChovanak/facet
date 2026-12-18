@@ -26,10 +26,20 @@
 | Snapshot | A saved Epoch result, reused when the seed and tuning match |
 | Season | The Present's Step; 4 per Year |
 | World history | The headless run of every Epoch before the Present, before the world is opened |
-| Form | How a kind of plant is built: grass, shrub, broadleaf, pine, palm (from facet's growers) |
+| Form | A plant archetype: grass, flower, bush, tree, vine; Species evolve from them (D16) |
 | Dial | One heritable value of a Form with a visible effect and a cost |
 | Species | Plants that can cross-pollinate; a lineage that drifts past `species_distance` splits off (D2) |
 | Region | A patch of the map simulated coarsely when no one is near (D5) |
+| Plant | One flower, bush, tree or vine rooted in one Column ([Flora](systems/flora.md)) |
+| Sward | The grass of one Column: one Species, its Genome and its cover |
+| Vigor | How well a plant is doing this Year, 0 to 1: the scarcest of its Light, Water, Soil and Warmth factors |
+| Crown | A woody Plant's leafy top: a disc that shades and covers the Columns under it |
+| Strata | Height bands that crowns shade in (ground, shrub, low canopy, high canopy) |
+| Patch | The per-Column summary of the plants over it, which other systems read |
+| Founder | One of the first plants of a Form placed on the bare map at the start of the Greening |
+| Genome | An organism's Dials ([Genome](systems/genome.md)) |
+| Mutation | A random change of a newborn's Dial, only in an Epoch that evolves |
+| Mate | The second parent of a newborn: a member of the mother's Species within `mate_range` |
 | Decomposer | The first creature: a tiny brainless slime that lives in the Litter, eats it and leaves Humus ([Fauna](systems/fauna.md)) |
 | Colony | The amount of Decomposers in one Column, g per m² |
 | Activity | How awake a Colony is, 0 to 1, from its Column's Moisture and Warmth |

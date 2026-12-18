@@ -19,7 +19,7 @@ use crate::ground::{Ground, MAX_LAYERS, Stack, WaterKind};
 use crate::tuning::{Fnv, Through, Tuning};
 
 /// Bumped whenever the simulation changes what a Snapshot means.
-const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 3;
 const MAGIC: &[u8; 8] = b"LIVSNAP\0";
 
 /// The key of the Shaping for these inputs.
@@ -37,7 +37,7 @@ pub fn file_name(seed: u32, key: u64) -> String {
     format!("shaping-{seed}-{key:016x}.snap")
 }
 
-fn put_f32s(w: &mut impl Write, v: &[f32]) -> std::io::Result<()> {
+pub fn put_f32s(w: &mut impl Write, v: &[f32]) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(v.len() * 4);
     for x in v {
         buf.extend_from_slice(&x.to_le_bytes());
@@ -45,10 +45,78 @@ fn put_f32s(w: &mut impl Write, v: &[f32]) -> std::io::Result<()> {
     w.write_all(&buf)
 }
 
-fn get_f32s(r: &mut impl Read, len: usize) -> std::io::Result<Vec<f32>> {
+pub fn get_f32s(r: &mut impl Read, len: usize) -> std::io::Result<Vec<f32>> {
     let mut buf = vec![0u8; len * 4];
     r.read_exact(&mut buf)?;
     Ok(buf.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect())
+}
+
+/// Every Column's saved state (Bedrock, water, Flow, level, rain, Layers,
+/// water kind), for this and the Greening's Snapshot.
+pub fn put_columns(w: &mut impl Write, g: &Ground) -> std::io::Result<()> {
+    for field in [&g.bedrock, &g.water, &g.flow, &g.level, &g.rain] {
+        put_f32s(w, field)?;
+    }
+    let mut bytes = Vec::with_capacity(g.len() * (1 + MAX_LAYERS * 5 + 1));
+    for (s, k) in g.stack.iter().zip(&g.water_kind) {
+        bytes.push(s.n);
+        bytes.extend_from_slice(&s.kind);
+        for t in &s.thick {
+            bytes.extend_from_slice(&t.to_le_bytes());
+        }
+        bytes.push(*k as u8);
+    }
+    w.write_all(&bytes)
+}
+
+/// Read what [`put_columns`] wrote into a Ground of `n` × `n` Columns with
+/// (cell, origin, sea level) `head`; Light, Warmth and Moisture are left for
+/// the caller to derive.
+pub fn get_columns(r: &mut impl Read, n: usize, head: [f32; 3]) -> Option<Ground> {
+    let len = n * n;
+    let mut fields: Vec<Vec<f32>> = Vec::new();
+    for _ in 0..5 {
+        fields.push(get_f32s(r, len).ok()?);
+    }
+    let mut bytes = vec![0u8; len * (1 + MAX_LAYERS * 5 + 1)];
+    r.read_exact(&mut bytes).ok()?;
+    let mut stack = Vec::with_capacity(len);
+    let mut kinds = Vec::with_capacity(len);
+    for rec in bytes.as_chunks::<{ 1 + MAX_LAYERS * 5 + 1 }>().0 {
+        let mut s = Stack { n: rec[0], ..Stack::default() };
+        s.kind.copy_from_slice(&rec[1..1 + MAX_LAYERS]);
+        for (k, t) in s.thick.iter_mut().enumerate() {
+            let o = 1 + MAX_LAYERS + k * 4;
+            *t = f32::from_le_bytes([rec[o], rec[o + 1], rec[o + 2], rec[o + 3]]);
+        }
+        stack.push(s);
+        kinds.push(WaterKind::from_u8(rec[1 + MAX_LAYERS * 5]));
+    }
+    let rain = fields.pop()?;
+    let level = fields.pop()?;
+    let flow = fields.pop()?;
+    let water = fields.pop()?;
+    let bedrock = fields.pop()?;
+    let height = bedrock.iter().zip(&stack).map(|(b, s)| b + s.total()).collect();
+    Some(Ground {
+        n,
+        cell: head[0],
+        origin: head[1],
+        sea_level: head[2],
+        bedrock,
+        stack,
+        height,
+        water,
+        flow,
+        level,
+        water_kind: kinds,
+        rain,
+        moisture: vec![0.0; len],
+        light: vec![1.0; len],
+        warmth: vec![0.0; len],
+        cover: vec![0.0; len],
+        shade: vec![0.0; len],
+    })
 }
 
 pub fn save(path: &Path, g: &Ground, report: &ShapingReport) -> std::io::Result<()> {
@@ -66,19 +134,7 @@ pub fn save(path: &Path, g: &Ground, report: &ShapingReport) -> std::io::Result<
         put_f32s(&mut w, &report.rates)?;
         w.write_all(&(report.window_rates.len() as u32).to_le_bytes())?;
         put_f32s(&mut w, &report.window_rates)?;
-        for field in [&g.bedrock, &g.water, &g.flow, &g.level, &g.rain] {
-            put_f32s(&mut w, field)?;
-        }
-        let mut bytes = Vec::with_capacity(g.len() * (1 + MAX_LAYERS * 5 + 1));
-        for (s, k) in g.stack.iter().zip(&g.water_kind) {
-            bytes.push(s.n);
-            bytes.extend_from_slice(&s.kind);
-            for t in &s.thick {
-                bytes.extend_from_slice(&t.to_le_bytes());
-            }
-            bytes.push(*k as u8);
-        }
-        w.write_all(&bytes)?;
+        put_columns(&mut w, g)?;
         w.finish()?.flush()?;
     }
     std::fs::rename(tmp, path)
@@ -107,49 +163,6 @@ pub fn load(path: &Path) -> Option<(Ground, ShapingReport)> {
     let rates = get_f32s(&mut r, u32::from_le_bytes(u) as usize).ok()?;
     r.read_exact(&mut u).ok()?;
     let window_rates = get_f32s(&mut r, u32::from_le_bytes(u) as usize).ok()?;
-    let len = n * n;
-    let mut fields: Vec<Vec<f32>> = Vec::new();
-    for _ in 0..5 {
-        fields.push(get_f32s(&mut r, len).ok()?);
-    }
-    let mut bytes = vec![0u8; len * (1 + MAX_LAYERS * 5 + 1)];
-    r.read_exact(&mut bytes).ok()?;
-    let mut stack = Vec::with_capacity(len);
-    let mut kinds = Vec::with_capacity(len);
-    for rec in bytes.as_chunks::<{ 1 + MAX_LAYERS * 5 + 1 }>().0 {
-        let mut s = Stack { n: rec[0], ..Stack::default() };
-        s.kind.copy_from_slice(&rec[1..1 + MAX_LAYERS]);
-        for (k, t) in s.thick.iter_mut().enumerate() {
-            let o = 1 + MAX_LAYERS + k * 4;
-            *t = f32::from_le_bytes([rec[o], rec[o + 1], rec[o + 2], rec[o + 3]]);
-        }
-        stack.push(s);
-        kinds.push(WaterKind::from_u8(rec[1 + MAX_LAYERS * 5]));
-    }
-    let rain = fields.pop()?;
-    let level = fields.pop()?;
-    let flow = fields.pop()?;
-    let water = fields.pop()?;
-    let bedrock = fields.pop()?;
-    let height = bedrock.iter().zip(&stack).map(|(b, s)| b + s.total()).collect();
-    let g = Ground {
-        n,
-        cell: head[0],
-        origin: head[1],
-        sea_level: head[2],
-        bedrock,
-        stack,
-        height,
-        water,
-        flow,
-        level,
-        water_kind: kinds,
-        rain,
-        moisture: vec![0.0; len],
-        light: vec![1.0; len],
-        warmth: vec![0.0; len],
-        cover: vec![0.0; len],
-        shade: vec![0.0; len],
-    };
+    let g = get_columns(&mut r, n, [head[0], head[1], head[2]])?;
     Some((g, ShapingReport { steps, years: head[3], settled: b[0] != 0, rates, window_rates, seconds: head[4] }))
 }
