@@ -631,6 +631,11 @@ pub fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (f32, Vec3) {
     (a.distance(b), b)
 }
 
+/// The closest points between segments p1q1 and p2q2 (on the first, on the second).
+pub fn closest_points(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3) {
+    closest_segment_segment(p1, q1, p2, q2)
+}
+
 /// Ericson §5.1.9: closest points between segments p1q1 and p2q2.
 fn closest_segment_segment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3) {
     let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
