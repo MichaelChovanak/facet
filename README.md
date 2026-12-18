@@ -76,6 +76,21 @@ sizes. At the default 0.25 m voxels that gives:
 - 1 m out to about 192 m
 - 2 m out to the 256 m view edge
 
+For finer `--voxel` settings the demo adds a coarser ring for each full
+halving, so the far grid stays at 2 m for powers of two. For example,
+`--voxel 0.03125` uses six levels above the editable grid. This gives about
+6 m of full detail, with 1 m chunks. It still costs more to move and edit
+at that spacing. The floating-piece limit is measured in samples, so a
+large crown can stay suspended after cutting its trunk at fine resolutions.
+The default remains 0.25 m.
+
+To compare CPU cost, run `cargo run --release -p facet --example mesh_bench`.
+It measures the same planted 8 m cube at four spacings, with generation
+outside the timer, and prints a hash of positions, normals and colors.
+Each 33-sample row packs its solid corners into a bit mask so the mesher
+only visits cells that cross the surface. Collision-only rebuilds skip
+shading, and distant meshes skip collision triangles.
+
 Only full-detail chunks keep editable data and collision. A coarse chunk is
 generated from every 2^lod-th sample with the edited full-detail samples
 beneath it copied in, so builds and digs stay visible from afar. It's meshed
@@ -394,6 +409,264 @@ valley you get, and how long you last.
   middle of the valley, turning on what comes within 14 m, jumping when it
   gets nowhere, and leaving a fight where nothing lands for 6 s).
 
+## Sun Gate Island
+
+Run `cargo run --release -- --island --seed 7` from the repository root.
+Node.js is needed to sample the plant catalogue on first use. Walk up
+the ochre path, pass through Sun Gate and find the matching sun disk in
+the hilltop court. The HUD counts visits on foot. Try seed **51** from
+the same landing to compare the ridges, shore and vegetation.
+
+- **WASD** moves, **right drag** looks, **left click** carves, **Q**
+  fells, **E** sleeps and **M** probes the forest floor. **H** hides
+  the HUD. **R** restarts the same seed. **C** restarts with the other
+  palette. The jungle controls below also work here.
+- **1** shows the island, **2** approaches the gate, **3** looks down
+  from above, **4** returns to the beach and **5** overlooks the court.
+  **7**, **8** and **9** look across the southern, western and eastern
+  tree canopies. Try `--seed 7 --jungle-view 8` or `--seed 51 --jungle-view 9`
+  to inspect Blue spires. **F** toggles flight.
+  `--jungle-days N` advances the island without felling a tree.
+
+This is a compact, roughly 100 m island on the 25 cm lattice. The whole
+island stays loaded. The sea is visual and walking stops at the shore.
+Edits and discoveries last for the session. The [island design](docs/island-world.md)
+explains what is authored, how the seed establishes a community and
+what would need to change for a larger world.
+
+## Authored jungle
+
+Run `cargo run --release -- --jungle --calm` to walk the glade. Omit
+`--calm` for the colorful grove. Both start on a trail facing a Jade
+crown. **Q** fells it. **E** sleeps until dawn. Try sleeping several
+times without moving to watch the stump fork and the gap fill in.
+
+- **WASD** walks, **left Shift** sprints, **Space** jumps and **left
+  Ctrl** crouches. Drag with the **right mouse** to look. **F** switches
+  to flight, where Space and Ctrl move vertically.
+- Face a nearby tree within 5.5 m to see its name, light and reserves.
+  **Q** cuts across the trunk above a metre of stump. **Left click**
+  carves individual bites under the pointer. Work on one side of the
+  trunk to weaken its support. The meter shows the weakest remaining
+  cross-section, and a leaning or heavy crown can fail before it hits zero.
+- Daylight lasts two real minutes. **E** also accounts for the remaining
+  light if you sleep early. **T** skips ahead to nightfall. Mist deepens,
+  vision and movement decline and exhaustion forces sleep at midnight.
+  Use `--jungle-hour H` to start the clock at a specific hour (6–23).
+- **1** returns to the original reference view, **2** walks the inner
+  path, **3** flies over the canopy and **4** returns to the trailhead.
+  **5** gives a side view of the trailhead. **6** faces the vine palm
+  and **7** shows it from the side. **8** looks down at its landing site.
+  **9** looks across the jade crown's landing site. Start on a preset
+  with `--jungle-view 0|1|2|3|4|5|6|7|8|9|10|11|12`. View 10 faces a Coral
+  star just behind the trailhead. **H** hides the HUD.
+- **R** starts over. **C** switches planting and starts over. **Esc**
+  quits. Edits and days are held in memory for the session.
+- `--jungle-days N` fells the trailhead tree and advances N nights.
+  Use zero to watch the fall. Combine with `--shot out.png` for a
+  screenshot. Views 6 through 8 replay the vine palm. View 10 cuts the
+  flower's stem. Views 0 and 11 only advance time. View 12 waits for a
+  daughter plant to root before cutting its runner after ten nights.
+  For a side-on film strip, add `--jungle-view 5 --fixed 24
+  --burst 166` to capture consecutive frames with the HUD hidden.
+  In a burst, a multi-day replay waits for the tree and loose litter
+  to settle and shows each new morning for at least eleven frames.
+
+The [field botany study](art/subjects/field-botany/notes.md) uses 25 cm
+terrain samples. The first run and recipe changes require Node.js on PATH
+to sample the plant fields, with no npm dependencies. No Living snapshot
+is needed. Each plant has a local marching-cubes field, including the
+air-side samples that define its silhouette. Clicks select the visible
+surface and carve only that owner. Touching plants keep separate support,
+sunlight and water budgets. A sunlight ray credits the topmost leaf's
+owner. Wood casts shade. Nearby intact soil supplies water. Growth spends
+reserves during sleep. Cut trees can produce new leaders, branches and
+foliage. Wildflowers establish on the path and in openings. These rules
+run in the jungle and island modes.
+
+### Burial and succession
+
+Press **M** and aim at the soil within a metre of a small plant. The
+second line shows that plant's direct light, buried leaf area and
+reserves. Try felling the Jade crown at the glade trailhead, then
+press **9** and sleep through several mornings to watch the landing area.
+
+A buried leaf earns no direct or diffuse light. Partial cover leaves the
+rest of the plant working. Time under cover drains reserves, so uncovering
+a plant or letting a thin pile decay can save it. If a mostly buried
+plant dies, the site has up to 24 nights for a Coral star seed to settle.
+The loose litter must clear and the site needs accessible water, light
+and space. The seed still has to germinate and grow.
+
+### Cutting leaves and small plants
+
+**Left click** through a stalk or the base of a leaf in the jungle or
+on the island. Each piece that loses support falls with its own motion.
+The material inside a soft cut also becomes clippings. The remaining
+plant keeps its roots, light budget and reserves.
+
+To replay one cut, run
+`cargo run --release -- --jungle --calm --jungle-view 10 --jungle-days 0`.
+Omit `--jungle-days 0` to make the cut yourself. Press **E** once to see
+the clippings brown and again to see them slump into litter. Rain, mist
+and soil moisture then affect how quickly the litter becomes humus.
+Woody stem sections follow the slower deadwood cycle.
+
+A Coral star that loses its whole flower head can bloom again. Leave
+the base of the stalk rooted and sleep several more times. The same
+plant spends its reserves to extend the stalk, form a bud and open
+petals. Light, water and burial affect its pace. **M** shows the current
+stage when aimed at the soil near the base. A nick in one petal stays
+visible on that bloom. Both hand-placed and seed-grown Coral stars can
+recover this way.
+
+### Seeds, spores and runners
+
+Two close views in the glade show how new plants establish. Run either
+command and sleep with **E**. Aim **M** at the soil to check for nearby
+dormant seeds, flower stages and rooted nodes.
+
+```powershell
+cargo run --release -- --jungle --calm --jungle-view 11 --seed 7
+cargo run --release -- --jungle --calm --jungle-view 12 --seed 7
+```
+
+- **View 11** follows a [Coral star from bloom to new seedlings](art/subjects/field-botany/growth/coral-star-seeds.mp4). Blooms
+  stay open for a few nights. The petals dry into litter while the seed
+  head ripens. Cut the head before release to interrupt seed production.
+  Pollination is assumed. Add `--jungle-days 19` to see the next generation.
+- **View 12** shows a [jade runner taking root and surviving a cut](art/subjects/field-botany/growth/jade-runner.mp4).
+  Watch the stem creep across damp soil.
+  Cut the link before a new rosette roots and the detached end drops.
+  Cut it afterwards and each rooted section keeps its own water, energy
+  and growth. Add `--jungle-days 18` for an automatic cut and recovery.
+
+The island and the glade share the same [seed bank](crates/demo/src/jungle/growth/seeds.rs).
+Wind carries light seeds and fern spores. Heavy fruit drops and rolls
+downhill. Seeds wait one to three nights before attempting to sprout and
+expire after about 20 more nights. Shade, water, substrate, litter and
+spacing affect success. Removing a tree changes these conditions. It
+no longer places three wildflowers around the stump.
+
+[Seedlings](crates/demo/src/jungle/growth/seedling.rs) extend through
+connected samples of an authored form of their own species. They must
+mature before reproducing. Each dawn admits up to six new seedlings from
+dispersal, with population limits of 250 in the glade and 820 on the island
+for this path. A surviving runner can support up to five rooted nodes
+before it stops extending. These limits keep overnight work bounded in
+the fully resident world.
+
+### Felling and regrowth
+
+Felling splits the field into a trunk and limbs. The solver uses 120 Hz steps, ground impulses, friction and breakable
+spring joints. Wood bears the load. Leaves and blooms flex on contact
+and transmit limited force. [Compare the palm falls](art/subjects/field-botany/growth/palm-flex.mp4)
+or replay the fall with softer leaves.
+
+```powershell
+cargo run --release -- --jungle --calm --jungle-view 7 --jungle-days 0 --leaf-stiffness 0.5
+```
+
+Values from 0.1 to 5 multiply the foliage restoring strength (default 1).
+Lower values let foliage bend more easily. Damping scales with the square
+root of stiffness. The [material settings](crates/demo/src/jungle/growth/fall/foliage.rs)
+are specific to falling plants and leave tool carving unchanged. During motion
+pieces interact with the ground and their joints. They can pass through
+other plants, the player and one another. On landing the exact mesh,
+orientation and bent fronds stay in place. You can walk on and carve the
+resting pieces. Sleep completes any fall under the fade before dawn.
+
+### Overnight water in the jungle
+
+Press **0** for the rocky catchment and **M** to toggle the moisture
+probe in any view. Aim the crosshair at terrain. The probe reports the
+most recent overnight input, the column's stored water and capacity,
+and the amount it received from higher ground, all in millimetres.
+A tree's water percentage indicates supply at its roots. A severed
+branch instead reports the water it still carries.
+
+Mist contributes 2.5 mm each night. A seven-night cycle adds showers
+with the phase selected by `--seed`. Use `--jungle-mist MM` or
+`--jungle-rain MM` to set either source to a constant nonnegative depth
+per night. This is a water budget updated during sleep. The visible fog
+still follows the clock.
+
+The [water model](crates/demo/src/jungle/growth/bed/water.rs) tracks
+water in litter, deadwood and the top 25 cm of soil separately on the
+25 cm grid. Ground capacities come from the [Living layer table](assets/ecosystem/tuning.ron)
+compiled into the game. For example, 25 cm of humus holds up to 150 mm,
+topsoil 87.5 mm and gravel 25 mm. Fresh litter holds 100 mm per 25 cm
+and deadwood 70 mm. Each material also has a maximum intake per night.
+Water that passes through the organic layers can feed soil. Excess runs
+downhill to lower neighbors. Water that cannot drain farther leaves the
+simulation. Shade slows evaporation. Plants draw on water near their roots,
+and dry litter and wood decay more slowly.
+
+View 0 advances the habitat without felling the trailhead tree. Compare
+the same site after [16 nights](art/subjects/field-botany/growth/field-botany_render-runoff_v01.png)
+or [28 nights](art/subjects/field-botany/growth/field-botany_render-rock-ledge_v01.png).
+Use these commands to replay the dry and wet runs.
+
+```powershell
+cargo run --release -- --jungle --calm --jungle-view 0 --jungle-days 16 --jungle-mist 0 --jungle-rain 0
+cargo run --release -- --jungle --calm --jungle-view 0 --jungle-days 16 --jungle-rain 14
+```
+
+### What happens to a cut tree
+
+The stump and crown split the tree's reserves and daylight earnings.
+Broken limbs get independent shares by mass. A severed piece can live
+for several nights. Leaves lose water and brown from the tips. Wood
+close to soil can spend energy to root, with humus giving the best odds.
+Successful cuttings keep the fallen trunk and grow an upright shoot.
+Digging out the soil underneath a new root can kill it. Look toward a
+nearby fallen plant to check water and rooting progress. Each dawn
+summarizes the changes.
+
+Brown tissue stays attached until the following dawn. A surviving
+plant can shed its dry tips. The detached surface keeps its original
+shape and bend at release, then slumps under gravity. Each sample adds
+volume where it lands. Loose material packs into heaps and spills down
+steep slopes, around standing trunks and over dead branches. These mounds are part of the editable
+terrain. Walking, digging and subsequent falls use the raised surface.
+
+Over roughly eight damp nights the litter darkens and compacts. About 18% of the
+initial heap depth remains as humus, which supplies water to new roots.
+Cuts remove material permanently. The demo uses accelerated decay rates.
+
+Dead plants stop earning energy. Bare branches settle independently
+under their own weight. A log presses soft litter down and finds support
+on firm soil. The next night the wood enters the terrain field and
+remains carvable, including under the litter. After four damp nights in
+the bed it starts sinking a 25 cm layer every two damp nights. Its underside breaks down into humus.
+Transfer and settling wait if the player is in the way. Stumps can
+remain rooted.
+
+[Compare the buried branches after five and ten nights](art/subjects/field-botany/growth/field-botany_render-buried-wood_v01.png).
+[Watch the earlier jade crown return to the forest bed](art/subjects/field-botany/growth/jade-forest-bed.mp4).
+To watch in person, run the following command. Press **E** to advance
+one night at a time. The mounds grow during the first few mornings.
+Use `--jungle-days 5`, `10` or `31` for later stages of the same fall.
+
+```powershell
+cargo run --release -- --jungle --calm --jungle-view 9 --jungle-days 0 --seed 7
+```
+
+[Watch the earlier eight-night survival comparison](art/subjects/field-botany/growth/vine-palm-survival.mp4)
+or use these two replays to compare cutting the same palm at sunrise and
+after ten hours of daylight. The sunrise cutting runs dry. The afternoon
+cutting grows a new leader. `--seed` changes individual rooting vigor
+(default 7). The planting stays the same.
+
+```powershell
+cargo run --release -- --jungle --calm --jungle-view 8 --jungle-days 8 --seed 7 --jungle-hour 6
+cargo run --release -- --jungle --calm --jungle-view 8 --jungle-days 8 --seed 7 --jungle-hour 16
+```
+
+The support, impact and growth rules are tuned for this game. Run all
+jungle tests including the authored examples with
+`cargo test --release -p demo --bin demo jungle -- --include-ignored`.
+
 ## Living ecosystem
 
 The engine layer from `docs/design/ecosystem/` (start with its
@@ -451,6 +724,8 @@ and are provisional until reviewed (decisions C11).
   tints the surface in its Species' hue (`GRASS_TINT`) and grows a tuft on
   a share (`grass_tufts`) of its Columns; grass and vines never crowd out
   another plant. Topsoil with no grass shows as `BARE_SOIL`.
+  Changes are matched against loaded chunk columns at the selected voxel
+  spacing. Unloaded areas read the latest Ground and Flora when they load.
 
 **Demo flags:** `--living` opens the observer world (no Core, raids or
 waves; the first run of a seed shapes it, about a minute and a half, then

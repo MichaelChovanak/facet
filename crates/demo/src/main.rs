@@ -46,6 +46,7 @@ mod args;
 mod dungeon_ui;
 mod headless;
 mod inventory_ui;
+mod jungle;
 mod living_cli;
 mod living_ui;
 mod settlement;
@@ -70,6 +71,10 @@ fn spawn_xz() -> Vec2 {
 
 fn main() {
     args::warn_unknown();
+    if flag("--jungle") || flag("--island") {
+        jungle::run();
+        return;
+    }
     // --living-shape / --living-check: headless ecosystem runs, no window.
     if living_cli::run() {
         return;
@@ -242,7 +247,10 @@ fn terrain_plugin(seed: u32, living: Option<facet::living::Living>) -> FacetPlug
         let trees = TreeConfig { seed, density: arg("--trees").unwrap_or(1.0), clearings: vec![(spawn, 7.0)], shore: SEA_LEVEL + 0.3, ..TreeConfig::default() };
         FacetPlugin::new(Forest::new(Hills::new(seed), trees))
     };
-    plugin.settings.voxel_size = arg("--voxel").unwrap_or(plugin.settings.voxel_size);
+    if let Some(voxel) = arg::<f32>("--voxel").filter(|v| v.is_finite() && *v > 0.0) {
+        plugin.config.refine(plugin.settings.voxel_size, voxel);
+        plugin.settings.voxel_size = voxel;
+    }
     plugin.settings.interpolation = arg("--interp").unwrap_or(plugin.settings.interpolation);
     // Fixed steps wait for the terrain they ask for (see `headless`).
     plugin.config.blocking = headless::fixed_hz().is_some();
