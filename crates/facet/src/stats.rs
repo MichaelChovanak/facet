@@ -27,7 +27,8 @@
 //! every system that strikes has run). END heals it again over time. At zero it
 //! sends [`Died`] once; what dying means is up to whoever listens (slimes
 //! burst, humans fall apart, the demo respawns the player). Things without
-//! `Health` (training dummies) can't be hurt.
+//! `Health` (training dummies) can't be hurt, and nor can anything while its
+//! `Health::immune` lasts (the player's dodge roll).
 
 use bevy::prelude::*;
 
@@ -127,15 +128,21 @@ pub struct Health {
     pub max: f32,
     /// 1 when just hurt, fading to 0 (for flashes and health bars).
     pub hurt: f32,
+    /// Seconds left of being untouchable (a dodge roll's i-frames): blows
+    /// take nothing while it lasts.
+    pub immune: f32,
 }
 
 impl Health {
     pub fn full(max: f32) -> Self {
-        Self { current: max, max, hurt: 0.0 }
+        Self { current: max, max, hurt: 0.0, immune: 0.0 }
     }
 
-    /// Take damage; true if this blow brought it to zero.
+    /// Take damage (none while immune); true if this blow brought it to zero.
     pub fn take(&mut self, damage: f32) -> bool {
+        if self.immune > 0.0 {
+            return false;
+        }
         let was_alive = self.current > 0.0;
         self.current = (self.current - damage).max(0.0);
         self.hurt = 1.0;
@@ -244,12 +251,25 @@ fn fade_hurt(time: Res<Time>, mut q: Query<&mut Health>) {
         if h.hurt > 0.0 {
             h.hurt = (h.hurt - time.delta_secs() * 2.5).max(0.0);
         }
+        if h.immune > 0.0 {
+            h.immune = (h.immune - time.delta_secs()).max(0.0);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_hurts_while_immune() {
+        let mut h = Health::full(50.0);
+        h.immune = 0.2;
+        assert!(!h.take(80.0));
+        assert_eq!((h.current, h.hurt), (50.0, 0.0));
+        h.immune = 0.0;
+        assert!(h.take(80.0));
+    }
 
     #[test]
     fn average_stats_change_nothing() {
